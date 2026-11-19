@@ -858,6 +858,36 @@ class TestBatchUpdateTicket:
         ticket = read_ticket(real_id, file_path=get_ticket_path(real_id, "bee", HIVE_BACKEND))
         assert ticket.status == "in_progress"
 
+    @pytest.mark.parametrize("hive_name", [None, HIVE_BACKEND], ids=["no_hive", "explicit_hive"])
+    @pytest.mark.parametrize("bad_id", [
+        pytest.param("nodot", id="no_dot"),
+        pytest.param("a" * 32, id="bare_guid"),
+        pytest.param("x.abc", id="unknown_prefix"),
+        pytest.param("tq.abc", id="non_numeric_tier"),
+    ])
+    async def test_batch_malformed_id_continues(self, isolated_bees_env, hive_name, bad_id):
+        """Malformed IDs have per-ticket results while valid tickets are updated."""
+        isolated_bees_env.create_hive(HIVE_BACKEND)
+        isolated_bees_env.write_config()
+        created = await _create_ticket(ticket_type="bee", title="Real Bee", hive_name=HIVE_BACKEND)
+        real_id = created["ticket_id"]
+
+        result = await _update_ticket(
+            ticket_ids=[bad_id, real_id], add_tags=["batch"], hive_name=hive_name,
+        )
+
+        assert result["status"] == "success"
+        assert result["updated"] == [real_id]
+        ticket = read_ticket(real_id, file_path=get_ticket_path(real_id, "bee", HIVE_BACKEND))
+        assert ticket.tags == ["batch"]
+        if hive_name:
+            assert result["not_found"] == []
+            assert [entry["id"] for entry in result["failed"]] == [bad_id]
+            assert "malformed ticket id" in result["failed"][0]["reason"].lower()
+        else:
+            assert result["not_found"] == [bad_id]
+            assert result["failed"] == []
+
     async def test_batch_non_batchable_field_returns_error_no_updates(self, isolated_bees_env):
         """Non-batchable field (title) with list of IDs returns error dict; no updates performed."""
         isolated_bees_env.create_hive(HIVE_BACKEND)

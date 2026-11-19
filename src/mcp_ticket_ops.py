@@ -709,13 +709,22 @@ async def _update_ticket_batch(
     not_found: list[str] = []
     failed: list[dict[str, str]] = []
 
+    valid_ids = {tid for tid in ticket_ids if is_valid_ticket_id(tid)}
+
     # Build path map once if hive_name not provided (avoids per-ticket walks)
     if not hive_name:
-        path_map = build_ticket_path_map(set(ticket_ids))
+        path_map = build_ticket_path_map(valid_ids)
     else:
         path_map = None
 
     for tid in ticket_ids:
+        if tid not in valid_ids:
+            if hive_name:
+                failed.append({"id": tid, "reason": "malformed ticket ID"})
+            else:
+                not_found.append(tid)
+            continue
+
         # Resolve hive for this ticket
         if hive_name:
             resolved_hive = hive_name

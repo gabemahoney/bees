@@ -179,6 +179,7 @@ The `mcp_ticket_ops` module contains the core ticket CRUD (Create, Read, Update,
 - Inline body/chunk text has literal `\n` / `\t` expanded; callers pass `unescape_body=False` / `unescape_chunk=False` for file-sourced content, which is stored as written (see "Escape handling in body content")
 - `_create_ticket` and single-ticket `_update_ticket` fail fast. Batch update and delete continue per ticket, collecting per-ticket validation or runtime failures in `failed`. Missing IDs in batch update go to `not_found` without `hive`, or `failed` with an explicit `hive` (reason: `Ticket does not exist: <id>`). Batch delete puts missing IDs in `not_found` with or without `hive`. Cascade deletion is always enabled to prevent orphaned tickets.
 - Request-wide validation (such as schema, priority, unsupported batch fields, and queen routing ambiguity) runs before writes; runtime failures can leave earlier tickets or scope groups completed. Queen multi-scope batches retain completed groups and report a failing group's IDs under `failed` (see [Write Target Resolution](configuration.md#write-target-resolution)).
+- Batch update treats malformed IDs as missing IDs, screening them before path lookup; with an explicit `hive`, their failure reason is `malformed ticket ID`.
 
 **File Location**: `src/mcp_ticket_ops.py` (~820 lines)
 

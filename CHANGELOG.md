@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `update-ticket` batches now continue past malformed IDs, reporting them in
+  `not_found` without `--hive` or `failed` with `--hive` (b.zgg).
 - The `--body` help for `create-ticket` and `update-ticket` now names `append-ticket-body`'s `--ticket-id` and `--chunk`/`--chunk-file` flags.
 - `show-ticket` (MCP `show_ticket`) now reports each invalid-format ID in `errors`
   with `id`, `reason: "Invalid ticket ID format"` and `error_type: "invalid_ticket_id"`,
