@@ -1558,6 +1558,10 @@ async def _delete_ticket(
     deleted_with_hive: list[tuple[str, str]] = []
 
     for bulk_id in sorted_ids:
+        if not is_valid_ticket_id(bulk_id):
+            not_found.append(bulk_id)
+            continue
+
         if hive_name:
             resolved_hive = hive_name
         else:

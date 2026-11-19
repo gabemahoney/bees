@@ -85,6 +85,37 @@ class TestDeleteTicketBasic:
         assert "Ticket not found in any configured hive" in result["message"]
 
 
+class TestBulkDeleteMalformedIds:
+    """Malformed batch IDs must not interrupt deletion or parent cleanup (b.jkb)."""
+
+    @pytest.mark.parametrize("hive_name", [None, HIVE_BACKEND], ids=["no_hive", "explicit_hive"])
+    @pytest.mark.parametrize("bad_id", [
+        pytest.param("nodot", id="no_dot"),
+        pytest.param("a" * 32, id="bare_guid"),
+        pytest.param("x.abc", id="unknown_prefix"),
+        pytest.param("tq.abc", id="non_numeric_tier"),
+    ])
+    @pytest.mark.parametrize("target_id", ["b.pr1", "t1.pr1.c1"], ids=["bee", "child"])
+    async def test_bulk_delete_malformed_id_continues(self, isolated_bees_env, hive_name, bad_id, target_id):
+        """Delete valid IDs and retain correct backlinks despite a malformed ID."""
+        hive_dir = isolated_bees_env.create_hive(HIVE_BACKEND)
+        isolated_bees_env.write_config(child_tiers={"t1": ["Task", "Tasks"]})
+        write_ticket_file(hive_dir, "b.pr1", children=["t1.pr1.c1", "t1.pr1.c2"])
+        child_path = write_ticket_file(hive_dir / "b.pr1", "t1.pr1.c1", type="t1", parent="b.pr1")
+        sibling_path = write_ticket_file(hive_dir / "b.pr1", "t1.pr1.c2", type="t1", parent="b.pr1")
+        target_path = get_ticket_path(target_id, "bee" if target_id == "b.pr1" else "t1", HIVE_BACKEND)
+
+        result = await _delete_ticket(ticket_ids=[target_id, bad_id], hive_name=hive_name)
+
+        assert result == {"status": "success", "deleted": [target_id], "not_found": [bad_id], "failed": []}
+        assert not target_path.exists()
+        assert not child_path.exists()
+        if target_id == "t1.pr1.c1":
+            parent = read_ticket("b.pr1", file_path=get_ticket_path("b.pr1", "bee", HIVE_BACKEND))
+            assert parent.children == ["t1.pr1.c2"]
+            assert sibling_path.exists()
+
+
 class TestDeleteTicketParentRelationships:
     """Tests for relationship fields in surviving tickets after deletion.
 

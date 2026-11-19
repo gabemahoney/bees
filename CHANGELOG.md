@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `delete-ticket` batches with `--hive` now report malformed IDs in `not_found`
+  and finish parent-link cleanup for deleted children (b.jkb).
 - `update-ticket` batches now continue past malformed IDs, reporting them in
   `not_found` without `--hive` or `failed` with `--hive` (b.zgg).
 - The `--body` help for `create-ticket` and `update-ticket` now names `append-ticket-body`'s `--ticket-id` and `--chunk`/`--chunk-file` flags.
