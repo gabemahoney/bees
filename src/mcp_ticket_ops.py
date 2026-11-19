@@ -815,6 +815,12 @@ async def _update_ticket_single(
         _upd_config = load_bees_config()
         if not _upd_config or hive_name not in _upd_config.hives:
             return hive_not_found_error(f"Hive '{hive_name}' not found in configuration")
+        if not is_valid_ticket_id(ticket_id):
+            return {
+                "status": "error",
+                "error_type": "ticket_not_found",
+                "message": f"Ticket not found in any configured hive: {ticket_id}",
+            }
         resolved_hive = hive_name
         _upd_hp = Path(_upd_config.hives[resolved_hive].path)
         if not compute_ticket_path(ticket_id, _upd_hp).exists():
@@ -1045,6 +1051,12 @@ async def _append_ticket_body(
         _app_config = load_bees_config()
         if not _app_config or hive_name not in _app_config.hives:
             return hive_not_found_error(f"Hive '{hive_name}' not found in configuration")
+        if not is_valid_ticket_id(ticket_id):
+            return {
+                "status": "error",
+                "error_type": "ticket_not_found",
+                "message": f"Ticket not found in any configured hive: {ticket_id}",
+            }
         resolved_hive = hive_name
         _app_hp = Path(_app_config.hives[resolved_hive].path)
         if not compute_ticket_path(ticket_id, _app_hp).exists():
