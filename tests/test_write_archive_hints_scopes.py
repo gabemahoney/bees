@@ -8,6 +8,8 @@ group results. Matching and ordinary queen routing matrices stay in their suites
 import asyncio
 import json
 import logging
+import os
+import stat
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -496,6 +498,101 @@ def rejected_queen(queen_case):
     env = queen_case
     skipped = prepend_archive_registration(env.alpha.parent, undertaker_schedule={"interval_seconds": 0})
     return env, [*env.hives, skipped]
+
+
+@pytest.mark.parametrize("rejected", [False, True], ids=["loop_only", "parser_rejected_loop"])
+def test_persistent_loop_registration_preserves_public_write(queen_case, write_both, tmp_path, caplog, rejected):
+    env = queen_case
+    loop = tmp_path / "registration_loop"
+    loop.symlink_to(loop.name)
+    entry = {"path": str(loop)}
+    if rejected:
+        entry["undertaker_schedule"] = {"interval_seconds": 0}
+    scope = str(env.alpha.parent)
+    config = load_global_config()
+    config["scopes"][scope]["hives"] = {"unusable": entry, **config["scopes"][scope]["hives"]}
+    save_global_config(config)
+    target = "b." + "abc".ljust(GUID_LENGTH, "x")
+
+    def prepare():
+        write_live(env.local)
+        caplog.clear()
+
+    def check(result):
+        assert read_ticket("b.xyz", file_path=env.local / "b.xyz/b.xyz.md").priority == 7
+        warning, = [r for r in caplog.records if "ownership registration" in r.message]
+        assert warning.levelno == logging.WARNING
+        assert "unusable" in warning.message and scope in warning.message and "loop" in warning.message.lower()
+
+    result = write_both("update_ticket", ["b.xyz", target], env.hives, priority=7, prepare=prepare, check=check)
+
+    hint, = result["archive_hints"]
+    assert result == {"status": "success", "updated": ["b.xyz"], "not_found": [target],
+                      "failed": [], "archive_hints": [hint]}
+    assert_hint(hint, target, list(zip(["local", "shared", "shared"], env.paths, strict=True)))
+    assert loop.is_symlink()
+
+
+def test_inaccessible_alias_preserves_public_write_without_foreign_hint(
+    write_case, write_both, mock_global_bees_dir, tmp_path, caplog,
+):
+    if os.geteuid() == 0:
+        pytest.skip("Root bypasses directory search permissions")
+    root, hive, name, specimens = write_case
+    _, guid, path = specimens[0]
+    # The nearer foreign owner is below the searched root and has no marker.
+    foreign = hive / "foreign"
+    target_file = write_archive(foreign, "b.abc", guid)
+    path.unlink()
+    path.symlink_to(target_file)
+    healthy = root / "healthy"
+    healthy_match = write_archive(healthy, "b.abc", guid)
+    own_guid = "own".ljust(GUID_LENGTH, "y")
+    own_match = write_archive(hive, "b.own", own_guid)
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    alias = locked / "alias"
+    alias.symlink_to(foreign, target_is_directory=True)
+    write_multi_scope_config(mock_global_bees_dir, {
+        str(root): {"hives": {name: {"path": str(hive)}, "healthy": {"path": str(healthy)}}},
+        "/elsewhere/**": {"hives": {"foreign": {"path": str(alias)}}},
+    })
+    targets = ["b.xyz", f"b.{guid}", f"b.{own_guid}"]
+
+    def prepare():
+        write_live(hive)
+        caplog.clear()
+
+    def check(result):
+        assert read_ticket("b.xyz", file_path=hive / "b.xyz/b.xyz.md").priority == 7
+
+    control = write_both("update_ticket", targets, [hive, healthy, foreign], priority=7,
+                         prepare=prepare, check=check)
+    hints = control["archive_hints"]
+    assert control == {"status": "success", "updated": ["b.xyz"], "not_found": targets[1:],
+                       "failed": [], "archive_hints": hints}
+    assert len(hints) == 2
+    assert_hint(hints[0], targets[1], [("healthy", healthy_match)])
+    assert_hint(hints[1], targets[2], [(name, own_match)])
+
+    def check_locked(result):
+        check(result)
+        assert result == control
+        warning, = [r for r in caplog.records if "ownership registration" in r.message]
+        assert warning.levelno == logging.WARNING
+        assert "foreign" in warning.message and "/elsewhere/**" in warning.message
+        uncertain, = [r for r in caplog.records if "uncertain" in r.message]
+        assert str(path) in uncertain.message
+
+    mode = stat.S_IMODE(locked.stat().st_mode)
+    try:
+        locked.chmod(0)
+        with pytest.raises(PermissionError):
+            alias.resolve(strict=True)
+        write_both("update_ticket", targets, [hive, healthy, foreign], priority=7,
+                   prepare=prepare, check=check_locked)
+    finally:
+        locked.chmod(mode)
 
 
 @pytest.mark.parametrize("operation,key,fields,cause", [

@@ -2,14 +2,15 @@
 
 import logging
 import stat
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import TypedDict
 
 from .id_utils import ArchiveIDKind, classify_archive_id, is_long_form_id, is_ticket_id
 from .parser import ParseError
-from .paths import ArchiveHiveBoundary, iter_archive_ticket_files
+from .paths import ArchiveHiveBoundary, ArchiveRootSnapshot, _archive_registered_roots, iter_archive_ticket_files
 from .reader import read_ticket
 from .validator import ValidationError
 
@@ -88,15 +89,20 @@ def _matching_ids(file_path: Path, targets: list[_Target]) -> list[str]:
 
 
 def _lookup_hive(
-    targets: list[_Target], hive_name: str, hive_path: Path | str
+    targets: list[_Target], hive_name: str, hive_path: Path | str,
+    get_registered_roots: Callable[[], ArchiveRootSnapshot],
 ) -> tuple[dict[str, list[ArchiveMatch]], set[str]]:
     """Keep results private until traversal and resolved ownership checks succeed.
 
     Reject foreign-owned cemeteries before walking and foreign file symlinks
     before matching or GUID reads. Regular files need no ownership recheck;
     walk_hive prunes nested hives and never follows descendant directory links.
-    Ownership uses one registration snapshot per scan, permits unowned targets,
-    and preserves lexical paths in hints. Probe/resolution/config failures
+    Ownership uses the lookup's shared registration snapshot and preserves
+    lexical hint paths. Looping registrations are omitted; other unresolved
+    registrations make every linked cemetery and file symlink uncertain, even
+    if its target is inside the searched root. Skip them while keeping ordinary
+    cemeteries/files. Complete snapshots retain nearest-owner checks, allowing
+    own/unowned targets. Own-path resolution, probe and config errors still
     propagate so the caller discards this hive's matches and internal metadata.
     """
     matches: dict[str, list[ArchiveMatch]] = {}
@@ -109,7 +115,7 @@ def _lookup_hive(
         return matches, non_bee_ids
     if not stat.S_ISDIR(cemetery_mode):
         return matches, non_bee_ids
-    boundary = ArchiveHiveBoundary(hive_root)
+    boundary = ArchiveHiveBoundary(hive_root, get_registered_roots)
     if boundary.is_foreign(cemetery):
         return matches, non_bee_ids
 
@@ -151,10 +157,13 @@ def lookup_archive_hints(
 
     Hints are ordered by each target's first input occurrence; their matches by
     hive search order, then path. Read failures reject only GUID confirmations.
-    Walk, resolved-ownership and registration-loading failures warn and discard
-    that hive's matches and internal metadata. Foreign-owned cemeteries and
-    file symlinks are skipped before matching. Callers omit archive_hints when
-    its list is empty and read replacement messages from its hint entries.
+    A registration snapshot is shared only within this call. Unresolved roots
+    warn once: loops are omitted, other failures mark ownership incomplete.
+    Incomplete snapshots warn and skip linked cemeteries and all file symlinks;
+    ordinary cemeteries/files remain eligible. Walk, own-path, probe and config
+    failures discard that hive's matches and metadata; later hives retry failed
+    config loads. Foreign cemeteries/file links are skipped before matching.
+    Callers omit empty archive_hints and use its hint messages for replacements.
     non_bee_ids stays off the wire.
     """
     targets = _eligible_targets(target_ids)
@@ -163,9 +172,10 @@ def lookup_archive_hints(
 
     matches: dict[str, list[ArchiveMatch]] = {}
     non_bee_ids: set[str] = set()
+    get_registered_roots = cache(_archive_registered_roots)
     for hive_name, hive_path in searched_hives:
         try:
-            hive_matches, hive_non_bee_ids = _lookup_hive(targets, hive_name, hive_path)
+            hive_matches, hive_non_bee_ids = _lookup_hive(targets, hive_name, hive_path, get_registered_roots)
         except (OSError, ValueError) as error:
             logger.warning("Cannot search archive in hive '%s': %s", hive_name, error)
             continue

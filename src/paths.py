@@ -1,5 +1,6 @@
 """Path resolution utilities for ticket file management."""
 
+import errno
 import logging
 import os
 import stat
@@ -164,28 +165,54 @@ def find_enclosing_hive_root(hive_root: Path, path: Path) -> Path | None:
     return None
 
 
+class _ArchivePathLoopError(ValueError):
+    """An ownership path whose resolution reported a proven symlink loop."""
+
+
 def _resolve_archive_path(path: Path) -> Path:
-    """Resolve archive ownership paths, normalizing Python 3.10's loop error.
+    """Resolve ownership paths, distinguishing loops from uncertain failures.
 
     Resolve strictly first so access errors cannot masquerade as unowned paths.
-    Missing targets retain their resolved spelling. Other resolution failures
-    propagate to the archive lookup's per-hive failure handler.
+    Missing targets retain their resolved spelling. Normalize ELOOP, including
+    Python 3.10's wrapping RuntimeError, to a distinct ValueError subclass.
+    Other RuntimeErrors become ordinary ValueErrors without proving a loop;
+    other failures propagate so registration uncertainty or scan failure stays
+    visible to the caller.
     """
     try:
         try:
             return path.resolve(strict=True)
         except (FileNotFoundError, NotADirectoryError):
             return path.resolve()
-    except RuntimeError as error:  # Path.resolve raises this for loops before Python 3.13.
-        raise ValueError(f"Cannot resolve archive ownership path {path}: {error}") from error
+    except (OSError, RuntimeError) as error:
+        cause = error.__context__ if isinstance(error, RuntimeError) else error
+        message = f"Cannot resolve archive ownership path {path}: {error}"
+        if isinstance(cause, OSError) and cause.errno == errno.ELOOP:
+            raise _ArchivePathLoopError(message) from error
+        if isinstance(error, RuntimeError):
+            raise ValueError(message) from error
+        raise
 
 
-def _archive_registered_roots() -> frozenset[Path]:
-    """Resolve raw registered roots from every scope once for an archive scan.
+@dataclass(frozen=True)
+class ArchiveRootSnapshot:
+    """Resolved registrations and whether linked-target ownership can be judged."""
+
+    roots: frozenset[Path]
+    complete: bool
+
+
+def _archive_registered_roots() -> ArchiveRootSnapshot:
+    """Snapshot resolved roots and uncertainty from every scope's registrations.
 
     Ignore entries without a non-empty string path; unrelated hive settings
-    need no parsing. Config-loading and path-resolution failures propagate,
-    since an incomplete ownership view must not permit foreign archives.
+    need no parsing. Warn and omit loops, which cannot identify usable roots.
+    Other resolution failures warn and mark the snapshot incomplete: an alias
+    may still name an accessible foreign hive. Keep every resolvable root even
+    if archive selection rejected its settings. With an incomplete snapshot,
+    callers reject linked targets before judging their nearest owner; ordinary
+    cemeteries retain their usual traversal.
+    Global config-loading failures still propagate to the per-hive handler.
     """
     from .config import load_global_config
 
@@ -193,15 +220,25 @@ def _archive_registered_roots() -> frozenset[Path]:
     if not isinstance(scopes, dict):
         raise ValueError("Cannot determine archive ownership: scopes must be a dict")
     roots = set()
-    for scope in scopes.values():
+    complete = True
+    for scope_name, scope in scopes.items():
         hives = scope.get("hives") if isinstance(scope, dict) else None
         if not isinstance(hives, dict):
             continue
-        for hive in hives.values():
+        for hive_name, hive in hives.items():
             path = hive.get("path") if isinstance(hive, dict) else None
-            if isinstance(path, str) and path:
+            if not isinstance(path, str) or not path:
+                continue
+            try:
                 roots.add(_resolve_archive_path(Path(path)))
-    return frozenset(roots)
+            except (OSError, ValueError) as error:
+                is_loop = isinstance(error, _ArchivePathLoopError)
+                complete = complete and is_loop
+                logger.warning(
+                    "Skipping archive ownership registration for hive '%s' in scope '%s': %s%s",
+                    hive_name, scope_name, error, "" if is_loop else "; ownership snapshot is incomplete",
+                )
+    return ArchiveRootSnapshot(frozenset(roots), complete)
 
 
 def _archive_hive_marker(directory: Path) -> bool:
@@ -213,33 +250,55 @@ def _archive_hive_marker(directory: Path) -> bool:
 
 
 class ArchiveHiveBoundary:
-    """A single archive scan's resolved root and all-scope registration snapshot.
+    """A hive scan's resolved root and shared all-scope registration snapshot.
 
     This archive-only check leaves lexical traversal and mutation guards alone.
     Construct it per hive scan, then check the cemetery and any listed file
-    symlinks. No configuration or resolved-path state survives the scan.
+    symlinks. An incomplete snapshot rejects linked targets before any nearest
+    owner check: an omitted owner may lie below this searched root. Ordinary
+    cemeteries remain eligible. The caller may reuse the snapshot within a lookup;
+    no configuration, uncertainty or path state survives that lookup call.
     """
 
-    def __init__(self, hive_root: Path):
-        """Resolve the searched root and registrations, propagating failures."""
+    def __init__(
+        self, hive_root: Path, get_registered_roots: Callable[[], ArchiveRootSnapshot] = _archive_registered_roots
+    ):
+        """Resolve this hive before loading roots; own-root/config errors propagate.
+
+        The loader records unresolved registrations and may reuse a snapshot.
+        Resolve this hive independently so its own failure still rejects it.
+        """
         self.hive_root = _resolve_archive_path(hive_root)
-        self.registered_roots = _archive_registered_roots()
+        self.registrations = get_registered_roots()
 
     def is_foreign(self, path: Path, *, is_file: bool = False) -> bool:
-        """Judge the nearest resolved owner, allowing this hive or no owner.
+        """Reject foreign ownership or linked targets with incomplete registrations.
 
-        Check a directory itself, or a file target's parent, then its ancestors.
-        The searched root is its own boundary even without a marker or registry
-        entry. Other owners have a .hive directory or a resolved registration.
+        path is the hive's direct cemetery or, with is_file, a yielded symlink.
+        An incomplete snapshot warns and rejects every file symlink and any
+        cemetery resolving away from the resolved hive root's cemetery path,
+        even into this hive: an omitted nearer owner may be there. Aliases of
+        the hive root alone do not make its ordinary cemetery a linked target.
+
+        Otherwise check the directory, or file target's parent, then ancestors.
+        The searched root is its own boundary, even unmarked/unregistered;
+        other owners have a .hive directory or a resolved registration. The
+        nearest owner wins, and no owner permits search. True means skip.
         Resolution/probe errors propagate; they never mean unowned. The caller
         retains the original path spelling for matching and returned hints.
         """
         resolved = _resolve_archive_path(path)
+        if not self.registrations.complete and (is_file or resolved != self.hive_root / "cemetery"):
+            logger.warning(
+                "Skipping archive path %s in hive %s: ownership is uncertain because registrations could not resolve",
+                path, self.hive_root,
+            )
+            return True
         directory = resolved.parent if is_file else resolved
         for candidate in (directory, *directory.parents):
             if candidate == self.hive_root:
                 return False
-            if candidate in self.registered_roots or _archive_hive_marker(candidate):
+            if candidate in self.registrations.roots or _archive_hive_marker(candidate):
                 return True
         return False
 

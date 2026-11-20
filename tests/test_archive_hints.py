@@ -5,8 +5,10 @@ test_archive_paths.py and test_cache.py. Command wiring and CLI/MCP parity are
 outside this module's scope.
 """
 
+import errno
 import logging
 import os
+import stat
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from unittest.mock import call, patch
@@ -19,6 +21,7 @@ from src.archive_hints import lookup_archive_hints
 from src.config import ConfigLoadError, load_global_config
 from src.constants import GUID_LENGTH
 from src.reader import read_ticket
+from tests.archive_helpers import cemetery_snapshot
 from tests.conftest import write_multi_scope_config, write_scoped_config
 from tests.helpers import write_ticket_file
 
@@ -357,7 +360,7 @@ def test_allowed_file_links_keep_name_and_guid_matches(archives, tmp_path, owner
     assert result.non_bee_ids == frozenset(targets)
 
 
-@pytest.mark.parametrize("change", ["link_target", "registration"])
+@pytest.mark.parametrize("change", ["link_target", "registration", "rejected_registration"])
 def test_successive_calls_refresh_resolved_ownership(archives, tmp_path, mock_global_bees_dir, change):
     name, hive = archives[0]
     guid = "abc".ljust(GUID_LENGTH, "x")
@@ -375,8 +378,11 @@ def test_successive_calls_refresh_resolved_ownership(archives, tmp_path, mock_gl
         cemetery.unlink()
         cemetery.symlink_to(foreign.parent.parent, target_is_directory=True)
     else:
+        entry = {"path": str(unowned)}
+        if change == "rejected_registration":
+            entry["undertaker_schedule"] = {"interval_seconds": 0}
         write_multi_scope_config(mock_global_bees_dir, {
-            **scopes, "/elsewhere/**": {"hives": {"new_owner": {"path": str(unowned)}}},
+            **scopes, "/elsewhere/**": {"hives": {"new_owner": entry}},
         })
     assert lookup_archive_hints(["b.abc"], [archives[0]]).archive_hints == []
 
@@ -388,27 +394,218 @@ def test_successive_calls_refresh_resolved_ownership(archives, tmp_path, mock_gl
     assert lookup_archive_hints(["b.abc"], [archives[0]]) == before
 
 
-@pytest.mark.parametrize("failure", [
-    "root_resolution", "registration_resolution", "config_load", "cemetery_resolution", "cemetery_marker",
+@pytest.mark.parametrize("rejected", [False, True], ids=["loop_only", "parser_rejected_loop"])
+def test_persistent_loop_registration_keeps_healthy_matches(
+    archives, tmp_path, mock_global_bees_dir, caplog, rejected,
+):
+    guid = "abcde".ljust(GUID_LENGTH, "x")
+    paths = [write_archive(hive, "t1.abc.de", guid) for _, hive in archives]
+    # A proven loop must also leave an otherwise unowned linked cemetery usable.
+    cemetery = archives[0][1] / "cemetery"
+    unowned = tmp_path / "unowned"
+    cemetery.rename(unowned)
+    cemetery.symlink_to(unowned, target_is_directory=True)
+    targets = ["t1.abc.de", f"t1.{guid}", guid]
+    control = lookup_archive_hints(targets, archives)
+    matches = [{"hive": name, "path": str(path)} for (name, _), path in zip(archives, paths, strict=True)]
+    assert [hint["matches"] for hint in control.archive_hints] == [matches] * len(targets)
+    assert control.non_bee_ids == frozenset(targets)
+
+    loop = tmp_path / "registration_loop"
+    loop.symlink_to(loop.name)
+    entry = {"path": str(loop)}
+    if rejected:
+        entry["undertaker_schedule"] = {"interval_seconds": 0}
+    write_multi_scope_config(mock_global_bees_dir, {
+        **load_global_config()["scopes"], "/elsewhere/**": {"hives": {"unusable": entry}},
+    })
+    before = cemetery_snapshot([hive for _, hive in archives])
+    caplog.clear()
+
+    assert lookup_archive_hints(targets, archives) == control
+
+    warning, = [record for record in caplog.records if record.levelno >= logging.WARNING]
+    assert "unusable" in warning.message and "/elsewhere/**" in warning.message
+    assert "loop" in warning.message.lower()
+    assert loop.is_symlink()  # The failure persists for the entire lookup.
+    assert cemetery_snapshot([hive for _, hive in archives]) == before
+
+
+@pytest.mark.parametrize("failure,proven_loop", [
+    pytest.param("eloop", True, id="oserror_eloop"),
+    pytest.param("legacy_eloop", True, id="runtime_wrapping_eloop"),
+    pytest.param("io", False, id="non_loop_oserror"),
+    pytest.param("value", False, id="non_loop_valueerror"),
+    pytest.param("runtime", False, id="loop_text_without_eloop"),
 ])
-def test_ownership_setup_failure_skips_walk(archives, tmp_path, mock_global_bees_dir, monkeypatch, caplog, failure):
+def test_registration_resolution_classification_preserves_ordinary_hives(
+    archives, tmp_path, mock_global_bees_dir, monkeypatch, caplog, failure, proven_loop,
+):
+    guid = "abc".ljust(GUID_LENGTH, "x")
+    paths = [write_archive(hive, "b.abc", guid) for _, hive in archives]
+    cemetery = archives[0][1] / "cemetery"
+    unowned = tmp_path / "unowned"
+    cemetery.rename(unowned)
+    cemetery.symlink_to(unowned, target_is_directory=True)
+    registration = tmp_path / "unresolved"
+    registration.mkdir()
+    write_multi_scope_config(mock_global_bees_dir, {
+        **load_global_config()["scopes"],
+        "/elsewhere/**": {"hives": {"unresolved": {"path": str(registration)}}},
+    })
+    real_resolve = Path.resolve
+
+    def resolve(path, *args, **kwargs):
+        if path == registration:
+            if failure == "eloop":
+                raise OSError(errno.ELOOP, "injected loop")
+            if failure == "legacy_eloop":
+                try:
+                    raise OSError(errno.ELOOP, "injected loop")
+                except OSError as error:
+                    raise RuntimeError("wrapped loop") from error
+            if failure == "io":
+                raise OSError(errno.EIO, "injected I/O error")
+            if failure == "value":
+                raise ValueError("injected non-loop failure")
+            raise RuntimeError("Symlink loop text without ELOOP evidence")
+        return real_resolve(path, *args, **kwargs)
+
+    # Only exceptional resolver forms are injected; ownership and traversal remain real.
+    monkeypatch.setattr(Path, "resolve", resolve)
+    caplog.clear()
+    result = lookup_archive_hints([guid], archives)
+
+    expected = [{"hive": name, "path": str(path)} for (name, _), path in zip(archives, paths, strict=True)]
+    assert result.archive_hints[0]["matches"] == (expected if proven_loop else expected[1:])
+    assert result.non_bee_ids == frozenset()
+    registration_warning, = [r for r in caplog.records if "ownership registration" in r.message]
+    assert registration_warning.levelno == logging.WARNING
+    assert "unresolved" in registration_warning.message and "/elsewhere/**" in registration_warning.message
+    uncertain = [r for r in caplog.records if "uncertain" in r.message]
+    assert len(uncertain) == (0 if proven_loop else 1)
+    if uncertain:
+        assert str(cemetery) in uncertain[0].message
+
+
+@pytest.mark.parametrize("owner,link_kind", [
+    pytest.param("external", "cemetery", id="external_foreign_cemetery"),
+    pytest.param("external", "file", id="external_foreign_file"),
+    pytest.param("nested", "cemetery", id="nested_foreign_cemetery"),
+    pytest.param("nested", "file", id="nested_foreign_file"),
+    pytest.param("own", "cemetery", id="own_cemetery_link"),
+    pytest.param("own", "file", id="own_file_link"),
+    pytest.param("own", "root_alias", id="ordinary_cemetery_under_root_alias"),
+])
+def test_inaccessible_registration_skips_links_and_keeps_ordinary_matches(
+    archives, tmp_path, mock_global_bees_dir, caplog, owner, link_kind,
+):
+    if os.geteuid() == 0:
+        pytest.skip("Root bypasses directory search permissions")
+    name, hive = archives[0]
+    good_name, good_hive = archives[1]
+    guid = "abcde".ljust(GUID_LENGTH, "x")
+    child = write_archive(hive, "t1.abc.de", guid, "short")
+    good = write_archive(good_hive, "b.abc", guid)
+    target_root = (tmp_path if owner == "external" else hive) / "linked_target"
+    target_root.mkdir()
+    searched = list(archives)
+    if link_kind == "cemetery":
+        (hive / "cemetery").rename(target_root / "cemetery")
+        (hive / "cemetery").symlink_to(target_root / "cemetery", target_is_directory=True)
+    elif link_kind == "file":
+        target = write_archive(target_root, "t1.abc.de", guid, "short")
+        child.unlink()
+        child.symlink_to(target)
+    else:
+        alias = tmp_path / "searched_alias"
+        alias.symlink_to(hive, target_is_directory=True)
+        searched[0] = (name, alias)
+        child = alias / child.relative_to(hive)
+    own_name, own_root = searched[1] if link_kind == "cemetery" else searched[0]
+    own = write_archive(own_root, "b.own", "own".ljust(GUID_LENGTH, "y"))
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    registered_root = target_root if owner != "own" else tmp_path / "unrelated"
+    registered_root.mkdir(exist_ok=True)
+    registration = locked / "alias"
+    registration.symlink_to(registered_root, target_is_directory=True)
+    write_multi_scope_config(mock_global_bees_dir, {
+        **load_global_config()["scopes"],
+        "/elsewhere/**": {"hives": {"inaccessible": {"path": str(registration)}}},
+    })
+    targets = ["t1.abc.de", guid, "b.abc", "b.own"]
+    control = lookup_archive_hints(targets, searched)
+    surviving_ids = [guid, "b.abc", "b.own"]
+    surviving_matches = [[{"hive": good_name, "path": str(good)}]] * 2 + [
+        [{"hive": own_name, "path": str(own)}],
+    ]
+    if owner != "own":
+        assert [hint["id"] for hint in control.archive_hints] == surviving_ids
+        assert [hint["matches"] for hint in control.archive_hints] == surviving_matches
+        assert control.non_bee_ids == frozenset()
+    else:
+        assert [hint["id"] for hint in control.archive_hints] == targets
+        assert control.archive_hints[0]["matches"] == [{"hive": name, "path": str(child)}]
+        assert control.non_bee_ids == frozenset(["t1.abc.de", guid])
+    snapshot_hives = [hive, good_hive, target_root]
+    before = cemetery_snapshot(snapshot_hives)
+    mode = stat.S_IMODE(locked.stat().st_mode)
+    try:
+        locked.chmod(0)
+        with pytest.raises(PermissionError):
+            registration.resolve(strict=True)
+        caplog.clear()
+        result = lookup_archive_hints(targets, searched)
+        if link_kind == "root_alias":
+            assert result == control
+        else:
+            assert [hint["id"] for hint in result.archive_hints] == surviving_ids
+            assert [hint["matches"] for hint in result.archive_hints] == surviving_matches
+            assert result.non_bee_ids == frozenset()
+        warning, = [r for r in caplog.records if "ownership registration" in r.message]
+        assert warning.levelno == logging.WARNING
+        assert "inaccessible" in warning.message and "/elsewhere/**" in warning.message
+        assert str(registration) in warning.message and "Permission denied" in warning.message
+        uncertain = [r for r in caplog.records if "uncertain" in r.message]
+        assert len(uncertain) == (0 if link_kind == "root_alias" else 1)
+        if uncertain:
+            assert str(hive / "cemetery" if link_kind == "cemetery" else child) in uncertain[0].message
+        assert cemetery_snapshot(snapshot_hives) == before
+    finally:
+        locked.chmod(mode)
+    # Restoring access immediately restores the complete view, without cache resets.
+    assert lookup_archive_hints(targets, searched) == control
+
+
+def test_looping_searched_cemetery_discards_only_that_hive(archives, caplog):
+    failed_name, failed = archives[0]
+    good_name, good_hive = archives[1]
+    (failed / "cemetery").symlink_to("cemetery", target_is_directory=True)
+    good = write_archive(good_hive, "b.abc", "abc".ljust(GUID_LENGTH, "x"))
+
+    result = lookup_archive_hints(["b.abc"], archives)
+
+    assert result.archive_hints[0]["matches"] == [{"hive": good_name, "path": str(good)}]
+    assert result.non_bee_ids == frozenset()
+    warning, = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert failed_name in warning.message and "loop" in warning.message.lower()
+
+
+@pytest.mark.parametrize("failure", [
+    "root_resolution", "config_load", "cemetery_resolution", "cemetery_marker",
+])
+def test_ownership_setup_failure_skips_walk(archives, mock_global_bees_dir, monkeypatch, caplog, failure):
     failed_name, failed = archives[0]
     good_name, good_hive = archives[1]
     guid = "abcde".ljust(GUID_LENGTH, "x")
     write_archive(failed, "t1.abc.de", guid)
     good = write_archive(good_hive, "b.abc", guid)
-    registration = tmp_path / "registered"
-    registration.mkdir()
-    write_multi_scope_config(mock_global_bees_dir, {
-        **load_global_config()["scopes"],
-        "/elsewhere/**": {"hives": {"registered": {"path": str(registration)}}},
-    })
     injected = []
     real_resolve, real_stat = Path.resolve, Path.stat
 
     def resolve(path, *args, **kwargs):
-        bad_path = {"root_resolution": failed, "registration_resolution": registration,
-                    "cemetery_resolution": failed / "cemetery"}[failure]
+        bad_path = failed if failure == "root_resolution" else failed / "cemetery"
         if path == bad_path and not injected:
             injected.append(path)
             raise PermissionError("injected ownership resolution failure")
