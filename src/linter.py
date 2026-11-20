@@ -25,7 +25,6 @@ from src.models import Ticket
 from src.paths import (
     ForeignSubtree,
     find_foreign_subtrees,
-    find_ticket_file,
     hive_crossing_reason,
     iter_ticket_files_deep,
     walk_hive,
@@ -1456,6 +1455,19 @@ class Linter:
                     severity="error",
                 )
 
+    def _build_enforcement_path_map(self) -> dict[str, Path]:
+        """Find each ID's first deep-walk match, excluding current foreign roots.
+
+        Unlike the last-scanned-copy map used for validation writes, this map
+        preserves find_ticket_file()'s first-match choice, even for unloadable
+        files. Rebuild after a move: descendants and duplicate walk order may
+        have changed, including when a merge only partly succeeded.
+        """
+        paths: dict[str, Path] = {}
+        for path in iter_ticket_files_deep(Path(self.tickets_dir), skip_dirs=self._foreign_roots):
+            paths.setdefault(path.parent.name, path)
+        return paths
+
     def enforce_directory_structure(self, tickets: list[Ticket], report: LinterReport) -> None:
         """Enforce hierarchical directory structure based on parent relationships.
 
@@ -1483,6 +1495,12 @@ class Linter:
         report_foreign_subtrees()), so a copy of a ticket inside one is never
         taken for the ticket's file or its parent's directory.
 
+        An invocation-local map finds ticket and parent paths with one deep
+        walk while no directories move. It is discarded before every move
+        attempt, including refused and failed moves. The next lookup rebuilds
+        it after _move_ticket_dir() has repointed foreign roots, recovering
+        carried descendants, partial merges and changes to duplicate order.
+
         Args:
             tickets: List of all tickets to check
             report: LinterReport to collect fixes and errors into
@@ -1491,12 +1509,13 @@ class Linter:
         ticket_map = {ticket.id: ticket for ticket in tickets}
 
         hive_path = Path(self.tickets_dir)
+        ticket_paths: dict[str, Path] | None = None
 
         for ticket in self._order_parents_first(tickets, ticket_map):
             try:
-                # Find this ticket's file within the linter's own hive
-                # Use deep=True to find misplaced tickets in non-standard directories
-                ticket_path = find_ticket_file(hive_path, ticket.id, deep=True, skip_dirs=self._foreign_roots)
+                if ticket_paths is None:
+                    ticket_paths = self._build_enforcement_path_map()
+                ticket_path = ticket_paths.get(ticket.id)
 
                 if not ticket_path:
                     logger.warning(f"Could not find file for ticket {ticket.id}, skipping directory enforcement")
@@ -1515,8 +1534,7 @@ class Linter:
                         # Parent doesn't exist - skip enforcement
                         continue
 
-                    # Find parent's path (also deep search since parent may also be misplaced)
-                    parent_path = find_ticket_file(hive_path, ticket.parent, deep=True, skip_dirs=self._foreign_roots)
+                    parent_path = ticket_paths.get(ticket.parent)
                     if not parent_path:
                         # Parent file not found - skip enforcement
                         continue
@@ -1548,6 +1566,7 @@ class Linter:
                         expected_parent_dir.mkdir(parents=True, exist_ok=True)
 
                         # Move the ticket's directory (and all children) to correct location
+                        ticket_paths = None
                         if self._move_ticket_dir(ticket.id, current_dir, expected_dir, report):
                             report.add_fix(
                                 ticket_id=ticket.id,
@@ -1578,6 +1597,7 @@ class Linter:
                         logger.info(f"Moving bee {ticket.id} from {current_dir} to {expected_dir} (hive root)")
 
                         # Move the bee's directory to hive root
+                        ticket_paths = None
                         if self._move_ticket_dir(ticket.id, current_dir, expected_dir, report):
                             report.add_fix(
                                 ticket_id=ticket.id,

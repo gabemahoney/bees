@@ -764,3 +764,199 @@ class TestEnforceDirectoryStructureExistingTarget:
 
         assert [(e.ticket_id, e.error_type) for e in report.errors] == [("b.abc", "directory_enforcement_failed")]
         assert "injected move failure" in report.errors[0].message
+
+
+class TestEnforceDirectoryStructureLookup:
+    """Regression coverage for b.dpy: bounded searches and fresh first-match paths after moves."""
+
+    @pytest.mark.parametrize("bee_count", [pytest.param(4, id="28-tickets"), pytest.param(8, id="56-tickets")])
+    def test_clean_hive_traversal_work_is_linear(self, make_hive, monkeypatch, bee_count):
+        """Clean multilevel enforcement leaves disk untouched with a linear directory-visit budget."""
+        hive = make_hive()
+        layout = []
+        for index in range(bee_count):
+            bee = f"b.a{index:02d}"
+            children = [f"t1.a{index:02d}.{suffix}" for suffix in ("aa", "bb")]
+            layout.append(("", bee, {"children": children}))
+            for child in children:
+                grandchildren = [f"t2.{child[3:]}.{suffix}" for suffix in ("aa", "bb")]
+                layout.append((bee, child, {"type": "t1", "parent": bee, "children": grandchildren}))
+                for grandchild in grandchildren:
+                    layout.append((f"{bee}/{child}", grandchild, {"type": "t2", "parent": child}))
+        _build(hive, layout, {})
+        tickets = [read_ticket(tid, file_path=hive / subdir / tid / f"{tid}.md") for subdir, tid, _ in layout]
+        before = _tree(hive)
+        directory_count = 1 + sum(data is None for data in before.values())
+        real_scandir = os.scandir
+        visits = 0
+
+        def count_scandir(path):
+            nonlocal visits
+            if isinstance(path, (str, os.PathLike)) and Path(path).is_relative_to(hive):
+                visits += 1
+            return real_scandir(path)
+
+        report = LinterReport()
+        linter = Linter(str(hive), hive_name="test_hive")
+        # Measure only enforcement; fixture construction, reads and snapshots are outside the budget.
+        with monkeypatch.context() as counter:
+            counter.setattr(os, "scandir", count_scandir)
+            linter.enforce_directory_structure(tickets, report)
+
+        assert report.fixes == []
+        assert report.errors == []
+        assert _tree(hive) == before
+        assert visits <= 8 * directory_count, (
+            f"{visits} directory visits for {directory_count} directories exceeds the 8-per-directory budget"
+        )
+
+    def test_duplicate_run_repairs_last_copy_but_moves_first_copy(self, make_hive):
+        """Validation writes the last scanned parent; enforcement moves the first copy and places its child."""
+        hive = make_hive()
+        last = write_ticket_file(hive / "z", "b.abc", title="Last parent", body="Last parent body.")
+        first = write_ticket_file(
+            hive / "a" / "deeper", "b.abc", title="First parent", body="First parent body."
+        )
+        child = write_ticket_file(hive, "t1.abc.aa", type="t1", parent="b.abc", body="Child body.")
+        before = _files(hive)
+
+        report = Linter(str(hive), hive_name="test_hive", auto_fix=True).run()
+
+        assert [(e.ticket_id, e.error_type) for e in report.errors] == [("b.abc", "duplicate_id")]
+        assert [(f.ticket_id, f.fix_type) for f in report.fixes] == [
+            ("b.abc", "add_child"),
+            ("b.abc", "move_directory"),
+            ("t1.abc.aa", "move_directory"),
+        ]
+        repaired = read_ticket("b.abc", file_path=last)
+        assert repaired.children == ["t1.abc.aa"]
+        assert (repaired.title, repaired.body) == ("Last parent", "Last parent body.")
+        assert last.read_bytes() != before["z/b.abc/b.abc.md"]
+        assert _files(hive) == {
+            "b.abc/b.abc.md": before["a/deeper/b.abc/b.abc.md"],
+            "b.abc/t1.abc.aa/t1.abc.aa.md": before["t1.abc.aa/t1.abc.aa.md"],
+            "z/b.abc/b.abc.md": last.read_bytes(),
+        }
+        assert not first.parent.exists()
+        assert not child.parent.exists()
+
+    def test_unloadable_duplicate_ticket_uses_first_deep_walk_match(self, make_hive):
+        """The first deep copy moves even when unloadable and only the later copy has a Ticket object."""
+        hive = make_hive()
+        last = write_ticket_file(hive / "z", "b.abc", title="Last copy")
+        first = write_ticket_file(hive / "a" / "deeper", "b.abc", title="First copy")
+        tickets = [read_ticket("b.abc", file_path=last)]
+        first.write_text("not ticket frontmatter\n")
+        before = _tree(hive)
+        report = LinterReport()
+
+        Linter(str(hive), hive_name="test_hive").enforce_directory_structure(tickets, report)
+
+        assert report.errors == []
+        assert [(f.ticket_id, f.fix_type) for f in report.fixes] == [("b.abc", "move_directory")]
+        assert _files(hive) == _moved(before, "a/deeper/b.abc", "b.abc")
+        assert not first.parent.exists()
+
+    def test_duplicate_parent_uses_first_deep_walk_match(self, make_hive):
+        """A child uses the first parent copy, independently of the supplied Ticket list order."""
+        hive = make_hive()
+        last = write_ticket_file(hive / "z", "t1.abc.aa", type="t1", parent="b.abc", title="Last parent")
+        first = write_ticket_file(
+            hive / "a" / "deeper", "t1.abc.aa", type="t1", parent="b.abc", title="First parent"
+        )
+        child = write_ticket_file(hive, "t2.abc.aa.bb", type="t2", parent="t1.abc.aa")
+        # The absent bee keeps both parent copies in place, isolating the child's parent lookup.
+        tickets = [
+            read_ticket("t2.abc.aa.bb", file_path=child),
+            read_ticket("t1.abc.aa", file_path=last),
+            read_ticket("t1.abc.aa", file_path=first),
+        ]
+        before = _tree(hive)
+        report = LinterReport()
+
+        Linter(str(hive), hive_name="test_hive").enforce_directory_structure(tickets, report)
+
+        assert report.errors == []
+        assert [(f.ticket_id, f.fix_type) for f in report.fixes] == [("t2.abc.aa.bb", "move_directory")]
+        assert _files(hive) == _moved(before, "t2.abc.aa.bb", "a/deeper/t1.abc.aa/t2.abc.aa.bb")
+
+    def test_parent_move_changes_which_duplicate_child_is_first(self, make_hive):
+        """Moving a/b.zzz to b.zzz makes b.yyy's child copy win; each input copy reports the conflict."""
+        hive = make_hive()
+        layout = [
+            ("a/b.zzz", "t1.zzz.aa", {"type": "t1", "parent": "b.zzz", "title": "Initially first"}),
+            ("a", "b.zzz", {"children": ["t1.zzz.aa"]}),
+            ("", "b.yyy", {}),
+            ("b.yyy", "t1.zzz.aa", {"type": "t1", "parent": "b.zzz", "title": "First after move"}),
+        ]
+        _build(hive, layout, {})
+        tickets = [read_ticket(tid, file_path=hive / subdir / tid / f"{tid}.md") for subdir, tid, _ in layout]
+        before = _tree(hive)
+        report = LinterReport()
+
+        Linter(str(hive), hive_name="test_hive").enforce_directory_structure(tickets, report)
+
+        assert [(f.ticket_id, f.fix_type) for f in report.fixes] == [("b.zzz", "move_directory")]
+        assert [(e.ticket_id, e.error_type) for e in report.errors] == [("t1.zzz.aa", "move_target_conflict")] * 2
+        assert _files(hive) == _moved(before, "a/b.zzz", "b.zzz")
+
+    @pytest.mark.parametrize("partial", [pytest.param(False, id="successful"), pytest.param(True, id="partial")])
+    def test_ordinary_merge_refreshes_later_child_and_parent_lookups(self, make_hive, monkeypatch, partial):
+        """After an ordinary merge, including a partial failure, a child is found and placed from its new path."""
+        hive = make_hive()
+        layout = [
+            ("misplaced", "b.abc", {"children": ["t1.abc.aa"]}),
+            ("misplaced/b.abc/payload", "t1.abc.aa", {"type": "t1", "parent": "b.abc"}),
+        ]
+        _build(hive, layout, {"misplaced/b.abc/zzz.txt": "left until last", "b.abc/keep.txt": "keep"})
+        tickets = [read_ticket(tid, file_path=hive / subdir / tid / f"{tid}.md") for subdir, tid, _ in layout]
+        before = _tree(hive)
+        if partial:
+            # b.abc.md and payload move first; zzz.txt stays behind, without staging.
+            fail_nth_move(monkeypatch, 3)
+        report = LinterReport()
+
+        Linter(str(hive), hive_name="test_hive").enforce_directory_structure(tickets, report)
+
+        expected = _moved(before, "misplaced/b.abc", "b.abc")
+        expected = _moved(expected, "b.abc/payload/t1.abc.aa", "b.abc/t1.abc.aa")
+        if partial:
+            expected["misplaced/b.abc/zzz.txt"] = expected.pop("b.abc/zzz.txt")
+        assert _files(hive) == expected
+        assert (hive / "misplaced/b.abc").exists() == partial
+        assert not (hive / "b.abc/payload/t1.abc.aa").exists()
+        assert [(e.ticket_id, e.error_type) for e in report.errors] == (
+            [("b.abc", "directory_enforcement_failed")] if partial else []
+        )
+        expected_fixes = ([] if partial else [("b.abc", "move_directory")]) + [("t1.abc.aa", "move_directory")]
+        assert [(f.ticket_id, f.fix_type) for f in report.fixes] == expected_fixes
+
+    @pytest.mark.parametrize("present_first", [pytest.param(True, id="populated"), pytest.param(False, id="empty")])
+    def test_same_linter_searches_changed_tree_on_second_call(self, make_hive, present_first):
+        """Neither a populated lookup nor a missing-file result may survive the enforcement call."""
+        hive = make_hive()
+        path = write_ticket_file(hive, "b.abc")
+        ticket = read_ticket("b.abc", file_path=path)
+        first_dir = path.parent
+        if not present_first:
+            first_dir = first_dir.rename(hive.parent / "outside")
+        before = _tree(hive)
+        linter = Linter(str(hive), hive_name="test_hive")
+        first_report = LinterReport()
+
+        linter.enforce_directory_structure([ticket], first_report)
+
+        assert first_report.errors == []
+        assert first_report.fixes == []
+        assert _tree(hive) == before
+        (hive / "relocated").mkdir()
+        first_dir.rename(hive / "relocated/b.abc")
+        changed = _tree(hive)
+        second_report = LinterReport()
+
+        linter.enforce_directory_structure([ticket], second_report)
+
+        assert second_report.errors == []
+        assert [(f.ticket_id, f.fix_type) for f in second_report.fixes] == [("b.abc", "move_directory")]
+        assert _files(hive) == _moved(changed, "relocated/b.abc", "b.abc")
+        assert not (hive / "relocated/b.abc").exists()

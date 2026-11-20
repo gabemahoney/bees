@@ -1353,7 +1353,7 @@ class TestWalkOnError:
 
 
 class TestWalkSkipDirs:
-    """walk_hive and find_ticket_file never enter the skip_dirs (b.94t).
+    """Hive walks, deep iteration and file lookups prune skip_dirs (b.94t, b.dpy).
 
     Layout: hive holds b.aaa with t1.aaa.bc and a folder fixture/ (b.fff inside), and a misplaced misc/b.fff.
     """
@@ -1382,6 +1382,53 @@ class TestWalkSkipDirs:
         everything = list(walk_hive(hive))
 
         assert list(walk_hive(hive, skip_dirs=[tmp_path / "elsewhere", tmp_path / "hive-sibling"])) == everything
+
+    @pytest.mark.parametrize("as_type", [Path, str])
+    def test_deep_iterator_prunes_skip_dirs_before_visiting_descendants(self, hive, monkeypatch, as_type):
+        """Prune both plain and ticket directories, including their unyielded contents."""
+        roots = [hive / "b.aaa" / "fixture", hive / "b.aaa" / "t1.aaa.bc"]
+        write_ticket_file(roots[0] / "nested", "b.zzz")
+        write_ticket_file(roots[1] / "nested", "t2.aaa.bc.de", type="t2", parent="t1.aaa.bc")
+        visited = []
+        real_scandir = os.scandir
+
+        def observe_scandir(path):
+            visited.append(Path(path))
+            return real_scandir(path)
+
+        monkeypatch.setattr("src.paths.os.scandir", observe_scandir)
+
+        files = list(iter_ticket_files_deep(hive, skip_dirs=[as_type(root) for root in roots]))
+
+        assert files == [hive / "b.aaa" / "b.aaa.md", hive / "misc" / "b.fff" / "b.fff.md"]
+        assert hive / "misc" / "b.fff" in visited
+        # walk_hive may list a pruned root to check its boundary, but must never descend into it.
+        assert not [path for path in visited if any(path != root and path.is_relative_to(root) for root in roots)]
+
+    def test_deep_iterator_ignores_skip_dirs_outside_the_hive(self, hive, tmp_path):
+        """Outside roots, including a sibling sharing the hive's prefix, do not change order."""
+        expected = list(iter_ticket_files_deep(hive))
+
+        outside = [tmp_path / "elsewhere", tmp_path / "hive-sibling"]
+        assert list(iter_ticket_files_deep(hive, skip_dirs=outside)) == expected
+
+    @pytest.mark.parametrize(
+        "kwargs", [pytest.param({}, id="default"), pytest.param({"skip_dirs": ()}, id="explicit_empty")]
+    )
+    def test_deep_iterator_default_and_empty_skip_dirs_keep_current_order(self, hive, kwargs):
+        """The default remains a sorted deep walk, retaining foreign duplicates and misplaced files."""
+        expected = [
+            hive / "b.aaa" / "b.aaa.md",
+            hive / "b.aaa" / "fixture" / "b.fff" / "b.fff.md",
+            hive / "b.aaa" / "t1.aaa.bc" / "t1.aaa.bc.md",
+            hive / "misc" / "b.fff" / "b.fff.md",
+        ]
+
+        assert list(iter_ticket_files_deep(hive, **kwargs)) == expected
+
+    def test_deep_iterator_skip_dirs_is_keyword_only(self, hive):
+        with pytest.raises(TypeError):
+            list(iter_ticket_files_deep(hive, (hive / "b.aaa" / "fixture",)))
 
     @pytest.mark.parametrize("deep", [False, True])
     def test_find_ticket_file_never_enters_a_skipped_ticket_dir(self, hive, deep):

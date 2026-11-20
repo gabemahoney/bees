@@ -33,6 +33,7 @@ import pytest
 
 from src.linter import Linter, TicketScanner
 from src.mcp_hive_ops import _sanitize_hive
+from src.paths import find_ticket_file
 from src.reader import read_ticket
 from tests.helpers import fail_nth_move, tree_snapshot, write_ticket_file
 
@@ -361,6 +362,91 @@ class TestParentLookupSkipsForeignSubtree:
 
 class TestForeignRootInsideMisplacedTicket:
     """What a move of the folder holding a foreign subtree does to it, and to the warning about it (b.94t review)."""
+
+    @pytest.mark.parametrize("relocation", ["destination", "failed_staging"])
+    def test_later_lookups_prune_the_relocated_foreign_root(self, hive, monkeypatch, relocation):
+        """After moving the owner, a first-sorting fixture supplies neither a later ticket nor parent."""
+        owner = (
+            hive / "wrong" / "b.abc"
+            if relocation == "destination"
+            else hive / "b.abc" / "misc" / "deeper" / "b.abc"
+        )
+        write_ticket_file(owner.parent, "b.abc")
+        old_root = owner / "fixture"
+        write_ticket_file(old_root, "b.xyz", title="Foreign ticket")
+        write_ticket_file(old_root, "b.yyy", title="Foreign parent")
+        before = tree_snapshot(old_root)
+        bee = write_ticket_file(hive / "z-misplaced", "b.xyz", title="Hive ticket")
+        parent = write_ticket_file(hive, "b.yyy", title="Hive parent", children=["t1.yyy.aa"])
+        child = write_ticket_file(
+            hive / "z-misplaced", "t1.yyy.aa", type="t1", parent="b.yyy", title="Hive child"
+        )
+        expected = {
+            hive / "b.xyz" / "b.xyz.md": bee.read_bytes(),
+            hive / "b.yyy" / "t1.yyy.aa" / "t1.yyy.aa.md": child.read_bytes(),
+            parent: parent.read_bytes(),
+        }
+        if relocation == "failed_staging":
+            # Stage the owner, move b.abc.md, then fail moving fixture: it stays under *.moving-*.
+            fail_nth_move(monkeypatch, 3)
+
+        linter = Linter(str(hive), hive_name="test_hive", auto_fix=True)
+        enforce = linter.enforce_directory_structure
+        real_walk = os.walk
+        visited = []
+
+        def observe_walk(top, *args, **kwargs):
+            for entry in real_walk(top, *args, **kwargs):
+                if Path(top) == hive:
+                    visited.append(Path(entry[0]))
+                yield entry
+
+        def observe_enforcement(tickets, report):
+            # Initial classification must inspect fixtures. Observe only enforcement's hive-root walks,
+            # excluding the separate nested-hive safety walks rooted at directories about to move.
+            with monkeypatch.context() as scope:
+                scope.setattr("src.paths.os.walk", observe_walk)
+                enforce(tickets, report)
+
+        monkeypatch.setattr(linter, "enforce_directory_structure", observe_enforcement)
+
+        report = linter.run()
+
+        (subtree,) = linter._foreign_subtrees
+        new_root = subtree.root
+        if relocation == "destination":
+            assert new_root == hive / "b.abc" / "fixture"
+            assert [(f.ticket_id, f.fix_type) for f in report.fixes] == [
+                ("b.abc", "move_directory"), ("b.xyz", "move_directory"), ("t1.yyy.aa", "move_directory")
+            ]
+            assert [e.error_type for e in report.errors] == ["foreign_ticket_subtree"]
+        else:
+            assert new_root.parent.name == "b.abc"
+            assert new_root.parent.parent.parent == hive
+            assert new_root.parent.parent.name.startswith("b.abc.moving-")
+            assert [(f.ticket_id, f.fix_type) for f in report.fixes] == [
+                ("b.xyz", "move_directory"), ("t1.yyy.aa", "move_directory")
+            ]
+            assert sorted(e.error_type for e in report.errors) == [
+                "directory_enforcement_failed", "foreign_ticket_subtree"
+            ]
+        assert not old_root.exists()
+        assert (hive / "b.abc" / "b.abc.md").is_file()
+        assert {path: path.read_bytes() for path in expected} == expected
+        assert not bee.exists()
+        assert not child.exists()
+        assert tree_snapshot(new_root) == before
+        # Without pruning, each relocated fixture copy precedes the hive copy in walk order.
+        assert all(new_root.relative_to(hive).parts < path.relative_to(hive).parts for path in expected)
+        for ticket_id in ("b.xyz", "b.yyy"):
+            assert find_ticket_file(hive, ticket_id, deep=True) == new_root / ticket_id / f"{ticket_id}.md"
+        assert new_root.parent in visited  # a later lookup reached the owner's new location
+        assert not [
+            path for path in visited
+            if any(path != root and path.is_relative_to(root) for root in (old_root, new_root))
+        ]
+        (warning,) = report.get_errors(error_type="foreign_ticket_subtree")
+        assert f"'{new_root}'" in warning.message
 
     def test_misplaced_bee_with_a_fixture_is_moved_and_the_fixture_goes_with_it(self, hive):
         """b.abc misplaced in its own folder holds a fixture of b.zzz: b.abc lands at its place, the fixture intact."""

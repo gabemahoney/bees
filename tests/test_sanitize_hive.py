@@ -146,7 +146,11 @@ class TestSanitizeEnclosingHive:
         write_ticket_file(ideas, "t1.ppp.zz", type="t1", parent="b.ppp")
         ticket_ids = ["b.aaa", "b.bbb", "t1.ppp.zz", *NESTED_IDS]
         tickets = [read_ticket(tid, file_path=_find_ticket_file_unpruned(ideas, tid)) for tid in ticket_ids]
-        monkeypatch.setattr("src.linter.find_ticket_file", _find_ticket_file_unpruned)
+        monkeypatch.setattr(
+            Linter,
+            "_build_enforcement_path_map",
+            lambda self: {tid: _find_ticket_file_unpruned(ideas, tid) for tid in ticket_ids},
+        )
         before = _files(ideas)
         report = LinterReport()
 

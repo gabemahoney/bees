@@ -411,7 +411,9 @@ def iter_archive_ticket_files(cemetery_root: Path) -> Generator[Path, None, None
                 yield Path(dirpath) / filename
 
 
-def iter_ticket_files_deep(hive_root: Path) -> Generator[Path, None, None]:
+def iter_ticket_files_deep(
+    hive_root: Path, *, skip_dirs: Iterable[str | os.PathLike] = ()
+) -> Generator[Path, None, None]:
     """Yield all ticket .md files, including misplaced ones.
 
     Broader traversal for the linter: enters all directories except hidden
@@ -421,15 +423,16 @@ def iter_ticket_files_deep(hive_root: Path) -> Generator[Path, None, None]:
     or a registered hive root; see walk_hive()). Only yields files matching
     the {dirname}/{dirname}.md naming convention.
 
-    Yields every match, including tickets inside a foreign subtree (a tree that
-    another ticket's folder holds under a non-ticket directory; see
-    find_foreign_subtrees()). Callers that take the yielded files for the hive's
-    own tickets, like the linter's TicketScanner, filter those out.
+    By default yields every match, including tickets inside a foreign subtree
+    (a tree that another ticket's folder holds under a non-ticket directory; see
+    find_foreign_subtrees()). Callers like the linter's TicketScanner filter
+    those out after discovery. Once foreign roots are known, pass them as
+    skip_dirs to prune their subtrees through walk_hive().
 
     Use iter_ticket_files() for normal operations on well-structured hives.
     Use this function when scanning for misplaced or invalid tickets.
     """
-    for dirpath, _dirs, files in walk_hive(hive_root, enter=_is_deep_walk_dir):
+    for dirpath, _dirs, files in walk_hive(hive_root, enter=_is_deep_walk_dir, skip_dirs=skip_dirs):
         dir_name = Path(dirpath).name
         md_name = f"{dir_name}.md"
         if md_name in files:

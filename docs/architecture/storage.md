@@ -347,8 +347,9 @@ frontend/b.r8p/b.r8p.md
 - Broader traversal for the linter
 - Enters all directories except hidden ones, `evicted/` and `cemetery/`, and never enters a nested hive
 - Finds tickets even in wrong locations or with non-standard directory names
-- Yields tickets in foreign subtrees too; the linter's `TicketScanner` filters those out
-- Used when scanning for misplaced or invalid tickets that need correction
+- By default yields tickets in foreign subtrees too; the linter's `TicketScanner` filters those out after discovery
+- Optional keyword-only `skip_dirs` accepts an iterable of string or path-like roots to prune through `walk_hive()`; roots outside the hive are ignored, and the default empty iterable preserves discovery behavior
+- Used for scanning misplaced or invalid tickets and for directory enforcement's temporary path map, which prunes known foreign roots; see [Directory Structure Enforcement](validation.md#validation-rules) for map lifetime and duplicate selection
 
 **`iter_archive_ticket_files(cemetery_root)`** (`src/paths.py`):
 - Cemetery traversal from an explicitly selected root, used by `lookup_archive_hints()` in `src/archive_hints.py`
@@ -359,7 +360,7 @@ frontend/b.r8p/b.r8p.md
 - Locates a specific ticket's file by ID using selective traversal
 - Supports both strict mode (default, ticket-ID directories only) and deep mode (for finding misplaced tickets)
 - Never enters a nested hive, in either mode, nor any directory in the optional `skip_dirs`
-- Used by the linter's directory enforcement (deep mode, to find a misplaced ticket and its parent, skipping foreign subtrees), and by move-bee, clone-bee and the undertaker to locate a ticket (strict mode)
+- Used by move-bee, clone-bee and the undertaker to locate a ticket (strict mode)
 
 **`get_ticket_path()`** (`src/paths.py`):
 - Builds the path with `compute_ticket_path()`, with no directory walk
