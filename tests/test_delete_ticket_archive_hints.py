@@ -61,12 +61,17 @@ def test_mcp_string_delete_retains_its_distinct_error(write_case, write_call, sp
                       "message": message}
 
 
-def test_cli_single_id_is_still_a_list(write_case, write_both):
+@pytest.mark.parametrize("specimen", [0, 1], ids=["bee", "child"])
+@pytest.mark.parametrize("form", ["short", "long", "guid"])
+@pytest.mark.parametrize("named", [False, True], ids=["all_hives", "named_hive"])
+def test_cli_single_id_is_still_a_list(write_case, write_both, specimen, form, named):
     _, hive, name, specimens = write_case
-    result = write_both("delete_ticket", ["b.abc"], [hive])
+    short, guid, path = specimens[specimen]
+    target = {"short": short, "long": f"{short.split('.')[0]}.{guid}", "guid": guid}[form]
+    result = write_both("delete_ticket", [target], [hive], hive=name if named else None, exit_code=0)
     (hint,) = result.pop("archive_hints")
-    assert_hint(hint, "b.abc", [(name, specimens[0][2])])
-    assert result == {"status": "success", "deleted": [], "not_found": ["b.abc"], "failed": []}
+    assert_hint(hint, target, [(name, path)])
+    assert result == {"status": "success", "deleted": [], "not_found": [target], "failed": []}
 
 
 @pytest.mark.parametrize("target", ["b.xyz", "b.abc", "b.zzz", "b.zz!", "z" * GUID_LENGTH],

@@ -29,18 +29,7 @@ write_call = archive_helpers.write_call
 write_both = archive_helpers.write_both
 
 
-@pytest.fixture
-def move_case(write_case):
-    """Shared archive specimens plus a registered destination in the same scope."""
-    root, source, name, specimens = write_case
-    destination = root / "destination"
-    destination.mkdir()
-    write_archive(destination, "b.dst", "dst".ljust(GUID_LENGTH, "x"))
-    config = load_global_config()
-    config["scopes"][str(root)]["hives"]["destination"] = {"path": str(destination)}
-    save_global_config(config)
-    return SimpleNamespace(root=root, source=source, name=name, destination=destination,
-                           hives=[source, destination], specimens=specimens)
+move_case = archive_helpers.destination_case
 
 
 @pytest.fixture

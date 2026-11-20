@@ -61,15 +61,19 @@ def test_report_slots_and_replacements(write_case, write_both, specimen, form, n
 
 
 @pytest.mark.parametrize("named", [False, True], ids=["all_hives", "named_hive"])
-def test_one_item_mcp_list_keeps_batch_shape(write_case, write_call, named):
+@pytest.mark.parametrize("form", ["short", "long", "guid"])
+@pytest.mark.parametrize("specimen", [0, 1], ids=["bee", "child"])
+def test_one_item_mcp_list_keeps_batch_shape(write_case, write_call, named, form, specimen):
     _, hive, name, specimens = write_case
-    target, _, path = specimens[0]
+    short, guid, path = specimens[specimen]
+    target = {"short": short, "long": f"{short.split('.')[0]}.{guid}", "guid": guid}[form]
     result = write_call("update_ticket", [target], [hive], via="mcp", hive=name if named else None, priority=7)
     (hint,) = result.pop("archive_hints")
     assert_hint(hint, target, [(name, path)])
+    reason = f"Ticket does not exist: {target}" if form == "short" else hint["message"]
     assert result == {
         "status": "success", "updated": [], "not_found": [] if named else [target],
-        "failed": [{"id": target, "reason": f"Ticket does not exist: {target}"}] if named else [],
+        "failed": [{"id": target, "reason": reason}] if named else [],
     }
 
 

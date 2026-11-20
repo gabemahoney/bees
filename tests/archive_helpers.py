@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from src import archive_hints, mcp_server, mcp_ticket_ops
+from src.config import load_global_config, save_global_config
 from src.constants import GUID_LENGTH
 from src.repo_context import get_owning_scope, get_repo_root
 from tests.helpers import tree_snapshot, write_ticket_file
@@ -76,6 +77,20 @@ def write_case(hive_env):
     child = write_archive(hive, "t1.abc.de", child_guid, parent=bee.parent.name)
     write_live(hive)
     return root, hive, name, [("b.abc", guid, bee), ("t1.abc.de", child_guid, child)]
+
+
+@pytest.fixture
+def destination_case(write_case):
+    """Shared archive specimens plus a registered, populated destination in source-first order."""
+    root, source, name, specimens = write_case
+    destination = root / "destination"
+    destination.mkdir()
+    write_archive(destination, "b.dst", "dst".ljust(GUID_LENGTH, "x"))
+    config = load_global_config()
+    config["scopes"][str(root)]["hives"]["destination"] = {"path": str(destination)}
+    save_global_config(config)
+    return SimpleNamespace(root=root, source=source, name=name, destination=destination,
+                           hives=[source, destination], specimens=specimens)
 
 
 @pytest.fixture

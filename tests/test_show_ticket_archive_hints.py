@@ -19,21 +19,12 @@ from src.config import load_bees_config
 from src.constants import GUID_LENGTH
 from src.mcp_server import show_ticket
 from src.repo_context import get_repo_root
+from tests import archive_helpers
 from tests.archive_helpers import assert_hint, cemetery_snapshot, write_archive, write_live
 from tests.conftest import write_multi_scope_config, write_queen_repos_config
 from tests.helpers import break_config_with_trailing_comma, write_ticket_file
 
-
-@pytest.fixture
-def archive_case(hive_env):
-    """A real archived bee/child tree and a live bee in the isolated backend hive."""
-    root, hive, name = hive_env
-    bee_guid = "abc".ljust(GUID_LENGTH, "x")
-    child_guid = "abcde".ljust(GUID_LENGTH, "y")
-    bee = write_archive(hive, "b.abc", bee_guid)
-    child = write_archive(hive, "t1.abc.de", child_guid, parent=bee.parent.name)
-    write_live(hive)
-    return root, hive, name, [("b.abc", bee_guid, bee), ("t1.abc.de", child_guid, child)]
+archive_case = archive_helpers.write_case
 
 
 @pytest.fixture
