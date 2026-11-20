@@ -1211,13 +1211,15 @@ test_id_charset() {
 
 test_id_path_traversal() {
     capture_cmd bees show-ticket --ids "b.../../etc"
-    if [ "$CMD_EXIT" -eq 0 ]; then
-        fail_test "Path traversal rejected" "Expected failure but got success"
+    if [ "$CMD_EXIT" -ne 0 ]; then
+        fail_test "Path traversal rejected" "Expected exit 0, got $CMD_EXIT: $CMD_OUT"
     fi
     assert_no_traceback "$CMD_OUT" "Path traversal rejected"
-    local error_type
-    error_type=$(check_json "$CMD_OUT" "d.get('error_type','')" 2>/dev/null || echo "")
-    # Accept any error (might be invalid_ticket_id or parse error)
+    local valid_response
+    valid_response=$(check_json "$CMD_OUT" "d == {'status': 'success', 'tickets': [], 'not_found': [], 'errors': [{'id': 'b.../../etc', 'reason': 'Invalid ticket ID format', 'error_type': 'invalid_ticket_id'}]}")
+    if [ "$valid_response" != "True" ]; then
+        fail_test "Path traversal rejected" "Expected successful per-ID error, got $CMD_OUT"
+    fi
     pass_test "Path traversal rejected"
 }
 
@@ -3933,11 +3935,15 @@ phase_section 5
 test_id_charset_rejected() {
     # b.000 contains '0' which is excluded from ID_CHARSET
     capture_cmd bees show-ticket --ids "b.000"
-    if [ "$CMD_EXIT" -eq 0 ]; then
-        fail_test "ID charset rejected" "Expected failure but got success"
+    if [ "$CMD_EXIT" -ne 0 ]; then
+        fail_test "ID charset rejected" "Expected exit 0, got $CMD_EXIT: $CMD_OUT"
     fi
-    local error_type
-    error_type=$(check_json "$CMD_OUT" "d.get('error_type','')")
+    local valid_response error_type
+    valid_response=$(check_json "$CMD_OUT" "d.get('status') == 'success' and d.get('tickets') == [] and d.get('not_found') == [] and len(d.get('errors', [])) == 1 and d['errors'][0].get('id') == 'b.000'")
+    if [ "$valid_response" != "True" ]; then
+        fail_test "ID charset rejected" "Expected successful per-ID error for b.000, got $CMD_OUT"
+    fi
+    error_type=$(check_json "$CMD_OUT" "d['errors'][0].get('error_type','')")
     assert_eq "$error_type" "invalid_ticket_id" "ID charset rejected"
 }
 
