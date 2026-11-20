@@ -205,7 +205,9 @@ PRIORITY_TAGGED = {
 
 def _query(cli_runner, *stage: str) -> set[str]:
     terms = ", ".join(f"'{term}'" for term in stage)
-    return set(cli_success(cli_runner, "execute-freeform-query", "--query-yaml", f"stages:\n  - [{terms}]\n")["ticket_ids"])
+    return set(
+        cli_success(cli_runner, "execute-freeform-query", "--query-yaml", f"stages:\n  - [{terms}]\n")["ticket_ids"]
+    )
 
 
 def test_084_tickets_have_no_priority(compat_084, cli_runner):

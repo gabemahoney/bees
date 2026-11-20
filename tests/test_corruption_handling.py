@@ -30,7 +30,6 @@ from tests.test_constants import (
     TITLE_TEST_BEE,
 )
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -80,7 +79,9 @@ async def test_healthy_hive_succeeds_when_other_hive_corrupt(isolated_bees_env):
 
     # Corrupt the backend hive
     write_ticket_file(corrupt_dir, TICKET_ID_CORRUPT_BEE, title="Test Bee", children=[])
-    write_ticket_file(corrupt_dir, TICKET_ID_CORRUPT_TASK, title="Orphaned Task", type="t1", parent=TICKET_ID_CORRUPT_BEE)
+    write_ticket_file(
+        corrupt_dir, TICKET_ID_CORRUPT_TASK, title="Orphaned Task", type="t1", parent=TICKET_ID_CORRUPT_BEE
+    )
 
     # Healthy ticket in frontend hive
     write_ticket_file(healthy_dir, TICKET_ID_TEST_BEE, title=TITLE_TEST_BEE)
@@ -150,7 +151,9 @@ async def test_move_bee_succeeds_when_only_source_hive_corrupt(isolated_bees_env
     # Source hive: corrupt (orphaned-task pattern), but contains the bee to move
     source_dir = helper.create_hive(HIVE_BACKEND)
     write_ticket_file(source_dir, TICKET_ID_CORRUPT_BEE, title="Corrupt Bee", children=[])
-    write_ticket_file(source_dir, TICKET_ID_CORRUPT_TASK, title="Orphaned Task", type="t1", parent=TICKET_ID_CORRUPT_BEE)
+    write_ticket_file(
+        source_dir, TICKET_ID_CORRUPT_TASK, title="Orphaned Task", type="t1", parent=TICKET_ID_CORRUPT_BEE
+    )
     write_ticket_file(source_dir, TICKET_ID_MOVE_BEE_1, title="Move Me")
 
     # Destination hive: healthy (empty)
@@ -284,7 +287,9 @@ async def test_global_generate_index_includes_hive_with_corrupt_ticket(isolated_
 
     # Inject orphaned-task corruption into backend
     write_ticket_file(corrupt_dir, TICKET_ID_CORRUPT_BEE, title="Test Bee", children=[])
-    write_ticket_file(corrupt_dir, TICKET_ID_CORRUPT_TASK, title="Orphaned Task", type="t1", parent=TICKET_ID_CORRUPT_BEE)
+    write_ticket_file(
+        corrupt_dir, TICKET_ID_CORRUPT_TASK, title="Orphaned Task", type="t1", parent=TICKET_ID_CORRUPT_BEE
+    )
 
     # Healthy ticket in frontend
     write_ticket_file(healthy_dir, TICKET_ID_TEST_BEE, title=TITLE_TEST_BEE)
@@ -326,7 +331,9 @@ async def test_global_generate_index_all_hives_have_corrupt_tickets(isolated_bee
     # Corrupt both hives with orphaned-task pattern (same IDs work in separate hive dirs)
     for corrupt_dir in (corrupt_dir_1, corrupt_dir_2):
         write_ticket_file(corrupt_dir, TICKET_ID_CORRUPT_BEE, title="Test Bee", children=[])
-        write_ticket_file(corrupt_dir, TICKET_ID_CORRUPT_TASK, title="Orphaned Task", type="t1", parent=TICKET_ID_CORRUPT_BEE)
+        write_ticket_file(
+            corrupt_dir, TICKET_ID_CORRUPT_TASK, title="Orphaned Task", type="t1", parent=TICKET_ID_CORRUPT_BEE
+        )
 
     result = await _generate_index()
 
@@ -369,7 +376,9 @@ async def test_query_succeeds_on_hive_with_corrupt_ticket(isolated_bees_env):
     )
 
     write_ticket_file(corrupt_dir, TICKET_ID_CORRUPT_BEE, title="Test Bee", children=[])
-    write_ticket_file(corrupt_dir, TICKET_ID_CORRUPT_TASK, title="Orphaned Task", type="t1", parent=TICKET_ID_CORRUPT_BEE)
+    write_ticket_file(
+        corrupt_dir, TICKET_ID_CORRUPT_TASK, title="Orphaned Task", type="t1", parent=TICKET_ID_CORRUPT_BEE
+    )
     write_ticket_file(healthy_dir, TICKET_ID_TEST_BEE, title=TITLE_TEST_BEE)
 
     result = await _execute_named_query("all_bees", resolved_root=helper.base_path)
@@ -394,7 +403,9 @@ async def test_query_scoped_to_healthy_hive_succeeds(isolated_bees_env):
     )
 
     write_ticket_file(corrupt_dir, TICKET_ID_CORRUPT_BEE, title="Test Bee", children=[])
-    write_ticket_file(corrupt_dir, TICKET_ID_CORRUPT_TASK, title="Orphaned Task", type="t1", parent=TICKET_ID_CORRUPT_BEE)
+    write_ticket_file(
+        corrupt_dir, TICKET_ID_CORRUPT_TASK, title="Orphaned Task", type="t1", parent=TICKET_ID_CORRUPT_BEE
+    )
     write_ticket_file(healthy_dir, TICKET_ID_TEST_BEE, title=TITLE_TEST_BEE)
 
     result = await _execute_named_query("all_bees", resolved_root=helper.base_path)

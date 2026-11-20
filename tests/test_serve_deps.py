@@ -55,7 +55,10 @@ def _healthy_modules():
 
 @pytest.fixture
 def fake_install(monkeypatch):
-    """Healthy fake fastmcp and mcp. Returns a function installing overrides: modules (None removes, a module replaces) and versions."""
+    (
+        'Healthy fake fastmcp and mcp. Returns a function installing overrides: modules (None '
+        'removes, a module replaces) and versions.'
+    )
 
     versions = dict(HEALTHY_VERSIONS)
 
@@ -94,7 +97,10 @@ class TestHealthyInstall:
         ],
     )
     def test_missing_metadata_is_tolerated(self, fake_install, versions):
-        """Packages that import fine but report no version (vendored, source checkout) pass: the import probe decides."""
+        (
+            'Packages that import fine but report no version (vendored, source checkout) pass: the '
+            'import probe decides.'
+        )
         fake_install(versions_override=versions)
 
         assert check_serve_dependencies() is None
@@ -133,7 +139,10 @@ class TestFailureKinds:
         assert expected_fragment in message
 
     def test_import_that_raises_another_exception_is_reported(self, fake_install, monkeypatch):
-        """A package that blows up on import (any exception, not only ImportError) is a failed check, never a traceback."""
+        (
+            'A package that blows up on import (any exception, not only ImportError) is a failed '
+            'check, never a traceback.'
+        )
         real_import_module = serve_deps.importlib.import_module
 
         def exploding_import(name, *args, **kwargs):
@@ -151,7 +160,10 @@ class TestFailureKinds:
 
     @pytest.mark.parametrize("package", [pytest.param("fastmcp", id="fastmcp"), pytest.param("mcp", id="mcp")])
     def test_namespace_package_is_incomplete(self, fake_install, package):
-        """A package folder with no package files imports as a namespace package (`__file__` is None), which is the b.zhu half-install."""
+        (
+            'A package folder with no package files imports as a namespace package (`__file__` is '
+            'None), which is the b.zhu half-install.'
+        )
         namespace = types.ModuleType(package)
         namespace.__file__ = None
         namespace.__path__ = []
@@ -195,7 +207,10 @@ class TestFailureKinds:
         ],
     )
     def test_out_of_range_version_is_reported(self, fake_install, versions, package, found):
-        """The check fails on the installed version even though the modules import fine (they do, in b.q4x-style installs)."""
+        (
+            'The check fails on the installed version even though the modules import fine (they do, '
+            'in b.q4x-style installs).'
+        )
         fake_install(versions_override=versions)
 
         message = check_serve_dependencies()
@@ -235,7 +250,9 @@ class TestPipFixCommand:
     def test_command_starts_with_the_quoted_running_interpreter(self):
         command = pip_fix_command()
 
-        assert command.startswith(f"{shlex.quote(sys.executable)} -m pip uninstall -y bees-md fastmcp fastmcp-slim mcp && ")
+        assert command.startswith(
+            f"{shlex.quote(sys.executable)} -m pip uninstall -y bees-md fastmcp fastmcp-slim mcp && "
+        )
         assert command.endswith(f"{shlex.quote(sys.executable)} -m pip install 'bees-md[serve]'")
 
     def test_interpreter_path_with_spaces_is_quoted(self, monkeypatch):

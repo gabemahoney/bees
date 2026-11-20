@@ -134,7 +134,16 @@ class TestPipelineEvaluatorInit:
 
         ticket = pipeline.tickets[TICKET_ID_TK1]
         # Check normalized fields exist
-        for field in ["id", "title", "issue_type", "tags", "parent", "children", "up_dependencies", "down_dependencies"]:
+        for field in [
+            "id",
+            "title",
+            "issue_type",
+            "tags",
+            "parent",
+            "children",
+            "up_dependencies",
+            "down_dependencies",
+        ]:
             assert field in ticket
 
         # Verify relationships parsed correctly
@@ -191,8 +200,12 @@ class TestQueryExecution:
         "stages,expected_ids",
         [
             pytest.param([[f"parent={TICKET_ID_EP1}"]], {TICKET_ID_TK1, TICKET_ID_TK2}, id="parent_filter_alone"),
-            pytest.param([[f"parent={TICKET_ID_EP1}", "type=t1"]], {TICKET_ID_TK1, TICKET_ID_TK2}, id="parent_with_type"),
-            pytest.param([[f"parent={TICKET_ID_EP1}", "tag~api"]], {TICKET_ID_TK1, TICKET_ID_TK2}, id="parent_with_tag"),
+            pytest.param(
+                [[f"parent={TICKET_ID_EP1}", "type=t1"]], {TICKET_ID_TK1, TICKET_ID_TK2}, id="parent_with_type"
+            ),
+            pytest.param(
+                [[f"parent={TICKET_ID_EP1}", "tag~api"]], {TICKET_ID_TK1, TICKET_ID_TK2}, id="parent_with_tag"
+            ),
             pytest.param([[f"parent={TICKET_ID_EP1}"], ["parent"]], {TICKET_ID_EP1}, id="parent_filter_multistage"),
         ],
     )

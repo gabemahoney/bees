@@ -1,5 +1,6 @@
 """Unit tests for mcp_ticket_ops per-hive validation support."""
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -16,17 +17,16 @@ from src.mcp_ticket_ops import (
     validate_parent_tier_relationship,
     validate_ticket_type,
 )
-from src.validator import ValidationError
 from src.paths import get_ticket_path
 from src.reader import read_ticket
 from src.repo_context import repo_root_context
+from src.validator import ValidationError
 from tests.conftest import write_multi_scope_config, write_scoped_config
 from tests.helpers import make_body_at_cap, write_ticket_file
 from tests.test_constants import (
     BODY_MAX_LENGTH,
     HIVE_BACKEND,
     HIVE_FRONTEND,
-    HIVE_TEST,
     TAG_BATCH_BAR,
     TAG_BATCH_BAZ,
     TAG_BATCH_FOO,
@@ -1321,7 +1321,7 @@ class TestShowTicketWalkCount:
         helper.write_config()
 
         ids = []
-        for i, (hive_dir, hive_name) in enumerate([
+        for i, (_, hive_name) in enumerate([
             (hive1_dir, HIVE_BACKEND),
             (hive1_dir, HIVE_BACKEND),
             (hive1_dir, HIVE_BACKEND),
@@ -1357,7 +1357,7 @@ class TestBatchUpdateWalkCount:
         helper.write_config()
 
         ids = []
-        for i, (hive_dir, hive_name) in enumerate([
+        for i, (_, hive_name) in enumerate([
             (hive1_dir, HIVE_BACKEND),
             (hive1_dir, HIVE_BACKEND),
             (hive1_dir, HIVE_BACKEND),
@@ -1585,8 +1585,8 @@ class TestBulkDeleteBatchParentCleanup:
     async def test_bulk_delete_updates_parent_children_list(self, isolated_bees_env):
         """Bulk deleting children removes them from parent's children field."""
         from src.mcp_ticket_ops import _delete_ticket
-        from src.reader import read_ticket
         from src.paths import get_ticket_path
+        from src.reader import read_ticket
         from tests.helpers import write_ticket_file
 
         helper = isolated_bees_env
@@ -1610,6 +1610,7 @@ class TestBulkDeleteBatchParentCleanup:
     async def test_bulk_delete_writes_parent_once(self, isolated_bees_env):
         """Parent ticket is written exactly once even when multiple children are deleted."""
         from unittest.mock import patch
+
         from src.mcp_ticket_ops import _delete_ticket
         from tests.helpers import write_ticket_file
 
@@ -1639,9 +1640,10 @@ class TestBulkDeleteBatchParentCleanup:
     async def test_bulk_delete_multiple_parents_each_written_once(self, isolated_bees_env):
         """When children belong to different parents, each parent is written exactly once."""
         from unittest.mock import patch
+
         from src.mcp_ticket_ops import _delete_ticket
-        from src.reader import read_ticket
         from src.paths import get_ticket_path
+        from src.reader import read_ticket
         from tests.helpers import write_ticket_file
 
         helper = isolated_bees_env
@@ -1678,6 +1680,7 @@ class TestBulkDeleteBatchParentCleanup:
     async def test_bulk_delete_bees_have_no_parent_cleanup(self, isolated_bees_env):
         """Deleting bee tickets (no parent) skips parent cleanup — no writes to nonexistent parents."""
         from unittest.mock import patch
+
         from src.mcp_ticket_ops import _delete_ticket
         from tests.helpers import write_ticket_file
 
@@ -1707,11 +1710,12 @@ class TestBulkDeleteBatchParentCleanup:
     async def test_delete_with_dependencies_true_and_batch_cleanup(self, isolated_bees_env):
         """delete_with_dependencies=True combined with bulk delete cleans dep refs and batch-updates parent."""
         from unittest.mock import patch
-        from src.mcp_ticket_ops import _delete_ticket
-        from src.reader import read_ticket
-        from src.paths import get_ticket_path
-        from tests.helpers import write_ticket_file
+
         import src.mcp_ticket_ops as ops_module
+        from src.mcp_ticket_ops import _delete_ticket
+        from src.paths import get_ticket_path
+        from src.reader import read_ticket
+        from tests.helpers import write_ticket_file
 
         helper = isolated_bees_env
         hive_dir = helper.create_hive(HIVE_BACKEND)
@@ -2366,6 +2370,7 @@ class TestSetStatusValuesGlobScope:
     async def test_set_on_glob_scope_hive_writes_to_correct_scope(self, mock_global_bees_dir):
         """Status values should be written to the hive's identity.json, not config.json."""
         from pathlib import Path
+
         from src.config import load_global_config
         from src.mcp_hive_ops import read_identity
 
@@ -2410,6 +2415,7 @@ class TestSetStatusValuesGlobScope:
     async def test_repo_scope_still_works(self, mock_global_bees_dir):
         """Regression: scope='repo_scope' case must still work correctly (uses find_matching_scope)."""
         from pathlib import Path
+
         from src.config import load_global_config
 
         write_multi_scope_config(mock_global_bees_dir, _make_glob_and_exact_scopes())
@@ -2432,6 +2438,7 @@ class TestSetStatusValuesGlobScope:
     async def test_unset_on_glob_scope_hive_succeeds(self, mock_global_bees_dir):
         """Unsetting status_values on a glob-scope hive should succeed and write null to identity."""
         from pathlib import Path
+
         from src.mcp_hive_ops import read_identity
 
         write_multi_scope_config(mock_global_bees_dir, _make_glob_and_exact_scopes())

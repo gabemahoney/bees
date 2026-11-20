@@ -30,7 +30,7 @@ RELATED FILES:
 
 import pytest
 
-from src.constants import ID_CHARSET, GUID_LENGTH
+from src.constants import GUID_LENGTH, ID_CHARSET
 from src.id_utils import (
     generate_child_tier_id,
     generate_guid,

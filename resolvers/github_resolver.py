@@ -22,7 +22,6 @@ import shutil
 import subprocess
 import sys
 
-
 GITHUB_URL_PATTERN = re.compile(
     r"^https?://([^/]+)/([^/]+)/([^/]+)/(issues|pull)/(\d+)$"
 )

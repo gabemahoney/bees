@@ -12,7 +12,6 @@ from src.migrations.upgrade_v2_to_v3 import upgrade
 from src.parser import parse_frontmatter
 from src.writer import write_ticket_file
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -350,7 +349,10 @@ def test_migration_reads_tab_hand_edited_frontmatter(tmp_path, tail):
 
 
 def test_egg_and_reference_materials_both_present(tmp_path):
-    """When both egg and reference_materials keys exist, egg is removed and reference_materials is preserved unchanged."""
+    (
+        'When both egg and reference_materials keys exist, egg is removed and reference_materials'
+        ' is preserved unchanged.'
+    )
     hive_dir = tmp_path / "h"
     hive_dir.mkdir()
     md = hive_dir / "b.xx" / "b.xx.md"

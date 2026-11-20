@@ -567,10 +567,9 @@ class TestDeleteTicketBottomUp:
             ticket_type="t1", title="Task", parent=bee_id, hive_name=HIVE_BACKEND
         )
         t1_id = t1_result["ticket_id"]
-        t2_result = await _create_ticket(
+        await _create_ticket(
             ticket_type="t2", title="Subtask", parent=t1_id, hive_name=HIVE_BACKEND
         )
-        t2_id = t2_result["ticket_id"]
 
         with patch("src.mcp_ticket_ops.load_global_config", return_value={"delete_with_dependencies": True}), \
              patch("src.mcp_ticket_ops._collect_deletion_set", wraps=real_collect) as spy:

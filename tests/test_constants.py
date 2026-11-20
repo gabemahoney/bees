@@ -23,13 +23,16 @@ Organization:
 # of truth (SR-9.3 / SR-10.4). Tests must never hardcode the literal number.
 from src.constants import BODY_MAX_LENGTH  # noqa: E402, F401
 
-
 # ============================================================================
 # GUID Examples — exactly 32 chars, all from ID_CHARSET, prefix = valid short_id
 # ============================================================================
 GUID_EXAMPLE_BEE = "abc123456789abcdefghjk1234567891"  # bee short_id "abc" (3 chars) + 29 filler
-GUID_EXAMPLE_T1 = "abcde23456789abcdefghj1234567891"  # t1 short_id "abc.de" → stripped seed "abcde" (5 chars) + 27 filler
-GUID_EXAMPLE_T2 = "abcdefg3456789abcdefgh1234567891"  # t2 short_id "abc.de.fg" → stripped seed "abcdefg" (7 chars) + 25 filler
+GUID_EXAMPLE_T1 = (
+    "abcde23456789abcdefghj1234567891"  # t1 short_id "abc.de" → stripped seed "abcde" (5 chars) + 27 filler
+)
+GUID_EXAMPLE_T2 = (
+    "abcdefg3456789abcdefgh1234567891"  # t2 short_id "abc.de.fg" → stripped seed "abcdefg" (7 chars) + 25 filler
+)
 
 # ============================================================================
 # Hive Names
@@ -271,7 +274,9 @@ TICKET_ID_MAIN_LINTER_B = "b.dxy"  # Main test linter ID B
 # ============================================================================
 TICKET_ID_HELPER_TASK_DEP = "t1.def.1a"  # Helper task dependency example (period-separated: 3+2 chars)
 TICKET_ID_HELPER_TASK_JKL = "t1.jkm.1a"  # Helper task JKL example (period-separated: 3+2 chars)
-TICKET_ID_HELPER_TASK_XYZ1 = "t1.xyz.1a"  # Helper task XYZ1 example (period-separated; corresponds to TICKET_FILE_TASK_1)
+TICKET_ID_HELPER_TASK_XYZ1 = (
+    "t1.xyz.1a"  # Helper task XYZ1 example (period-separated; corresponds to TICKET_FILE_TASK_1)
+)
 TICKET_ID_HELPER_BEE_GHI = "b.ghi"  # Helper bee GHI example (from doc examples)
 
 # ============================================================================

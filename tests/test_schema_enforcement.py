@@ -7,11 +7,11 @@ Exempt commands (sanitize_hive, colonize_hive) bypass the schema check.
 import pytest
 
 import src.migrations.manifest as manifest_mod
-from src.migrations.manifest import ManifestEntry
 from src.mcp_hive_ops import _list_hives, _sanitize_hive, colonize_hive_core
 from src.mcp_index_ops import _generate_index
 from src.mcp_move_bee import _move_bee
 from src.mcp_ticket_ops import _create_ticket
+from src.migrations.manifest import ManifestEntry
 
 
 def _pending_hop():

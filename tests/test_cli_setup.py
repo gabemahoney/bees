@@ -14,10 +14,9 @@ from unittest.mock import patch
 import pytest
 
 from src.setup_claude import (
-    handle_setup_claude_cli,
     _HOOK_ENTRY,
+    handle_setup_claude_cli,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers

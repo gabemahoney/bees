@@ -86,8 +86,16 @@ Body text.""")
         "content,match",
         [
             pytest.param("Just plain text", "does not start with", id="missing_frontmatter"),
-            pytest.param(f"---\nid: {TICKET_ID_LEGACY_BEE}\ntitle: [invalid yaml: unclosed\n---\n\nBody.", "Failed to parse YAML", id="malformed_yaml"),
-            pytest.param(f"---\nid: {TICKET_ID_LEGACY_BEE}\ntype: bee\n\nBody without closing delimiter.", "invalid frontmatter format", id="missing_closing"),
+            pytest.param(
+                f"---\nid: {TICKET_ID_LEGACY_BEE}\ntitle: [invalid yaml: unclosed\n---\n\nBody.",
+                "Failed to parse YAML",
+                id="malformed_yaml",
+            ),
+            pytest.param(
+                f"---\nid: {TICKET_ID_LEGACY_BEE}\ntype: bee\n\nBody without closing delimiter.",
+                "invalid frontmatter format",
+                id="missing_closing",
+            ),
             # b.5yy: three dashes inside a value, or on an indented line of one, never close the frontmatter
             pytest.param(
                 f"---\nid: {TICKET_ID_LEGACY_BEE}\ntitle: a---b\n\nBody.",
@@ -180,7 +188,10 @@ Body text.""")
         assert parse_frontmatter(path) == ({"id": TICKET_ID_ABC, "title": "x"}, "Body.")
 
     def test_keep_chomped_last_value_keeps_trailing_newlines(self, tmp_path):
-        """A |+ block scalar as the last key keeps its trailing newlines, since the closing line's newline is not stripped."""
+        (
+            "A |+ block scalar as the last key keeps its trailing newlines, since the closing line's "
+            'newline is not stripped.'
+        )
         path = tmp_path / "test.md"
         path.write_text(f"---\nid: {TICKET_ID_ABC}\ntitle: |+\n  a\n\n\n---\nBody.\n")
 
@@ -218,7 +229,9 @@ class TestValidateTicket:
         """Should pass validation for valid task."""
         ctx = _setup_tiers(tmp_path, mock_global_bees_dir)
         try:
-            validate_ticket({"id": TICKET_ID_LEGACY_TASK, "type": "t1", "title": TITLE_TEST_TASK, "parent": TICKET_ID_LEGACY_BEE})
+            validate_ticket(
+                {"id": TICKET_ID_LEGACY_TASK, "type": "t1", "title": TITLE_TEST_TASK, "parent": TICKET_ID_LEGACY_BEE}
+            )
         finally:
             ctx.__exit__(None, None, None)
 
@@ -226,17 +239,32 @@ class TestValidateTicket:
         """Should pass validation for valid subtask with parent."""
         ctx = _setup_tiers(tmp_path, mock_global_bees_dir)
         try:
-            validate_ticket({"id": TICKET_ID_LEGACY_SUBTASK, "type": "t2", "title": TITLE_TEST_SUBTASK, "parent": TICKET_ID_LEGACY_TASK})
+            validate_ticket(
+                {
+                    "id": TICKET_ID_LEGACY_SUBTASK,
+                    "type": "t2",
+                    "title": TITLE_TEST_SUBTASK,
+                    "parent": TICKET_ID_LEGACY_TASK,
+                }
+            )
         finally:
             ctx.__exit__(None, None, None)
 
     @pytest.mark.parametrize(
         "ticket,match",
         [
-            pytest.param({"id": TICKET_ID_LEGACY_BEE, "title": "Missing type"}, "Missing required field: type", id="missing_type"),
-            pytest.param({"id": TICKET_ID_LEGACY_BEE, "type": "invalid", "title": "Test"}, "Invalid type", id="invalid_type"),
+            pytest.param(
+                {"id": TICKET_ID_LEGACY_BEE, "title": "Missing type"}, "Missing required field: type", id="missing_type"
+            ),
+            pytest.param(
+                {"id": TICKET_ID_LEGACY_BEE, "type": "invalid", "title": "Test"}, "Invalid type", id="invalid_type"
+            ),
             pytest.param({"id": "INVALID-ID", "type": "bee", "title": "Test"}, "Invalid ID format", id="invalid_id"),
-            pytest.param({"id": TICKET_ID_LEGACY_BEE, "type": "bee", "title": "Test", "tags": "not-a-list"}, "must be list", id="tags_not_list"),
+            pytest.param(
+                {"id": TICKET_ID_LEGACY_BEE, "type": "bee", "title": "Test", "tags": "not-a-list"},
+                "must be list",
+                id="tags_not_list",
+            ),
         ],
     )
     def test_validation_errors(self, ticket, match):
@@ -275,19 +303,33 @@ class TestReadTicket:
         "ticket_id,title,type,extra_kwargs,check_fields",
         [
             pytest.param(
-                TICKET_ID_LEGACY_BEE, "Core Schema", "bee",
-                {"tags": ["open", "p0"], "children": [TICKET_ID_LEGACY_TASK], "body": "Implementation of the core schema."},
+                TICKET_ID_LEGACY_BEE,
+                "Core Schema",
+                "bee",
+                {
+                    "tags": ["open", "p0"],
+                    "children": [TICKET_ID_LEGACY_TASK],
+                    "body": "Implementation of the core schema.",
+                },
                 {"tags": ["open", "p0"], "children": [TICKET_ID_LEGACY_TASK]},
                 id="epic",
             ),
             pytest.param(
-                TICKET_ID_LEGACY_TASK, "Design Schema", "t1",
-                {"parent": TICKET_ID_LEGACY_BEE, "up_dependencies": [TICKET_ID_ABC], "body": "Design the ticket schema."},
+                TICKET_ID_LEGACY_TASK,
+                "Design Schema",
+                "t1",
+                {
+                    "parent": TICKET_ID_LEGACY_BEE,
+                    "up_dependencies": [TICKET_ID_ABC],
+                    "body": "Design the ticket schema.",
+                },
                 {"parent": TICKET_ID_LEGACY_BEE, "up_dependencies": [TICKET_ID_ABC]},
                 id="t1",
             ),
             pytest.param(
-                TICKET_ID_LEGACY_SUBTASK, "Write code", "t2",
+                TICKET_ID_LEGACY_SUBTASK,
+                "Write code",
+                "t2",
                 {"parent": TICKET_ID_LEGACY_TASK, "body": "Write the implementation."},
                 {"parent": TICKET_ID_LEGACY_TASK},
                 id="t2",
@@ -323,7 +365,10 @@ class TestReadTicket:
     def test_read_with_extra_fields(self, tmp_path):
         """Should ignore extra fields not in Ticket model."""
         file_path = tmp_path / "test.md"
-        file_path.write_text(f"---\nid: {TICKET_ID_LEGACY_BEE}\ntype: bee\ntitle: {TITLE_TEST_BEE}\nschema_version: '0.1'\ncustom_field: some_value\ntags:\n  - open\n---\n\nBody text.")
+        file_path.write_text(
+            f"---\nid: {TICKET_ID_LEGACY_BEE}\ntype: bee\ntitle: {TITLE_TEST_BEE}\n"
+            "schema_version: '0.1'\ncustom_field: some_value\ntags:\n  - open\n---\n\nBody text."
+        )
 
         ticket = read_ticket(TICKET_ID_LEGACY_BEE, file_path=file_path)
         assert ticket.id == TICKET_ID_LEGACY_BEE
@@ -406,9 +451,21 @@ class TestPermissiveReader:
     @pytest.mark.parametrize(
         "content,match",
         [
-            pytest.param("---\ntype: t1\ntitle: Missing ID\nschema_version: '0.1'\n---\n\nBody.", "Missing required field: id", id="missing_id"),
-            pytest.param(f"---\nid: {TICKET_ID_ABC}\ntype: \ntitle: Empty Type\nschema_version: '0.1'\n---\n\nBody.", "cannot be empty", id="empty_type"),
-            pytest.param("---\nid: 12345\ntype: t1\ntitle: Numeric ID\nschema_version: '0.1'\n---\n\nBody.", "must be string", id="non_string_id"),
+            pytest.param(
+                "---\ntype: t1\ntitle: Missing ID\nschema_version: '0.1'\n---\n\nBody.",
+                "Missing required field: id",
+                id="missing_id",
+            ),
+            pytest.param(
+                f"---\nid: {TICKET_ID_ABC}\ntype: \ntitle: Empty Type\nschema_version: '0.1'\n---\n\nBody.",
+                "cannot be empty",
+                id="empty_type",
+            ),
+            pytest.param(
+                "---\nid: 12345\ntype: t1\ntitle: Numeric ID\nschema_version: '0.1'\n---\n\nBody.",
+                "must be string",
+                id="non_string_id",
+            ),
         ],
     )
     def test_reader_rejects_structural_errors(self, tmp_path, content, match):
@@ -476,7 +533,9 @@ class TestPriorityRead:
         assert "priority" in ticket._raw_keys
 
     @pytest.mark.parametrize("ticket_type", ["bee", "t1"])
-    @pytest.mark.parametrize("raw,stored,_", INVALID_PRIORITY_FRONTMATTER.values(), ids=list(INVALID_PRIORITY_FRONTMATTER))
+    @pytest.mark.parametrize(
+        "raw,stored,_", INVALID_PRIORITY_FRONTMATTER.values(), ids=list(INVALID_PRIORITY_FRONTMATTER)
+    )
     def test_priority_read_without_validation(self, tmp_path, ticket_type, raw, stored, _):
         """A non-integer priority loads as stored (the linter flags it); null and empty read as unset."""
         file_path = write_ticket_file(tmp_path, TICKET_ID_ABC, type=ticket_type, raw_fields={"priority": raw})

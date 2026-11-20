@@ -18,7 +18,6 @@ from src.builtin_resolvers import (
 )
 from tests.test_constants import GITHUB_API_COMMENTS, GITHUB_API_ISSUE, GITHUB_ISSUE_URL
 
-
 # ===========================================================================
 # Convention string constants
 # ===========================================================================

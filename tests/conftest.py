@@ -892,6 +892,7 @@ def cli_runner(capsys):
     def run(argv):
         import sys
         from unittest.mock import patch
+
         from src.cli import main
 
         with patch.object(sys, "argv", ["bees"] + argv):

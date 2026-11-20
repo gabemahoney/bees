@@ -81,7 +81,10 @@ class TestTraverseParent:
         assert executor.traverse(sample_tickets, {TICKET_ID_TK1}, "parent") == {TICKET_ID_EP1}
 
     def test_multiple_tickets_different_parents(self, executor, sample_tickets):
-        assert executor.traverse(sample_tickets, {TICKET_ID_ST1, TICKET_ID_ST3}, "parent") == {TICKET_ID_TK1, TICKET_ID_TK2}
+        assert executor.traverse(sample_tickets, {TICKET_ID_ST1, TICKET_ID_ST3}, "parent") == {
+            TICKET_ID_TK1,
+            TICKET_ID_TK2,
+        }
 
     def test_ticket_without_parent(self, executor, sample_tickets):
         assert executor.traverse(sample_tickets, {TICKET_ID_EP1}, "parent") == set()
@@ -102,7 +105,11 @@ class TestTraverseChildren:
         assert executor.traverse(sample_tickets, {TICKET_ID_EP1}, "children") == {TICKET_ID_TK1, TICKET_ID_TK2}
 
     def test_multiple_tickets_with_children(self, executor, sample_tickets):
-        assert executor.traverse(sample_tickets, {TICKET_ID_TK1, TICKET_ID_TK2}, "children") == {TICKET_ID_ST1, TICKET_ID_ST2, TICKET_ID_ST3}
+        assert executor.traverse(sample_tickets, {TICKET_ID_TK1, TICKET_ID_TK2}, "children") == {
+            TICKET_ID_ST1,
+            TICKET_ID_ST2,
+            TICKET_ID_ST3,
+        }
 
     def test_ticket_without_children(self, executor, sample_tickets):
         assert executor.traverse(sample_tickets, {TICKET_ID_ST1}, "children") == set()
@@ -115,7 +122,10 @@ class TestTraverseDependencies:
         assert executor.traverse(sample_tickets, {TICKET_ID_TK2}, "up_dependencies") == {TICKET_ID_TK1}
 
     def test_multiple_up_dependencies(self, executor, sample_tickets):
-        assert executor.traverse(sample_tickets, {TICKET_ID_TK2, TICKET_ID_EP2}, "up_dependencies") == {TICKET_ID_TK1, TICKET_ID_EP1}
+        assert executor.traverse(sample_tickets, {TICKET_ID_TK2, TICKET_ID_EP2}, "up_dependencies") == {
+            TICKET_ID_TK1,
+            TICKET_ID_EP1,
+        }
 
     def test_no_up_dependencies(self, executor, sample_tickets):
         assert executor.traverse(sample_tickets, {TICKET_ID_EP1}, "up_dependencies") == set()
@@ -218,7 +228,13 @@ class TestComplexTraversals:
 
     def test_ticket_with_all_empty_relationships(self, executor):
         tickets = {
-            TICKET_ID_ISOLATED: {"id": TICKET_ID_ISOLATED, "parent": None, "children": [], "up_dependencies": [], "down_dependencies": []},
+            TICKET_ID_ISOLATED: {
+                "id": TICKET_ID_ISOLATED,
+                "parent": None,
+                "children": [],
+                "up_dependencies": [],
+                "down_dependencies": [],
+            },
         }
         for term in ["parent", "children", "up_dependencies", "down_dependencies"]:
             assert executor.traverse(tickets, {TICKET_ID_ISOLATED}, term) == set()

@@ -114,12 +114,24 @@ class TestCreateChildTicket:
     @pytest.mark.parametrize(
         "parent_type,child_type,child_title,child_desc,child_tags,expected_prefix,expected_len",
         [
-            pytest.param("bee", "t1", TITLE_TEST_TASK, "Task description", ["backend"], "t1.", 9, id="task_with_bee_parent"),
-            pytest.param("t1", "t2", TITLE_TEST_SUBTASK, "Subtask description", None, "t2.", 12, id="subtask_with_task_parent"),
+            pytest.param(
+                "bee", "t1", TITLE_TEST_TASK, "Task description", ["backend"], "t1.", 9, id="task_with_bee_parent"
+            ),
+            pytest.param(
+                "t1", "t2", TITLE_TEST_SUBTASK, "Subtask description", None, "t2.", 12, id="subtask_with_task_parent"
+            ),
         ],
     )
     async def test_create_child_with_parent_success(
-        self, parent_type, child_type, child_title, child_desc, child_tags, expected_prefix, expected_len, hive_tier_config,
+        self,
+        parent_type,
+        child_type,
+        child_title,
+        child_desc,
+        child_tags,
+        expected_prefix,
+        expected_len,
+        hive_tier_config,
     ):
         """Child ticket with valid parent succeeds with bidirectional link."""
         repo_root, hive_path, tier_config = hive_tier_config
@@ -143,11 +155,16 @@ class TestCreateChildTicket:
             )
             grandparent_id = grandparent_result["ticket_id"]
             parent_result = await _create_ticket(
-                ticket_type=parent_type, title=f"Parent {parent_type.capitalize()}", parent=grandparent_id, hive_name=HIVE_BACKEND,
+                ticket_type=parent_type,
+                title=f"Parent {parent_type.capitalize()}",
+                parent=grandparent_id,
+                hive_name=HIVE_BACKEND,
             )
         parent_id = parent_result["ticket_id"]
 
-        child_kwargs = dict(ticket_type=child_type, title=child_title, parent=parent_id, body=child_desc, hive_name=HIVE_BACKEND)
+        child_kwargs = dict(
+            ticket_type=child_type, title=child_title, parent=parent_id, body=child_desc, hive_name=HIVE_BACKEND
+        )
         if child_tags:
             child_kwargs["tags"] = child_tags
         result = await _create_ticket(**child_kwargs)
@@ -169,8 +186,16 @@ class TestCreateChildTicket:
     @pytest.mark.parametrize(
         "ticket_type,title,parent,expected_error",
         [
-            pytest.param("t1", TITLE_TEST_TASK, TICKET_ID_NONEXISTENT, "Parent ticket does not exist", id="task_nonexistent_parent"),
-            pytest.param("t2", TITLE_TEST_SUBTASK, None, "t2 ticket must have t1 parent, got None", id="subtask_without_parent"),
+            pytest.param(
+                "t1",
+                TITLE_TEST_TASK,
+                TICKET_ID_NONEXISTENT,
+                "Parent ticket does not exist",
+                id="task_nonexistent_parent",
+            ),
+            pytest.param(
+                "t2", TITLE_TEST_SUBTASK, None, "t2 ticket must have t1 parent, got None", id="subtask_without_parent"
+            ),
         ],
     )
     async def test_create_child_with_invalid_parent_fails(
@@ -231,7 +256,10 @@ class TestIDFormatValidation:
                 )
                 grandparent_id = grandparent_result["ticket_id"]
                 parent_result = await _create_ticket(
-                    ticket_type=parent_type, title=f"Parent {parent_type}", parent=grandparent_id, hive_name=HIVE_BACKEND
+                    ticket_type=parent_type,
+                    title=f"Parent {parent_type}",
+                    parent=grandparent_id,
+                    hive_name=HIVE_BACKEND,
                 )
             parent_id = parent_result["ticket_id"]
 
@@ -247,7 +275,9 @@ class TestIDFormatValidation:
 
         # Verify ID format
         assert ticket_id.startswith(expected_prefix), f"Expected ID to start with {expected_prefix}, got {ticket_id}"
-        assert len(ticket_id) == expected_len, f"Expected ID length {expected_len}, got {len(ticket_id)} for {ticket_id}"
+        assert len(ticket_id) == expected_len, (
+            f"Expected ID length {expected_len}, got {len(ticket_id)} for {ticket_id}"
+        )
 
         # Verify ticket exists and is readable
         ticket_path = get_ticket_path(ticket_id, ticket_type, HIVE_BACKEND)
@@ -333,7 +363,10 @@ class TestBidirectionalRelationships:
             )
             grandparent_id = grandparent_result["ticket_id"]
             parent_result = await _create_ticket(
-                ticket_type=parent_type, title=f"Parent {parent_type.capitalize()}", parent=grandparent_id, hive_name=HIVE_BACKEND
+                ticket_type=parent_type,
+                title=f"Parent {parent_type.capitalize()}",
+                parent=grandparent_id,
+                hive_name=HIVE_BACKEND,
             )
         parent_id = parent_result["ticket_id"]
 
@@ -364,7 +397,9 @@ class TestBidirectionalRelationships:
         parent_result = await _create_ticket(ticket_type="bee", title="Parent Bee", hive_name=HIVE_BACKEND)
         parent_id = parent_result["ticket_id"]
 
-        ticket1_result = await _create_ticket(ticket_type="t1", title="Task 1", parent=parent_id, hive_name=HIVE_BACKEND)
+        ticket1_result = await _create_ticket(
+            ticket_type="t1", title="Task 1", parent=parent_id, hive_name=HIVE_BACKEND
+        )
         ticket1_id = ticket1_result["ticket_id"]
 
         ticket2_result = await _create_ticket(
@@ -524,7 +559,12 @@ class TestDynamicTierTypes:
         "create_kwargs,expected_error",
         [
             pytest.param(
-                dict(ticket_type="t1", title=TITLE_TEST_TASK, up_dependencies=[TICKET_ID_NONEXISTENT], hive_name=HIVE_BACKEND),
+                dict(
+                    ticket_type="t1",
+                    title=TITLE_TEST_TASK,
+                    up_dependencies=[TICKET_ID_NONEXISTENT],
+                    hive_name=HIVE_BACKEND,
+                ),
                 "Dependency ticket does not exist",
                 id="nonexistent_dependency",
             ),
@@ -563,7 +603,9 @@ class TestDynamicTierTypes:
         parent_result = await _create_ticket(ticket_type="bee", title="Parent Bee", hive_name=HIVE_BACKEND)
         parent_id = parent_result["ticket_id"]
 
-        task_id = (await _create_ticket(ticket_type="t1", title="Existing Task", parent=parent_id, hive_name=HIVE_BACKEND))["ticket_id"]
+        task_id = (
+            await _create_ticket(ticket_type="t1", title="Existing Task", parent=parent_id, hive_name=HIVE_BACKEND)
+        )["ticket_id"]
 
         result = await _create_ticket(
             ticket_type="t1", title=TITLE_TEST_TASK, parent=parent_id,
@@ -595,7 +637,12 @@ class TestEdgeCases:
         "title,body,verify_fn",
         [
             pytest.param("Minimal Epic", None, lambda t: t.title == "Minimal Epic", id="minimal_fields"),
-            pytest.param("Unicode Test: \u4f60\u597d \U0001f680", None, lambda t: t.title == "Unicode Test: \u4f60\u597d \U0001f680", id="unicode_title"),
+            pytest.param(
+                "Unicode Test: \u4f60\u597d \U0001f680",
+                None,
+                lambda t: t.title == "Unicode Test: \u4f60\u597d \U0001f680",
+                id="unicode_title",
+            ),
             pytest.param("Long Description Test", "x" * 10000, lambda t: len(t.body) == 10000, id="long_description"),
         ],
     )
@@ -622,7 +669,12 @@ class TestMultiTierEdgeCases:
                 id="four_tier",
             ),
             pytest.param(
-                {"t1": ("Initiative", "Initiatives"), "t2": ("Epic", "Epics"), "t3": ("Feature", "Features"), "t4": ("Task", "Tasks")},
+                {
+                    "t1": ("Initiative", "Initiatives"),
+                    "t2": ("Epic", "Epics"),
+                    "t3": ("Feature", "Features"),
+                    "t4": ("Task", "Tasks"),
+                },
                 [("t1", "T1"), ("t2", "T2"), ("t3", "T3"), ("t4", "T4")],
                 id="five_tier",
             ),
@@ -639,19 +691,25 @@ class TestMultiTierEdgeCases:
         parent_id = bee_id
         created_ids = []
         for tier_type, tier_title in tier_chain:
-            result = await _create_ticket(ticket_type=tier_type, title=tier_title, parent=parent_id, hive_name=HIVE_BACKEND)
+            result = await _create_ticket(
+                ticket_type=tier_type, title=tier_title, parent=parent_id, hive_name=HIVE_BACKEND
+            )
             assert result["status"] == "success"
             created_ids.append(result["ticket_id"])
             parent_id = result["ticket_id"]
 
         deepest_type, deepest_title = tier_chain[-1]
-        deepest_ticket = read_ticket(created_ids[-1], file_path=get_ticket_path(created_ids[-1], deepest_type, HIVE_BACKEND))
+        deepest_ticket = read_ticket(
+            created_ids[-1], file_path=get_ticket_path(created_ids[-1], deepest_type, HIVE_BACKEND)
+        )
         assert deepest_ticket.title == deepest_title
         assert deepest_ticket.parent == created_ids[-2] if len(created_ids) > 1 else bee_id
         assert deepest_ticket.type == deepest_type
 
         for i in range(len(created_ids) - 1):
-            ticket = read_ticket(created_ids[i], file_path=get_ticket_path(created_ids[i], tier_chain[i][0], HIVE_BACKEND))
+            ticket = read_ticket(
+                created_ids[i], file_path=get_ticket_path(created_ids[i], tier_chain[i][0], HIVE_BACKEND)
+            )
             expected_parent = created_ids[i - 1] if i > 0 else bee_id
             assert ticket.parent == expected_parent
             assert created_ids[i + 1] in ticket.children
@@ -661,7 +719,9 @@ class TestMultiTierEdgeCases:
         setup_child_tiers({})
 
         # Bee should work
-        assert (await _create_ticket(ticket_type="bee", title="Bee Only", hive_name=HIVE_BACKEND))["status"] == "success"
+        assert (await _create_ticket(ticket_type="bee", title="Bee Only", hive_name=HIVE_BACKEND))[
+            "status"
+        ] == "success"
 
         # t1 should fail when child_tiers is empty
         result = await _create_ticket(ticket_type="t1", title="T1 Should Fail", hive_name=HIVE_BACKEND)
@@ -688,7 +748,9 @@ class TestMultiTierEdgeCases:
         if wrong_parent_type == "bee":
             wrong_parent_id = bee_id
         else:
-            wrong_parent_id = (await _create_ticket(ticket_type="t1", title="T1", parent=bee_id, hive_name=HIVE_BACKEND))["ticket_id"]
+            wrong_parent_id = (
+                await _create_ticket(ticket_type="t1", title="T1", parent=bee_id, hive_name=HIVE_BACKEND)
+            )["ticket_id"]
 
         result = await _create_ticket(
             ticket_type=wrong_child_type, title=f"{wrong_child_type} with wrong parent",
@@ -771,7 +833,11 @@ def temp_tickets_dir(tmp_path, monkeypatch, mock_global_bees_dir):
     for name in hive_names:
         (tmp_path / name).mkdir(exist_ok=True)
         display = name.replace("_", " ").title() if "_" in name else name.title()
-        hive_configs[name] = {"path": str(tmp_path / name), "display_name": display, "created_at": datetime.now().isoformat()}
+        hive_configs[name] = {
+            "path": str(tmp_path / name),
+            "display_name": display,
+            "created_at": datetime.now().isoformat(),
+        }
 
     scope_data = {
         "hives": hive_configs,
@@ -801,9 +867,13 @@ class TestCreateTicketWithHive:
             # t1 requires bee parent
             parent_result = await _create_ticket(ticket_type="bee", title="Parent Bee", hive_name=HIVE_BACKEND)
             parent_id = parent_result["ticket_id"]
-            result = await _create_ticket(ticket_type=ticket_type, title=title, body="Backend work", hive_name=HIVE_BACKEND, parent=parent_id)
+            result = await _create_ticket(
+                ticket_type=ticket_type, title=title, body="Backend work", hive_name=HIVE_BACKEND, parent=parent_id
+            )
         else:
-            result = await _create_ticket(ticket_type=ticket_type, title=title, body="Backend work", hive_name=HIVE_BACKEND)
+            result = await _create_ticket(
+                ticket_type=ticket_type, title=title, body="Backend work", hive_name=HIVE_BACKEND
+            )
 
         assert result["status"] == "success"
         ticket_id = result["ticket_id"]
@@ -828,7 +898,9 @@ class TestCreateTicketWithHive:
         grandparent_id = grandparent_result["ticket_id"]
 
         # Create t1 parent with bee grandparent
-        parent_id = (await _create_ticket(ticket_type="t1", title="Parent Task", hive_name=HIVE_BACKEND, parent=grandparent_id))["ticket_id"]
+        parent_id = (
+            await _create_ticket(ticket_type="t1", title="Parent Task", hive_name=HIVE_BACKEND, parent=grandparent_id)
+        )["ticket_id"]
 
         result = await _create_ticket(
             ticket_type="t2", title="Backend Subtask", hive_name=HIVE_BACKEND, parent=parent_id, body="Backend work",
@@ -885,7 +957,11 @@ class TestHiveNameValidation:
 
     @pytest.mark.parametrize(
         "hive_name",
-        [pytest.param("!@#$%", id="all_special_chars"), pytest.param("!!!!", id="all_exclamation_marks"), pytest.param("---", id="all_hyphens")],
+        [
+            pytest.param("!@#$%", id="all_special_chars"),
+            pytest.param("!!!!", id="all_exclamation_marks"),
+            pytest.param("---", id="all_hyphens"),
+        ],
     )
     async def test_invalid_hive_names_raise_error(self, temp_tickets_dir, hive_name):
         """Hive names normalizing to empty return error dict."""
@@ -904,7 +980,11 @@ class TestRequiredHiveName:
 
     @pytest.mark.parametrize(
         "hive_name",
-        [pytest.param(None, id="none_value"), pytest.param("", id="empty_string"), pytest.param("   ", id="whitespace_only")],
+        [
+            pytest.param(None, id="none_value"),
+            pytest.param("", id="empty_string"),
+            pytest.param("   ", id="whitespace_only"),
+        ],
     )
     async def test_create_ticket_with_invalid_hive_value_raises_error(self, temp_tickets_dir, hive_name):
         """Error dict returned when hive_name is None, empty, or whitespace."""
@@ -919,9 +999,14 @@ class TestHiveConfigValidation:
 
     @pytest.mark.parametrize(
         "hive_name, expected_normalized",
-        [pytest.param("nonexistent", "nonexistent", id="nonexistent_hive"), pytest.param("Other Hive", "other_hive", id="unnormalized_nonexistent_hive")],
+        [
+            pytest.param("nonexistent", "nonexistent", id="nonexistent_hive"),
+            pytest.param("Other Hive", "other_hive", id="unnormalized_nonexistent_hive"),
+        ],
     )
-    async def test_create_ticket_with_nonexistent_hive_raises_error(self, multi_hive_config, hive_name, expected_normalized):
+    async def test_create_ticket_with_nonexistent_hive_raises_error(
+        self, multi_hive_config, hive_name, expected_normalized
+    ):
         """Error dict returned when hive does not exist in config."""
         result = await _create_ticket(ticket_type="bee", title="Test Epic", hive_name=hive_name)
         error_msg = result["message"]
@@ -1263,7 +1348,12 @@ class TestPerHiveChildTiers:
         ]:
             marker = hive_dir / ".hive"
             marker.mkdir(parents=True, exist_ok=True)
-            identity = {"normalized_name": name, "display_name": name.title(), "created_at": "2026-02-05T00:00:00", "child_tiers": ct}
+            identity = {
+                "normalized_name": name,
+                "display_name": name.title(),
+                "created_at": "2026-02-05T00:00:00",
+                "child_tiers": ct,
+            }
             write_identity(marker, identity)
 
         scope_data = {
@@ -1335,7 +1425,9 @@ class TestPerHiveChildTiers:
             assert result["ticket_id"].startswith("b.")
 
             # Verify ticket exists
-            ticket = read_ticket(result["ticket_id"], file_path=get_ticket_path(result["ticket_id"], "bee", "bees_only"))
+            ticket = read_ticket(
+                result["ticket_id"], file_path=get_ticket_path(result["ticket_id"], "bee", "bees_only")
+            )
             assert ticket.title == "Bee in Bees-Only Hive"
 
     async def test_create_ticket_hive_tiers_override_global(

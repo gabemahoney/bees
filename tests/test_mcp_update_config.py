@@ -62,7 +62,9 @@ def test_update_config_details_only_pending(monkeypatch):
     }
     called = []
     monkeypatch.setattr(mcp_mod, "preview_pending_migrations", lambda: called.append(1) or preview_result)
-    monkeypatch.setattr(mcp_mod, "run_pending_migrations", lambda: pytest.fail("run_pending_migrations should not be called"))
+    monkeypatch.setattr(
+        mcp_mod, "run_pending_migrations", lambda: pytest.fail("run_pending_migrations should not be called")
+    )
     result = update_config(details_only=True)
     assert len(called) == 1
     assert result["status"] == "success"
@@ -87,7 +89,9 @@ def test_update_config_default_still_runs_migration(monkeypatch):
     """update_config() with no args (details_only=False) still calls run_pending_migrations."""
     called = []
     monkeypatch.setattr(mcp_mod, "run_pending_migrations", lambda: called.append(1) or _UP_TO_DATE)
-    monkeypatch.setattr(mcp_mod, "preview_pending_migrations", lambda: pytest.fail("preview_pending_migrations should not be called"))
+    monkeypatch.setattr(
+        mcp_mod, "preview_pending_migrations", lambda: pytest.fail("preview_pending_migrations should not be called")
+    )
     result = update_config()
     assert len(called) == 1
     assert result["status"] == "success"

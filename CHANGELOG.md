@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The tree now passes the ruff lint check with no diagnostics (b.6i5).
 - Single-ID `update-ticket` and `append-ticket-body` calls with `--hive` now return
   `ticket_not_found` JSON for malformed IDs, matching calls without `--hive` (b.g27).
 - `delete-ticket` batches with `--hive` now report malformed IDs in `not_found`

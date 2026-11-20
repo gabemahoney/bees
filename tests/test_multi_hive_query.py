@@ -33,10 +33,20 @@ from tests.conftest import build_query, write_scoped_config
 from tests.helpers import write_ticket_file
 from tests.test_constants import (
     TICKET_ID_INDEX_BEE_BACKEND1 as TICKET_ID_BACKEND_ABC,
-    TICKET_ID_INDEX_TASK_TEST as TICKET_ID_BACKEND_DEF,
+)
+from tests.test_constants import (
     TICKET_ID_INDEX_BEE_DEFAULT1 as TICKET_ID_DATABASE_DEF,
-    TICKET_ID_INDEX_TASK_FRONTEND as TICKET_ID_FRONTEND_123,
+)
+from tests.test_constants import (
     TICKET_ID_INDEX_BEE_FRONTEND as TICKET_ID_FRONTEND_XYZ,
+)
+from tests.test_constants import (
+    TICKET_ID_INDEX_TASK_FRONTEND as TICKET_ID_FRONTEND_123,
+)
+from tests.test_constants import (
+    TICKET_ID_INDEX_TASK_TEST as TICKET_ID_BACKEND_DEF,
+)
+from tests.test_constants import (
     TICKET_ID_LEGACY_BEE as TICKET_ID_LEGACY_123,
 )
 

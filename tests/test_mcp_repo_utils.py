@@ -1,10 +1,11 @@
 """Tests for MCP repository root detection utilities."""
-import pytest
 from pathlib import Path
-from unittest.mock import Mock, patch
-from src.mcp_repo_utils import get_repo_root_from_path, get_client_repo_root, get_repo_root
+from unittest.mock import Mock
+
+import pytest
 from fastmcp.exceptions import NotFoundError
 
+from src.mcp_repo_utils import get_client_repo_root, get_repo_root, get_repo_root_from_path
 
 # Tests for get_repo_root_from_path()
 

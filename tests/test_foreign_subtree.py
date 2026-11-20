@@ -264,7 +264,10 @@ class TestParentLookupSkipsForeignSubtree:
     """A ticket of the subtree is never taken for a hive ticket's parent or file (b.94t review)."""
 
     def test_child_goes_to_the_hive_parent_not_the_subtrees_copy_of_it(self, hive_with_fixture):
-        """The fixture holds a b.eiv too; the hive's t1.eiv.aa is moved to the hive's b.eiv, the fixture is unchanged."""
+        (
+            "The fixture holds a b.eiv too; the hive's t1.eiv.aa is moved to the hive's b.eiv, the "
+            'fixture is unchanged.'
+        )
         hive, root = hive_with_fixture
         write_ticket_file(hive, "b.eiv", children=["t1.eiv.aa"])
         write_ticket_file(hive / "misc", "t1.eiv.aa", type="t1", parent="b.eiv")
@@ -480,7 +483,10 @@ class TestDanglingReferenceToForeignSubtree:
         assert tree_snapshot(root) == before
 
     async def test_a_missing_ticket_is_still_cleared_next_to_it(self, hive_with_stray_bee):
-        """With the same setting, the reference to b.nnn (found nowhere) is removed and b.bbb stays in up_dependencies."""
+        (
+            'With the same setting, the reference to b.nnn (found nowhere) is removed and b.bbb stays'
+            ' in up_dependencies.'
+        )
         hive, _root = hive_with_stray_bee
 
         result = await _sanitize_hive("test_hive")
@@ -514,11 +520,16 @@ class TestForeignSubtreeOfAnotherHiveInScope:
         assert [(e["ticket_id"], e["error_type"]) for e in result["errors_remaining"]] == [
             ("b.qqq", "dangling_dependency")
         ]
-        assert f"found only in foreign subtree '{hive_b / 'b.abc' / 'notes'}'" in result["errors_remaining"][0]["message"]
+        assert (
+            f"found only in foreign subtree '{hive_b / 'b.abc' / 'notes'}'" in result["errors_remaining"][0]["message"]
+        )
 
 
 class TestMixedDirectoryWithSettledDuplicate:
-    """A directory holding a copy of a settled ticket is a fixture, though another ticket in it looks related (b.94t)."""
+    (
+        'A directory holding a copy of a settled ticket is a fixture, though another ticket in it'
+        ' looks related (b.94t).'
+    )
 
     async def test_mixed_fixture_is_left_byte_identical_with_one_warning(self, hive):
         """b.abc/fixture holds a copy of t1.abc.de and a fixture-only t1.abc.zz: no duplicate_id, move or fix."""

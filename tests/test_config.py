@@ -137,7 +137,9 @@ class TestMatchScopePattern:
             pytest.param("/Users/dev/projects/bees/wt1", "/Users/dev/projects/bees/**", True, id="doublestar_child"),
             pytest.param("/Users/dev/projects/bees/a/b/c", "/Users/dev/projects/bees/**", True, id="doublestar_deep"),
             pytest.param("/Users/dev/projects/other", "/Users/dev/projects/bees/**", False, id="doublestar_no_match"),
-            pytest.param("/Users/dev/projects/bees_other", "/Users/dev/projects/bees/**", False, id="doublestar_no_suffix"),
+            pytest.param(
+                "/Users/dev/projects/bees_other", "/Users/dev/projects/bees/**", False, id="doublestar_no_suffix"
+            ),
             # * single segment match
             pytest.param("/Users/dev/projects/bees", "/Users/dev/projects/bees*", True, id="star_exact"),
             pytest.param("/Users/dev/projects/bees_other", "/Users/dev/projects/bees*", True, id="star_suffix"),
@@ -419,7 +421,10 @@ class TestLoadGlobalConfig:
 
     @pytest.mark.parametrize("layout", ["file_missing", "dir_missing", "dir_is_a_file"])
     def test_missing_file_returns_default(self, mock_global_bees_dir, layout):
-        """No config.json (or no ~/.bees to hold it, or a regular file where ~/.bees should be) is the default, not an error (b.cyd)."""
+        (
+            'No config.json (or no ~/.bees to hold it, or a regular file where ~/.bees should be) is '
+            'the default, not an error (b.cyd).'
+        )
         if layout != "file_missing":
             mock_global_bees_dir.rmdir()
         if layout == "dir_is_a_file":
@@ -463,7 +468,10 @@ class TestLoadGlobalConfig:
 
     @pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="permission bits do not stop root")
     def test_unreadable_config_directory_raises_config_load_error(self, mock_global_bees_dir, request):
-        """~/.bees that cannot be entered (chmod 000) is a ConfigLoadError naming the file, not a raw PermissionError or the default (b.cyd)."""
+        (
+            '~/.bees that cannot be entered (chmod 000) is a ConfigLoadError naming the file, not a '
+            'raw PermissionError or the default (b.cyd).'
+        )
         config_path = mock_global_bees_dir / "config.json"
         config_path.write_text(json.dumps({"scopes": {}, "schema_version": "2.0"}))
         request.addfinalizer(lambda: mock_global_bees_dir.chmod(0o700))
@@ -563,12 +571,33 @@ class TestLoadGlobalConfig:
     @pytest.mark.parametrize(
         "config_key, invalid_value, error_match",
         [
-            pytest.param("delete_with_dependencies", "true", "Global delete_with_dependencies must be a boolean", id="dwd-string_true"),
-            pytest.param("delete_with_dependencies", "false", "Global delete_with_dependencies must be a boolean", id="dwd-string_false"),
-            pytest.param("delete_with_dependencies", 1, "Global delete_with_dependencies must be a boolean", id="dwd-int_one"),
-            pytest.param("delete_with_dependencies", 0, "Global delete_with_dependencies must be a boolean", id="dwd-int_zero"),
-            pytest.param("auto_fix_dangling_refs", "true", "Global auto_fix_dangling_refs must be a boolean", id="afdr-string_true"),
-            pytest.param("auto_fix_dangling_refs", 1, "Global auto_fix_dangling_refs must be a boolean", id="afdr-int_one"),
+            pytest.param(
+                "delete_with_dependencies",
+                "true",
+                "Global delete_with_dependencies must be a boolean",
+                id="dwd-string_true",
+            ),
+            pytest.param(
+                "delete_with_dependencies",
+                "false",
+                "Global delete_with_dependencies must be a boolean",
+                id="dwd-string_false",
+            ),
+            pytest.param(
+                "delete_with_dependencies", 1, "Global delete_with_dependencies must be a boolean", id="dwd-int_one"
+            ),
+            pytest.param(
+                "delete_with_dependencies", 0, "Global delete_with_dependencies must be a boolean", id="dwd-int_zero"
+            ),
+            pytest.param(
+                "auto_fix_dangling_refs",
+                "true",
+                "Global auto_fix_dangling_refs must be a boolean",
+                id="afdr-string_true",
+            ),
+            pytest.param(
+                "auto_fix_dangling_refs", 1, "Global auto_fix_dangling_refs must be a boolean", id="afdr-int_one"
+            ),
         ],
     )
     def test_boolean_global_flag_non_boolean_raises(self, config_key, invalid_value, error_match, mock_global_bees_dir):
@@ -942,8 +971,12 @@ class TestLoadBeesConfig:
     @pytest.mark.parametrize(
         "scope_data,error_match",
         [
-            pytest.param({"hives": {}, "schema_version": 123}, "schema_version must be a string", id="invalid_schema_version"),
-            pytest.param({"hives": {"backend": "not a dict"}}, "Hive 'backend' data must be a dict", id="invalid_hive_data"),
+            pytest.param(
+                {"hives": {}, "schema_version": 123}, "schema_version must be a string", id="invalid_schema_version"
+            ),
+            pytest.param(
+                {"hives": {"backend": "not a dict"}}, "Hive 'backend' data must be a dict", id="invalid_hive_data"
+            ),
         ],
     )
     def test_load_invalid_scope_data(self, tmp_path, monkeypatch, mock_global_bees_dir, scope_data, error_match):
@@ -997,7 +1030,10 @@ class TestSaveBeesConfig:
         global_config = {
             "scopes": {
                 str(tmp_path): {"hives": {}, "child_tiers": {}},
-                "/other/repo": {"hives": {"other": {"path": "/other", "display_name": "Other", "created_at": TS}}, "child_tiers": {}},
+                "/other/repo": {
+                    "hives": {"other": {"path": "/other", "display_name": "Other", "created_at": TS}},
+                    "child_tiers": {},
+                },
             },
             "schema_version": "2.0",
         }
@@ -1010,7 +1046,10 @@ class TestSaveBeesConfig:
         assert "other" in loaded_global["scopes"]["/other/repo"]["hives"]
 
     def test_save_keeps_scope_keys_beesconfig_does_not_model(self, tmp_path, monkeypatch, mock_global_bees_dir):
-        """Regression b.4eb: saving rewrites hives but keeps the scope's named queries, schema_version and unknown keys."""
+        (
+            "Regression b.4eb: saving rewrites hives but keeps the scope's named queries, "
+            'schema_version and unknown keys.'
+        )
         monkeypatch.chdir(tmp_path)
         queries = {"my_query": {"stages": [["status=open"]]}}
         scope = {
@@ -1033,7 +1072,10 @@ class TestSaveBeesConfig:
         from unittest.mock import patch
 
         monkeypatch.chdir(tmp_path)
-        scope_data = {"hives": {"backend": {"path": "/path", "display_name": "Backend", "created_at": TS}}, "child_tiers": {}}
+        scope_data = {
+            "hives": {"backend": {"path": "/path", "display_name": "Backend", "created_at": TS}},
+            "child_tiers": {},
+        }
         write_scoped_config(mock_global_bees_dir, tmp_path, scope_data)
         original_content = (mock_global_bees_dir / "config.json").read_text()
 
@@ -1510,7 +1552,9 @@ class TestStatusValuesConfigValidation:
             pytest.param("scope", ["", "done"], "must not contain empty strings", id="scope_empty_string"),
         ],
     )
-    def test_invalid_status_values_raise_error(self, level, invalid_value, error_match, tmp_path, monkeypatch, mock_global_bees_dir):
+    def test_invalid_status_values_raise_error(
+        self, level, invalid_value, error_match, tmp_path, monkeypatch, mock_global_bees_dir
+    ):
         """Test invalid status_values raise ValueError at global and scope levels."""
         monkeypatch.chdir(tmp_path)
 

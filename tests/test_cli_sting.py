@@ -20,8 +20,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.sting import handle_sting, _CLI_REFERENCE
-
+from src.sting import _CLI_REFERENCE, handle_sting
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -94,7 +93,10 @@ class TestScopeDetection:
         assert out == ""
 
     def test_unloadable_config_reports_on_stderr_and_exits_one(self, capsys, mock_global_bees_dir):
-        """b.cyd: a malformed global config is named on stderr and the command exits 1; stdout stays empty (it is injected into the session)."""
+        (
+            'b.cyd: a malformed global config is named on stderr and the command exits 1; stdout '
+            'stays empty (it is injected into the session).'
+        )
         config_path = mock_global_bees_dir / "config.json"
         config_path.write_text("{invalid json")
 

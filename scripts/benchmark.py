@@ -29,7 +29,6 @@ from src.mcp_query_ops import _execute_freeform_query
 from src.mcp_ticket_ops import _create_ticket, _delete_ticket, _show_ticket, _update_ticket
 from src.repo_context import repo_root_context
 
-
 PERF_DIR = Path(__file__).parent.parent.parent / "tickets" / "perf"
 STRESS_DIR = Path(__file__).parent.parent.parent / "perf" / "stress"
 

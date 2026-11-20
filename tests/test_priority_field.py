@@ -1,25 +1,34 @@
-"""Tests for the optional priority field: setting and clearing it, surviving every ticket rewrite and show-ticket (b.1zh).
-
-PURPOSE:
-priority is an optional integer on every tier. The reader passes any stored value through, so every path that
-reads a ticket and saves it again must write the value back exactly, drop a null or empty one, and never add a key
-to a ticket that has none.
-
-SCOPE - Tests that belong here:
-- create-ticket and update-ticket (single and batch) at the ticket-operation level: set an integer (zero and negative
-  included), omit, clear with null, reject every non-integer with invalid_priority and write nothing
-- Every rewrite path of a ticket holding a priority: update-ticket (single and batch), append-ticket-body,
-  back-link sync, add-child (create-ticket under a parent), delete-ticket parent cleanup, sanitize-hive and the watcher's auto-fix save
-- show-ticket returning priority
-
-SCOPE - Tests that DON'T belong here:
-- Reading and writing priority in isolation -> test_reader.py, test_writer.py
-- The --priority CLI flag -> test_cli_commands.py
-- The priority parameter's MCP schema and rejection through mcp.call_tool -> test_mcp_server.py
-- The help text -> test_mcp_help.py
-- Linting priority -> test_linter.py, test_sanitize_hive.py
-- move-bee and clone-bee keeping priority -> test_move_bee.py, test_clone_bee.py
-"""
+(
+    'Tests for the optional priority field: setting and clearing it, surviving every ticket '
+    'rewrite and show-ticket (b.1zh).\n'
+    '\n'
+    'PURPOSE:\n'
+    'priority is an optional integer on every tier. The reader passes any stored value '
+    'through, so every path that\n'
+    'reads a ticket and saves it again must write the value back exactly, drop a null or '
+    'empty one, and never add a key\n'
+    'to a ticket that has none.\n'
+    '\n'
+    'SCOPE - Tests that belong here:\n'
+    '- create-ticket and update-ticket (single and batch) at the ticket-operation level: set '
+    'an integer (zero and negative\n'
+    '  included), omit, clear with null, reject every non-integer with invalid_priority and '
+    'write nothing\n'
+    '- Every rewrite path of a ticket holding a priority: update-ticket (single and batch), '
+    'append-ticket-body,\n'
+    '  back-link sync, add-child (create-ticket under a parent), delete-ticket parent '
+    "cleanup, sanitize-hive and the watcher's auto-fix save\n"
+    '- show-ticket returning priority\n'
+    '\n'
+    "SCOPE - Tests that DON'T belong here:\n"
+    '- Reading and writing priority in isolation -> test_reader.py, test_writer.py\n'
+    '- The --priority CLI flag -> test_cli_commands.py\n'
+    "- The priority parameter's MCP schema and rejection through mcp.call_tool -> "
+    'test_mcp_server.py\n'
+    '- The help text -> test_mcp_help.py\n'
+    '- Linting priority -> test_linter.py, test_sanitize_hive.py\n'
+    '- move-bee and clone-bee keeping priority -> test_move_bee.py, test_clone_bee.py\n'
+)
 
 import pytest
 
@@ -110,7 +119,9 @@ def backend(isolated_bees_env):
 async def test_priority_survives_rewrite(backend, path_id, raw, stored):
     """A rewrite keeps a valid or invalid priority exactly, drops a null or empty one, adds none to an unset ticket."""
     action, guid_missing = REWRITE_PATHS[path_id]
-    target = write_ticket_file(backend, TARGET, children=[CHILD], **({"guid": None} if guid_missing else {}), **_fields(raw))
+    target = write_ticket_file(
+        backend, TARGET, children=[CHILD], **({"guid": None} if guid_missing else {}), **_fields(raw)
+    )
     write_ticket_file(backend / TARGET, CHILD, type="t1", parent=TARGET, **_fields(raw))
     write_ticket_file(backend, OTHER)
     before = target.read_bytes()
@@ -129,7 +140,9 @@ async def test_show_ticket_returns_priority(backend, ticket_type, raw, stored):
     """show-ticket returns the priority as read: null when unset (absent, null or empty), an invalid one as stored."""
     ticket_id = TARGET if ticket_type == "bee" else CHILD
     write_ticket_file(backend, TARGET, children=[CHILD], **(_fields(raw) if ticket_type == "bee" else {}))
-    write_ticket_file(backend / TARGET, CHILD, type="t1", parent=TARGET, **(_fields(raw) if ticket_type == "t1" else {}))
+    write_ticket_file(
+        backend / TARGET, CHILD, type="t1", parent=TARGET, **(_fields(raw) if ticket_type == "t1" else {})
+    )
 
     result = await _show_ticket([ticket_id])
 

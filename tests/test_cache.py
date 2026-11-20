@@ -293,7 +293,7 @@ class TestWriterEviction:
 
     def test_no_error_on_new_ticket_write(self, isolated_bees_env):
         """write_ticket_file() succeeds without error when no prior cache entry exists."""
-        hive_dir = isolated_bees_env.create_hive("backend")
+        isolated_bees_env.create_hive("backend")
         isolated_bees_env.write_config()
 
         assert not ticket_cache.contains(TICKET_ID_TEST_BEE)
@@ -362,7 +362,10 @@ class TestCachePathStorage:
         assert ticket.title == "Test Bee"
 
     def test_stale_path_triggers_hive_discovery(self, isolated_bees_env):
-        """Stale cached path (FileNotFoundError on stat) evicts entry; re-discovery via compute_ticket_path finds the ticket."""
+        (
+            'Stale cached path (FileNotFoundError on stat) evicts entry; re-discovery via '
+            'compute_ticket_path finds the ticket.'
+        )
         hive_dir = isolated_bees_env.create_hive("backend")
         isolated_bees_env.write_config()
         ticket_file = isolated_bees_env.create_ticket(hive_dir, TICKET_ID_TEST_BEE, "bee", "Test Bee")

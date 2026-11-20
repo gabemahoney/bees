@@ -20,7 +20,6 @@ SCOPE - Tests that DON'T belong here:
 """
 
 import asyncio
-from pathlib import Path
 
 import pytest
 
@@ -35,7 +34,6 @@ from tests.test_constants import (
     HIVE_TIER_EPICS,
     SCOPE_TIER_DEFAULT,
 )
-
 
 # ===========================================================================
 # Error tests (7)

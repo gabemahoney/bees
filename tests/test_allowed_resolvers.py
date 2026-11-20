@@ -13,7 +13,6 @@ from src.config import (
 from src.mcp_hive_ops import colonize_hive_core
 from src.repo_context import repo_root_context
 
-
 TS = "2026-02-01T12:00:00"
 _HIVE_BASE = {"path": "/path", "display_name": "Test", "created_at": TS}
 

@@ -127,7 +127,11 @@ class TestAddNamedQueryTool:
         write_scoped_config(mock_global_bees_dir, tmp_path, {"hives": {}, "child_tiers": {}})
         config_path = mock_global_bees_dir / "config.json"
         config = json.loads(config_path.read_text())
-        config["scopes"]["/other/repo"] = {"hives": {}, "child_tiers": {}, "queries": {"q1": build_query([["type=t1"]])}}
+        config["scopes"]["/other/repo"] = {
+            "hives": {},
+            "child_tiers": {},
+            "queries": {"q1": build_query([["type=t1"]])},
+        }
         config_path.write_text(json.dumps(config, indent=2))
 
         result = _add_named_query("q1", "stages:\n- [type=bee]", scope="repo", resolved_root=tmp_path)
@@ -140,7 +144,11 @@ class TestAddNamedQueryTool:
         write_scoped_config(mock_global_bees_dir, tmp_path, {"hives": {}, "child_tiers": {}})
         config_path = mock_global_bees_dir / "config.json"
         config = json.loads(config_path.read_text())
-        config["scopes"]["/other/repo"] = {"hives": {}, "child_tiers": {}, "queries": {"q1": build_query([["type=t1"]])}}
+        config["scopes"]["/other/repo"] = {
+            "hives": {},
+            "child_tiers": {},
+            "queries": {"q1": build_query([["type=t1"]])},
+        }
         config_path.write_text(json.dumps(config, indent=2))
 
         result = _add_named_query("q1", "stages:\n- [type=bee]", scope="global", resolved_root=tmp_path)
@@ -247,7 +255,11 @@ class TestExecuteNamedQueryTool:
         write_scoped_config(env.global_bees_dir, env.base_path, {"hives": env.hives, "child_tiers": {}})
         config_path = env.global_bees_dir / "config.json"
         config = json.loads(config_path.read_text())
-        config["scopes"]["/other/repo"] = {"hives": {}, "child_tiers": {}, "queries": {"other_q": build_query([["type=t1"]])}}
+        config["scopes"]["/other/repo"] = {
+            "hives": {},
+            "child_tiers": {},
+            "queries": {"other_q": build_query([["type=t1"]])},
+        }
         config_path.write_text(json.dumps(config, indent=2))
 
         result = await _execute_named_query("other_q", resolved_root=env.base_path)
@@ -431,7 +443,11 @@ class TestResolveNamedQuery:
 
         config_path = mock_global_bees_dir / "config.json"
         config = json.loads(config_path.read_text())
-        config["scopes"][str(other_repo)] = {"hives": {}, "child_tiers": {}, "queries": {"other_q": build_query([["type=t1"]])}}
+        config["scopes"][str(other_repo)] = {
+            "hives": {},
+            "child_tiers": {},
+            "queries": {"other_q": build_query([["type=t1"]])},
+        }
         config_path.write_text(json.dumps(config, indent=2))
 
         from src.config import load_global_config
@@ -491,7 +507,11 @@ class TestCheckQueryNameConflict:
         # Add another scope with the query
         config_path = mock_global_bees_dir / "config.json"
         config = json.loads(config_path.read_text())
-        config["scopes"]["/other/repo"] = {"hives": {}, "child_tiers": {}, "queries": {"q1": build_query([["type=t1"]])}}
+        config["scopes"]["/other/repo"] = {
+            "hives": {},
+            "child_tiers": {},
+            "queries": {"q1": build_query([["type=t1"]])},
+        }
         config_path.write_text(json.dumps(config, indent=2))
 
         from src.config import load_global_config
@@ -523,7 +543,11 @@ class TestCheckQueryNameConflict:
         # Add another repo scope with the query
         config_path = mock_global_bees_dir / "config.json"
         config = json.loads(config_path.read_text())
-        config["scopes"]["/other/repo"] = {"hives": {}, "child_tiers": {}, "queries": {"q1": build_query([["type=t1"]])}}
+        config["scopes"]["/other/repo"] = {
+            "hives": {},
+            "child_tiers": {},
+            "queries": {"q1": build_query([["type=t1"]])},
+        }
         config_path.write_text(json.dumps(config, indent=2))
 
         from src.config import load_global_config
@@ -552,7 +576,9 @@ class TestDeleteNamedQueryTool:
     def test_delete_global_query_by_name(self, tmp_path, mock_global_bees_dir):
         """Deletes a globally-registered query by name, leaving others intact."""
         write_scoped_config(mock_global_bees_dir, tmp_path, {"hives": {}, "child_tiers": {}})
-        write_global_queries(mock_global_bees_dir, {"doomed": build_query([["type=bee"]]), "keeper": build_query([["type=t1"]])})
+        write_global_queries(
+            mock_global_bees_dir, {"doomed": build_query([["type=bee"]]), "keeper": build_query([["type=t1"]])}
+        )
 
         result = _delete_named_query("doomed", resolved_root=tmp_path)
         assert result["status"] == RESULT_STATUS_SUCCESS
@@ -685,7 +711,11 @@ class TestListNamedQueryTool:
         # Add a second repo scope with its own query
         config_path = mock_global_bees_dir / "config.json"
         config = json.loads(config_path.read_text())
-        config["scopes"]["/other/repo"] = {"hives": {}, "child_tiers": {}, "queries": {"other_q": build_query([["type=bee"]])}}
+        config["scopes"]["/other/repo"] = {
+            "hives": {},
+            "child_tiers": {},
+            "queries": {"other_q": build_query([["type=bee"]])},
+        }
         config_path.write_text(json.dumps(config, indent=2))
         write_global_queries(mock_global_bees_dir, {"global_q": build_query([["type=bee"]])})
 
@@ -711,7 +741,9 @@ class TestListNamedQueryTool:
         # Write config with a scope that does NOT match tmp_path
         config_path = mock_global_bees_dir / "config.json"
         config = {
-            "scopes": {"/some/other/repo": {"hives": {}, "child_tiers": {}, "queries": {"hidden": build_query([["type=t1"]])}}},
+            "scopes": {
+                "/some/other/repo": {"hives": {}, "child_tiers": {}, "queries": {"hidden": build_query([["type=t1"]])}}
+            },
             "queries": {"visible": build_query([["type=bee"]])},
             "schema_version": GLOBAL_SCHEMA_VERSION,
         }

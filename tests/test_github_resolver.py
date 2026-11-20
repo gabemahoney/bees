@@ -20,7 +20,6 @@ from tests.test_constants import (
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent.parent / "resolvers"))
 from github_resolver import main, parse_github_url  # noqa: E402
 
-
 # ---------------------------------------------------------------------------
 # URL parsing tests
 # ---------------------------------------------------------------------------

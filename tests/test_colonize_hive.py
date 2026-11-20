@@ -36,7 +36,8 @@ from unittest.mock import patch
 import pytest
 
 from src.config import load_global_config
-from src.mcp_hive_ops import _list_hives, colonize_hive_core as colonize_hive
+from src.mcp_hive_ops import _list_hives
+from src.mcp_hive_ops import colonize_hive_core as colonize_hive
 from src.mcp_hive_utils import scan_for_hive
 from src.repo_context import repo_root_context
 from tests.conftest import write_multi_scope_config
@@ -781,7 +782,9 @@ class TestColonizeHiveScope:
         # Should succeed (different bare prefix → no scope conflict)
         assert result["status"] == "success"
 
-    async def test_scope_same_hive_name_at_more_specific_scope_is_blocked(self, git_repo_tmp_path, mock_global_bees_dir):
+    async def test_scope_same_hive_name_at_more_specific_scope_is_blocked(
+        self, git_repo_tmp_path, mock_global_bees_dir
+    ):
         """Same hive name at a more specific overlapping scope is now blocked.
 
         A "My Hive" at /projects/** blocks a "My Hive" at /projects/sub/ because
@@ -1139,7 +1142,9 @@ class TestColonizeHiveCorruptMarker:
                 id="invalid_child_tiers_type",
             ),
             pytest.param(
-                json.dumps({"normalized_name": "my_hive", "display_name": "My Hive", "status_values": {"not": "a list"}}),
+                json.dumps(
+                    {"normalized_name": "my_hive", "display_name": "My Hive", "status_values": {"not": "a list"}}
+                ),
                 None,
                 id="invalid_status_values_type",
             ),
@@ -1406,7 +1411,10 @@ class TestColonizeHiveMalformedGlobalConfig:
     """colonize-hive on a global config that cannot be loaded fails and never overwrites it (b.cyd)."""
 
     async def test_colonize_errors_and_leaves_config_unchanged(self, git_repo_tmp_path, mock_global_bees_dir):
-        """With a hive registered and the file then damaged, a second colonize is a config_load_error and no save happens."""
+        (
+            'With a hive registered and the file then damaged, a second colonize is a '
+            'config_load_error and no save happens.'
+        )
         alpha = git_repo_tmp_path / "alpha"
         alpha.mkdir()
         assert (await colonize_hive("alpha", str(alpha)))["status"] == RESULT_STATUS_SUCCESS

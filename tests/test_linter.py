@@ -428,7 +428,9 @@ class TestBidirectionalValidation:
         write_ticket_file(
             tmp_path, TICKET_ID_ABC, title="Parent Epic", children=[TICKET_ID_LINTER_TASK_MAIN], body="Parent."
         )
-        write_ticket_file(tmp_path / TICKET_ID_ABC, TICKET_ID_LINTER_TASK_MAIN, title="Child Task", type="t1", body="Child.")
+        write_ticket_file(
+            tmp_path / TICKET_ID_ABC, TICKET_ID_LINTER_TASK_MAIN, title="Child Task", type="t1", body="Child."
+        )
 
         report = Linter(str(tmp_path)).run()
         # Asymmetric policy: parent→child direction NOT enforced, no "orphaned_parent" error
@@ -552,7 +554,9 @@ class TestBidirectionalValidation:
         "child_id,child_type,expected_error",
         [
             pytest.param("INVALID-ID", "t1", "invalid_child_id", id="invalid_child_id_format"),
-            pytest.param(TICKET_ID_LINTER_SUBTASK_MAIN, "t2", "invalid_child_type", id="invalid_child_type_bee_expects_t1"),
+            pytest.param(
+                TICKET_ID_LINTER_SUBTASK_MAIN, "t2", "invalid_child_type", id="invalid_child_type_bee_expects_t1"
+            ),
             pytest.param(TICKET_ID_LINTER_TASK_MAIN, "t1", None, id="valid_child_type"),
         ],
     )
@@ -591,7 +595,9 @@ class TestBidirectionalValidation:
                 # Valid child - no errors
                 child_id_errors = report.get_errors(error_type="invalid_child_id", ticket_id=TICKET_ID_ABC)
                 child_type_errors = report.get_errors(error_type="invalid_child_type", ticket_id=TICKET_ID_ABC)
-                tier_parent_errors = report.get_errors(error_type="invalid_tier_parent", ticket_id=TICKET_ID_LINTER_TASK_MAIN)
+                tier_parent_errors = report.get_errors(
+                    error_type="invalid_tier_parent", ticket_id=TICKET_ID_LINTER_TASK_MAIN
+                )
                 assert len(child_id_errors) == 0
                 assert len(child_type_errors) == 0
                 assert len(tier_parent_errors) == 0
@@ -624,7 +630,12 @@ class TestBidirectionalValidation:
 
         # Create downstream ticket with up_dependency
         write_ticket_file(
-            tmp_path, TICKET_ID_LINTER_DEP_A, title="Downstream", type="t1", up_dependencies=[dependency_id], body="Down."
+            tmp_path,
+            TICKET_ID_LINTER_DEP_A,
+            title="Downstream",
+            type="t1",
+            up_dependencies=[dependency_id],
+            body="Down.",
         )
 
         report = Linter(str(tmp_path)).run()
@@ -709,10 +720,18 @@ class TestBidirectionalValidation:
         """Same-type dependencies (two bees with up/down deps) → no cross_type_dependency error."""
         # Create two bee tickets with bidirectional dependency
         write_ticket_file(
-            tmp_path, TICKET_ID_ABC, title="Bee A", up_dependencies=[TICKET_ID_LINTER_VALID], body="Bee A depends on Bee B."
+            tmp_path,
+            TICKET_ID_ABC,
+            title="Bee A",
+            up_dependencies=[TICKET_ID_LINTER_VALID],
+            body="Bee A depends on Bee B.",
         )
         write_ticket_file(
-            tmp_path, TICKET_ID_LINTER_VALID, title="Bee B", down_dependencies=[TICKET_ID_ABC], body="Bee B is upstream of Bee A."
+            tmp_path,
+            TICKET_ID_LINTER_VALID,
+            title="Bee B",
+            down_dependencies=[TICKET_ID_ABC],
+            body="Bee B is upstream of Bee A.",
         )
 
         report = Linter(str(tmp_path)).run()
@@ -1528,7 +1547,9 @@ class TestReferenceMaterialsFieldValidation:
         repo_root, tickets_dir, hive_name = hive_env
 
         # Create bee ticket file WITHOUT reference_materials field using omit_reference_materials=True
-        write_ticket_file(tickets_dir, TICKET_ID_ABC, title="Bee Without Reference Materials", omit_reference_materials=True)
+        write_ticket_file(
+            tickets_dir, TICKET_ID_ABC, title="Bee Without Reference Materials", omit_reference_materials=True
+        )
 
         report = Linter(str(tickets_dir), hive_name=hive_name).run()
         errors = report.get_errors(error_type="missing_reference_materials_field")
@@ -1541,7 +1562,9 @@ class TestReferenceMaterialsFieldValidation:
         """Bee with reference_materials: null in frontmatter passes validation."""
         repo_root, tickets_dir, hive_name = hive_env
 
-        write_ticket_file(tickets_dir, TICKET_ID_ABC, title="Bee With Null Reference Materials", reference_materials=None)
+        write_ticket_file(
+            tickets_dir, TICKET_ID_ABC, title="Bee With Null Reference Materials", reference_materials=None
+        )
 
         report = Linter(str(tickets_dir), hive_name=hive_name).run()
         errors = report.get_errors(error_type="missing_reference_materials_field")
@@ -1576,7 +1599,9 @@ class TestReferenceMaterialsFieldValidation:
         repo_root, tickets_dir, hive_name = hive_env
 
         # Create bee without reference_materials field using omit_reference_materials=True
-        write_ticket_file(tickets_dir, TICKET_ID_ABC, title="Bee Missing Reference Materials", omit_reference_materials=True)
+        write_ticket_file(
+            tickets_dir, TICKET_ID_ABC, title="Bee Missing Reference Materials", omit_reference_materials=True
+        )
 
         # Run sanitize_hive
         result = await _sanitize_hive(hive_name)
@@ -1789,7 +1814,12 @@ class TestPerHiveLinterValidation:
         # hive1: Create t1 with t1 parent (invalid - t1 should have bee parent)
         write_ticket_file(hive_paths["hive1"], "b.abc", title="Hive1 Bee", children=["t1.xyz.ab"])
         write_ticket_file(
-            hive_paths["hive1"] / "b.abc", "t1.xyz.ab", title="T1 Parent", type="t1", parent="b.abc", children=["t1.def.ab"]
+            hive_paths["hive1"] / "b.abc",
+            "t1.xyz.ab",
+            title="T1 Parent",
+            type="t1",
+            parent="b.abc",
+            children=["t1.def.ab"],
         )
         # Invalid: t1.def.ab has t1.xyz.ab as parent (should be bee)
         write_ticket_file(
@@ -1801,7 +1831,9 @@ class TestPerHiveLinterValidation:
         write_ticket_file(
             hive_paths["hive2"] / "b.ghi", "t1.jkm.ab", title="T1", type="t1", parent="b.ghi", children=["t2.mno.ab.cd"]
         )
-        write_ticket_file(hive_paths["hive2"] / "b.ghi" / "t1.jkm.ab", "t2.mno.ab.cd", title="T2", type="t2", parent="t1.jkm.ab")
+        write_ticket_file(
+            hive_paths["hive2"] / "b.ghi" / "t1.jkm.ab", "t2.mno.ab.cd", title="T2", type="t2", parent="t1.jkm.ab"
+        )
 
         # Mock load_bees_config to return our custom config
         with patch("src.config.load_bees_config", return_value=config):
@@ -2000,7 +2032,9 @@ Test body."""
         status_errors = report.get_errors(ticket_id=TICKET_ID_ABC)
         # Filter for status-related errors only (invalid_field_type, invalid_status)
         status_related = [
-            e for e in status_errors if e.error_type in ["invalid_field_type", "invalid_status"] and "status" in e.message.lower()
+            e
+            for e in status_errors
+            if e.error_type in ["invalid_field_type", "invalid_status"] and "status" in e.message.lower()
         ]
         assert len(status_related) == 0
 
@@ -2193,19 +2227,29 @@ class TestPriorityFieldValidation:
         ticket_type, ticket_id = request.param
 
         def run(raw=None):
-            write_ticket_file(tmp_path, ticket_id, type=ticket_type, raw_fields={} if raw is None else {"priority": raw})
+            write_ticket_file(
+                tmp_path, ticket_id, type=ticket_type, raw_fields={} if raw is None else {"priority": raw}
+            )
             report = Linter(str(tmp_path)).run()
             assert report.get_errors(error_type="disallowed_field", ticket_id=ticket_id) == []
-            return [e for e in report.get_errors(error_type="invalid_field_type", ticket_id=ticket_id) if "priority" in e.message]
+            return [
+                e
+                for e in report.get_errors(error_type="invalid_field_type", ticket_id=ticket_id)
+                if "priority" in e.message
+            ]
 
         return run
 
-    @pytest.mark.parametrize("raw", [None, "0", "5", "-3", str(2**70)], ids=["absent", "zero", "positive", "negative", "beyond_64_bit"])
+    @pytest.mark.parametrize(
+        "raw", [None, "0", "5", "-3", str(2**70)], ids=["absent", "zero", "positive", "negative", "beyond_64_bit"]
+    )
     def test_integer_or_absent_priority_has_no_error(self, lint_priority, raw):
         """An integer priority, of any sign or size, and an absent one give no error."""
         assert lint_priority(raw) == []
 
-    @pytest.mark.parametrize("raw,_,type_name", INVALID_PRIORITY_FRONTMATTER.values(), ids=list(INVALID_PRIORITY_FRONTMATTER))
+    @pytest.mark.parametrize(
+        "raw,_,type_name", INVALID_PRIORITY_FRONTMATTER.values(), ids=list(INVALID_PRIORITY_FRONTMATTER)
+    )
     def test_non_integer_priority_is_one_error(self, lint_priority, raw, _, type_name):
         """Each non-integer form, a null or empty value included, gives exactly one error naming the type."""
         assert [e.message for e in lint_priority(raw)] == [f"Field 'priority' must be integer, got {type_name}"]

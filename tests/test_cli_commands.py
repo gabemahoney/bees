@@ -113,8 +113,12 @@ def test_create_ticket_invalid_reference_materials(cli_runner, isolated_bees_env
     [
         pytest.param("null", None, id="null"),
         # Empty list is serialized as absent (writer skips empty lists); reads back as None.
-        pytest.param('[]', None, id="empty_list"),
-        pytest.param('[{"url": "https://example.com", "title": "Docs"}]', {"url": "https://example.com", "title": "Docs"}, id="list_of_dicts"),
+        pytest.param("[]", None, id="empty_list"),
+        pytest.param(
+            '[{"url": "https://example.com", "title": "Docs"}]',
+            {"url": "https://example.com", "title": "Docs"},
+            id="list_of_dicts",
+        ),
     ],
 )
 def test_create_ticket_valid_reference_materials(cli_runner, isolated_bees_env, ref_materials_json, expected):
@@ -620,7 +624,9 @@ class TestHiveCommands:
         for hive in result["hives"]:
             assert "scope" in hive
 
-    def test_list_hives_shows_scope_from_multiple_scopes(self, cli_runner, isolated_bees_env, mock_global_bees_dir, tmp_path):
+    def test_list_hives_shows_scope_from_multiple_scopes(
+        self, cli_runner, isolated_bees_env, mock_global_bees_dir, tmp_path
+    ):
         """list-hives merges hives from multiple scopes with correct scope values."""
         scope_wildcard = str(tmp_path.parent) + "/**"
         scope_exact = str(isolated_bees_env.base_path)
@@ -628,18 +634,29 @@ class TestHiveCommands:
         hive_path_a = tmp_path / "hive_a"
         hive_path_a.mkdir(exist_ok=True)
 
-        write_multi_scope_config(mock_global_bees_dir, {
-            scope_wildcard: {
-                "hives": {
-                    "alpha_hive": {"path": str(hive_path_a), "display_name": "Alpha Hive", "created_at": "2024-01-01T00:00:00"},
+        write_multi_scope_config(
+            mock_global_bees_dir,
+            {
+                scope_wildcard: {
+                    "hives": {
+                        "alpha_hive": {
+                            "path": str(hive_path_a),
+                            "display_name": "Alpha Hive",
+                            "created_at": "2024-01-01T00:00:00",
+                        },
+                    },
+                },
+                scope_exact: {
+                    "hives": {
+                        "beta_hive": {
+                            "path": str(tmp_path / "hive_b"),
+                            "display_name": "Beta Hive",
+                            "created_at": "2024-01-01T00:00:00",
+                        },
+                    },
                 },
             },
-            scope_exact: {
-                "hives": {
-                    "beta_hive": {"path": str(tmp_path / "hive_b"), "display_name": "Beta Hive", "created_at": "2024-01-01T00:00:00"},
-                },
-            },
-        })
+        )
 
         stdout, exit_code = cli_runner(["list-hives"])
 
@@ -705,7 +722,9 @@ class TestHiveCommands:
         result = json.loads(stdout)
         assert result["error_type"] == "invalid_scope_pattern"
 
-    def test_colonize_hive_scope_different_bare_prefix_no_conflict(self, cli_runner, isolated_bees_env, tmp_path, mock_global_bees_dir):
+    def test_colonize_hive_scope_different_bare_prefix_no_conflict(
+        self, cli_runner, isolated_bees_env, tmp_path, mock_global_bees_dir
+    ):
         """Different bare prefixes at the same tier do NOT conflict (regression for false-positive bug).
 
         Previously the algorithm compared segment counts; /foo/bar/* and /baz/qux/* have the
@@ -842,7 +861,9 @@ class TestUtilityCommands:
         isolated_bees_env.create_hive("test", "Test")
         isolated_bees_env.write_config()
 
-        cli_runner(["add-named-query", "--query-name", "archive-finished", "--query-yaml", "stages:\n- ['status=finished']"])
+        cli_runner(
+            ["add-named-query", "--query-name", "archive-finished", "--query-yaml", "stages:\n- ['status=finished']"]
+        )
 
         stdout, exit_code = cli_runner(
             ["undertaker", "--hive", "test", "--query-name", "archive-finished"]
@@ -1007,13 +1028,20 @@ class TestMalformedGlobalConfig:
         [
             pytest.param(["colonize-hive", "--name", "Beta", "--path", "{base}/beta"], id="colonize_hive"),
             pytest.param(["abandon-hive", "--hive", "testhive"], id="abandon_hive"),
-            pytest.param(["add-named-query", "--query-name", "q", "--query-yaml", "stages:\n- ['type=bee']"], id="add_named_query"),
-            pytest.param(["create-ticket", "--ticket-type", "bee", "--title", "T", "--hive", "testhive"], id="create_ticket"),
+            pytest.param(
+                ["add-named-query", "--query-name", "q", "--query-yaml", "stages:\n- ['type=bee']"],
+                id="add_named_query",
+            ),
+            pytest.param(
+                ["create-ticket", "--ticket-type", "bee", "--title", "T", "--hive", "testhive"], id="create_ticket"
+            ),
             pytest.param(["list-hives"], id="list_hives"),
             pytest.param(["get-types"], id="get_types"),
         ],
     )
-    def test_command_errors_and_leaves_config_unchanged(self, cli_runner, isolated_bees_env, mock_global_bees_dir, argv):
+    def test_command_errors_and_leaves_config_unchanged(
+        self, cli_runner, isolated_bees_env, mock_global_bees_dir, argv
+    ):
         """Every command that loads the config reports config_load_error naming the file, exit 1, no save."""
         isolated_bees_env.create_hive("testhive", "Test Hive")
         isolated_bees_env.write_config()
@@ -1056,7 +1084,9 @@ def _stored_priority(hive_dir, ticket_id):
 
 def _create_via_cli(cli_runner, *extra, ticket_type="bee"):
     """create-ticket in hive `test` with extra argv; returns (parsed output, exit code)."""
-    stdout, exit_code = cli_runner(["create-ticket", "--ticket-type", ticket_type, "--title", "P", "--hive", "test", *extra])
+    stdout, exit_code = cli_runner(
+        ["create-ticket", "--ticket-type", ticket_type, "--title", "P", "--hive", "test", *extra]
+    )
     return json.loads(stdout), exit_code
 
 

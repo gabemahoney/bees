@@ -21,9 +21,9 @@ from pathlib import Path
 
 from src.config import ChildTierConfig, find_matching_scope, load_bees_config, load_global_config, save_bees_config
 from src.constants import BODY_MAX_LENGTH
+from src.id_utils import generate_guid
 from src.mcp_hive_ops import read_identity, write_identity
 from src.repo_context import get_repo_root
-from src.id_utils import generate_guid
 from tests.test_constants import (
     TICKET_ID_TEST_BEE,
 )
@@ -164,7 +164,10 @@ def run_cli_capture_both(argv, capsys):
 
 
 def cli_success(cli_runner, *argv) -> dict:
-    """Run a bees CLI command through the ``cli_runner`` fixture; assert exit 0 and status "success", return the JSON."""
+    (
+        'Run a bees CLI command through the ``cli_runner`` fixture; assert exit 0 and status '
+        '"success", return the JSON.'
+    )
     stdout, exit_code = cli_runner(list(argv))
     assert exit_code == 0, stdout
     result = json.loads(stdout)

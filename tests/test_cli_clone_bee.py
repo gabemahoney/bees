@@ -1,7 +1,6 @@
 """CLI integration tests for `bees clone` command."""
 
 import json
-from pathlib import Path
 
 from src.mcp_hive_ops import write_identity
 from tests.helpers import write_ticket_file
@@ -90,7 +89,9 @@ def test_clone_force_bypasses_incompatibility(cli_runner, isolated_bees_env):
 
     write_ticket_file(source_dir, TICKET_ID_CLONE_BEE_ROOT, title="Force CLI Bee", status="pupa")
 
-    stdout, exit_code = cli_runner(["clone", "--bee-id", TICKET_ID_CLONE_BEE_ROOT, "--hive", HIVE_CLONE_DEST, "--force"])
+    stdout, exit_code = cli_runner(
+        ["clone", "--bee-id", TICKET_ID_CLONE_BEE_ROOT, "--hive", HIVE_CLONE_DEST, "--force"]
+    )
 
     assert exit_code == 0
     result = json.loads(stdout)

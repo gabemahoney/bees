@@ -239,11 +239,16 @@ def test_move_bee_keeps_priority_at_every_tier(isolated_bees_env, raw, stored, _
     dest_dir = env.create_hive(HIVE_DESTINATION)
     env.write_config(child_tiers={"t1": ["Task", "Tasks"], "t2": ["Subtask", "Subtasks"]})
     fields = {"raw_fields": {"priority": raw}} if raw is not None else {}
-    tiers = [("bee", "b.mv1", {"children": ["t1.mv1.ab"]}), ("t1", "t1.mv1.ab", {"parent": "b.mv1", "children": ["t2.mv1.ab.cd"]}),
-             ("t2", "t2.mv1.ab.cd", {"parent": "t1.mv1.ab"})]
+    tiers = [
+        ("bee", "b.mv1", {"children": ["t1.mv1.ab"]}),
+        ("t1", "t1.mv1.ab", {"parent": "b.mv1", "children": ["t2.mv1.ab.cd"]}),
+        ("t2", "t2.mv1.ab.cd", {"parent": "t1.mv1.ab"}),
+    ]
     directory, before = source_dir, {}
     for ticket_type, ticket_id, relations in tiers:
-        before[ticket_id] = write_ticket_file(directory, ticket_id, type=ticket_type, **relations, **fields).read_bytes()
+        before[ticket_id] = write_ticket_file(
+            directory, ticket_id, type=ticket_type, **relations, **fields
+        ).read_bytes()
         directory = directory / ticket_id
 
     result = _move_bee_core(["b.mv1"], HIVE_DESTINATION)
@@ -440,8 +445,8 @@ def test_move_bee_cross_scope_rejection(isolated_bees_env):
     source_dir = env.create_hive(HIVE_TEST)
     dest_dir = env.create_hive(HIVE_OTHER_SCOPE)
 
-    from tests.conftest import write_multi_scope_config
     from src.repo_context import repo_root_context
+    from tests.conftest import write_multi_scope_config
 
     # More-specific scope (exact) has source hive only.
     # Less-specific scope (wildcard) has dest hive only.
@@ -760,7 +765,10 @@ def test_move_bee_compatible_cross_hive_unaffected(isolated_bees_env, level):
         env,
         dest_dir,
         level,
-        {"status_values": ["open", "done", "worker"], "child_tiers": {"t1": ["Epic", "Epics"], "t2": ["Task", "Tasks"]}},
+        {
+            "status_values": ["open", "done", "worker"],
+            "child_tiers": {"t1": ["Epic", "Epics"], "t2": ["Task", "Tasks"]},
+        },
         {"status_values": ["open"], "child_tiers": {"t1": ["Epic", "Epics"]}},
     )
 
@@ -791,8 +799,8 @@ def test_move_bee_checks_values_of_most_specific_matching_scope(
     source_dir = env.create_hive(HIVE_TEST)
     dest_dir = env.create_hive(HIVE_CLONE_DEST)
 
-    from tests.conftest import write_multi_scope_config
     from src.repo_context import repo_root_context
+    from tests.conftest import write_multi_scope_config
 
     write_multi_scope_config(
         env.global_bees_dir,
@@ -865,8 +873,8 @@ def test_move_bee_dest_hive_multiple_scopes(isolated_bees_env):
     source_dir = env.create_hive(HIVE_TEST)
     dest_dir = env.create_hive(HIVE_DESTINATION)
 
-    from tests.conftest import write_multi_scope_config
     from src.repo_context import repo_root_context
+    from tests.conftest import write_multi_scope_config
 
     # Both scopes match and contain HIVE_DESTINATION → config_conflict before per-bee loop
     write_multi_scope_config(
@@ -902,8 +910,8 @@ def test_move_bee_source_hive_multiple_scopes(isolated_bees_env):
     source_dir = env.create_hive(HIVE_TEST)
     dest_dir = env.create_hive(HIVE_DESTINATION)
 
-    from tests.conftest import write_multi_scope_config
     from src.repo_context import repo_root_context
+    from tests.conftest import write_multi_scope_config
 
     # Source hive in both scopes; dest hive only in the exact scope
     write_multi_scope_config(
@@ -940,8 +948,8 @@ def test_move_bee_dest_hive_only_in_multiple_scopes(isolated_bees_env):
     source_dir = env.create_hive(HIVE_TEST)
     dest_dir = env.create_hive(HIVE_DESTINATION)
 
-    from tests.conftest import write_multi_scope_config
     from src.repo_context import repo_root_context
+    from tests.conftest import write_multi_scope_config
 
     # Source hive only in exact scope; dest hive in both scopes
     write_multi_scope_config(
@@ -1002,7 +1010,7 @@ def test_move_bee_source_hive_exactly_one_scope(isolated_bees_env):
     """Source hive found in exactly 1 matching scope → move proceeds normally."""
     env = isolated_bees_env
     source_dir = env.create_hive(HIVE_TEST)
-    dest_dir = env.create_hive(HIVE_DESTINATION)
+    env.create_hive(HIVE_DESTINATION)
     env.write_config()
 
     write_ticket_file(source_dir, TICKET_ID_MOVE_BEE_1, title="Single Scope Bee")

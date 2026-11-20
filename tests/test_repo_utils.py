@@ -20,9 +20,7 @@ RELATED FILES:
 - test_mcp_hive_utils.py: Hive path validation
 """
 
-from pathlib import Path
 
-import pytest
 
 from src.repo_utils import get_repo_root_from_path
 

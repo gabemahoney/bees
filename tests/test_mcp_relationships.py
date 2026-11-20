@@ -35,7 +35,6 @@ from pathlib import Path
 import pytest
 
 from src.id_utils import generate_guid
-
 from src.mcp_relationships import (
     _add_child_to_parent,
     _add_to_down_dependencies,
@@ -244,8 +243,12 @@ class TestUpdateBidirectionalRelationships:
     @pytest.mark.parametrize(
         "field,kwargs,match",
         [
-            pytest.param("parent", {"parent": TICKET_ID_NONEXISTENT}, "Parent ticket not found", id="nonexistent_parent"),
-            pytest.param("children", {"children": [TICKET_ID_NONEXISTENT]}, "Child ticket not found", id="nonexistent_child"),
+            pytest.param(
+                "parent", {"parent": TICKET_ID_NONEXISTENT}, "Parent ticket not found", id="nonexistent_parent"
+            ),
+            pytest.param(
+                "children", {"children": [TICKET_ID_NONEXISTENT]}, "Child ticket not found", id="nonexistent_child"
+            ),
         ],
     )
     def test_update_nonexistent_reference_raises_error(self, setup_hive, field, kwargs, match):
@@ -356,7 +359,9 @@ class TestRemoveParentFromChild:
             pytest.param("t2", TICKET_ID_MCP_SUBTASK, TICKET_ID_MCP_TASK_A, "t1", create_test_task, None, id="t2"),
         ],
     )
-    def test_remove_parent_from_child_tier_not_allowed(self, setup_hive, child_type, child_id, parent_id, parent_type, create_parent, create_child):
+    def test_remove_parent_from_child_tier_not_allowed(
+        self, setup_hive, child_type, child_id, parent_id, parent_type, create_parent, create_child
+    ):
         """Test that removing parent from child tiers is not allowed."""
         create_parent(parent_id)
         if child_type == "t1":
@@ -543,15 +548,23 @@ class TestRequiresParent:
         default_dir = tmp_path / "default"
         default_dir.mkdir()
 
-        write_scoped_config(mock_global_bees_dir, tmp_path, {
-            "hives": {
-                "default": {"path": str(default_dir), "display_name": "Default", "created_at": datetime.now().isoformat()},
+        write_scoped_config(
+            mock_global_bees_dir,
+            tmp_path,
+            {
+                "hives": {
+                    "default": {
+                        "path": str(default_dir),
+                        "display_name": "Default",
+                        "created_at": datetime.now().isoformat(),
+                    },
+                },
+                "child_tiers": {
+                    "t1": ["Task", "Tasks"],
+                    "t2": ["Subtask", "Subtasks"],
+                },
             },
-            "child_tiers": {
-                "t1": ["Task", "Tasks"],
-                "t2": ["Subtask", "Subtasks"],
-            },
-        })
+        )
 
         with repo_root_context(tmp_path):
             assert _requires_parent("t1") is True
@@ -564,19 +577,29 @@ class TestRequiresParent:
             pytest.param("t2", False, id="t2_no_config"),
         ],
     )
-    def test_requires_parent_in_bees_only_system(self, tmp_path, monkeypatch, mock_global_bees_dir, ticket_type, expected):
+    def test_requires_parent_in_bees_only_system(
+        self, tmp_path, monkeypatch, mock_global_bees_dir, ticket_type, expected
+    ):
         """Test _requires_parent in bees-only system (empty child_tiers)."""
         monkeypatch.chdir(tmp_path)
 
         default_dir = tmp_path / "default"
         default_dir.mkdir()
 
-        write_scoped_config(mock_global_bees_dir, tmp_path, {
-            "hives": {
-                "default": {"path": str(default_dir), "display_name": "Default", "created_at": datetime.now().isoformat()},
+        write_scoped_config(
+            mock_global_bees_dir,
+            tmp_path,
+            {
+                "hives": {
+                    "default": {
+                        "path": str(default_dir),
+                        "display_name": "Default",
+                        "created_at": datetime.now().isoformat(),
+                    },
+                },
+                "child_tiers": {},
             },
-            "child_tiers": {},
-        })
+        )
 
         with repo_root_context(tmp_path):
             assert _requires_parent(ticket_type) is expected

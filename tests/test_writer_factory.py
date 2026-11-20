@@ -62,7 +62,13 @@ def test_hive(tmp_path, monkeypatch, mock_global_bees_dir):
     monkeypatch.chdir(tmp_path)
 
     scope_data = {
-        "hives": {HIVE_TEST: {"path": str(test_hive_dir), "display_name": "Test Hive", "created_at": datetime.now().isoformat()}},
+        "hives": {
+            HIVE_TEST: {
+                "path": str(test_hive_dir),
+                "display_name": "Test Hive",
+                "created_at": datetime.now().isoformat(),
+            }
+        },
         "child_tiers": {"t1": ["Task", "Tasks"], "t2": ["Subtask", "Subtasks"]},
     }
     write_scoped_config(mock_global_bees_dir, tmp_path, scope_data)
@@ -175,7 +181,13 @@ class TestWriteTicketFile:
         monkeypatch.chdir(tmp_path)
 
         scope_data = {
-            "hives": {"newhive": {"path": str(new_hive_dir), "display_name": "New Hive", "created_at": datetime.now().isoformat()}},
+            "hives": {
+                "newhive": {
+                    "path": str(new_hive_dir),
+                    "display_name": "New Hive",
+                    "created_at": datetime.now().isoformat(),
+                }
+            },
             "child_tiers": {},
         }
         write_scoped_config(mock_global_bees_dir, tmp_path, scope_data)
@@ -315,7 +327,9 @@ class TestCreateTask:
         parent_id = TICKET_ID_TEST_BEE
         _create_bee_with_id(ticket_id=parent_id, title="Parent Bee", hive_name=HIVE_TEST)
 
-        task_id, _ = create_child_tier(ticket_type="t1", title=TITLE_TEST_TASK, parent=parent_id, body="Test description", hive_name=HIVE_TEST)
+        task_id, _ = create_child_tier(
+            ticket_type="t1", title=TITLE_TEST_TASK, parent=parent_id, body="Test description", hive_name=HIVE_TEST
+        )
 
         assert is_valid_ticket_id(task_id)
         # t1 should be nested under parent in hierarchical structure
@@ -349,7 +363,9 @@ class TestCreateTask:
         parent_id = TICKET_ID_TEST_BEE
         _create_bee_with_id(ticket_id=parent_id, title="Parent Bee", hive_name=HIVE_TEST)
         with pytest.raises(ValueError, match="Invalid ticket_id"):
-            _create_child_tier_with_id(ticket_id="t1.INVALID_BAD", ticket_type="t1", title="X", parent=parent_id, hive_name=HIVE_TEST)
+            _create_child_tier_with_id(
+                ticket_id="t1.INVALID_BAD", ticket_type="t1", title="X", parent=parent_id, hive_name=HIVE_TEST
+            )
 
 
 class TestCreateSubtask:
@@ -363,7 +379,9 @@ class TestCreateSubtask:
 
         # Create parent t1 ticket
         parent_id = TICKET_ID_T1
-        _create_child_tier_with_id(ticket_id=parent_id, ticket_type="t1", title="Parent Task", parent=bee_id, hive_name=HIVE_TEST)
+        _create_child_tier_with_id(
+            ticket_id=parent_id, ticket_type="t1", title="Parent Task", parent=bee_id, hive_name=HIVE_TEST
+        )
 
         # Create t2 tier ticket
         subtask_id, _ = create_child_tier(

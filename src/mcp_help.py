@@ -147,7 +147,10 @@ def _help() -> dict[str, Any]:
                     "name": "reference_materials",
                     "type": "list[dict] | null",
                     "required": False,
-                    "description": "Reference materials for the bee; null or list of dicts with required 'value' key and optional 'resolver' string key",
+                    "description": (
+                        "Reference materials for the bee; null or list of dicts with required 'value' key and "
+                        "optional 'resolver' string key"
+                    ),
                 },
                 {
                     "name": "repo_root", "type": "str", "required": False,

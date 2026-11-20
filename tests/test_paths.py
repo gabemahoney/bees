@@ -28,11 +28,11 @@ from src.paths import (
     list_tickets,
     walk_hive,
 )
+from src.paths import compute_ticket_path as _compute_ticket_path
 from src.reader import get_ticket_type
 from src.repo_context import repo_root_context
 from tests.conftest import write_multi_scope_config, write_scoped_config
 from tests.helpers import backdate, write_ticket_file
-from src.paths import compute_ticket_path as _compute_ticket_path
 from tests.test_constants import (
     TICKET_ID_ABC,
     TICKET_ID_CASE_AMX_LOWER,
@@ -276,7 +276,9 @@ class TestComputeTicketDirectory:
         # Create child task: t1.abc.de (encodes parent b.abc)
         child_dir = parent_dir / TICKET_ID_T1
         child_dir.mkdir(parents=True)
-        (child_dir / f"{TICKET_ID_T1}.md").write_text(f"---\nschema_version: 1.1\ntype: t1\nparent: {TICKET_ID_ABC}\n---\n")
+        (child_dir / f"{TICKET_ID_T1}.md").write_text(
+            f"---\nschema_version: 1.1\ntype: t1\nparent: {TICKET_ID_ABC}\n---\n"
+        )
 
         # Grandchild t2.abc.de.fg should be nested under child t1.abc.de
         grandchild_dir = compute_ticket_directory(TICKET_ID_T2, TICKET_ID_T1, "backend")
@@ -337,7 +339,13 @@ class TestListTickets:
         """Should return empty list when hive path doesn't exist."""
         monkeypatch.chdir(tmp_path)
         scope_data = {
-            "hives": {"backend": {"path": str(tmp_path / "nonexistent"), "display_name": "Backend", "created_at": datetime.now().isoformat()}},
+            "hives": {
+                "backend": {
+                    "path": str(tmp_path / "nonexistent"),
+                    "display_name": "Backend",
+                    "created_at": datetime.now().isoformat(),
+                }
+            },
             "child_tiers": {},
         }
         write_scoped_config(mock_global_bees_dir, tmp_path, scope_data)
@@ -365,17 +373,23 @@ class TestListTickets:
         # Create bee at root
         bee_dir = hive_path / TICKET_ID_ABC
         bee_dir.mkdir(parents=True)
-        (bee_dir / f"{TICKET_ID_ABC}.md").write_text(f"---\nid: {TICKET_ID_ABC}\nschema_version: 1.1\ntitle: Test\ntype: bee\n---\n")
+        (bee_dir / f"{TICKET_ID_ABC}.md").write_text(
+            f"---\nid: {TICKET_ID_ABC}\nschema_version: 1.1\ntitle: Test\ntype: bee\n---\n"
+        )
 
         # Create child task nested under bee
         task_dir = bee_dir / TICKET_ID_LINTER_TASK_MAIN
         task_dir.mkdir(parents=True)
-        (task_dir / f"{TICKET_ID_LINTER_TASK_MAIN}.md").write_text(f"---\nid: {TICKET_ID_LINTER_TASK_MAIN}\nschema_version: 1.1\ntitle: Test\ntype: t1\n---\n")
+        (task_dir / f"{TICKET_ID_LINTER_TASK_MAIN}.md").write_text(
+            f"---\nid: {TICKET_ID_LINTER_TASK_MAIN}\nschema_version: 1.1\ntitle: Test\ntype: t1\n---\n"
+        )
 
         # Create grandchild subtask deeply nested
         subtask_dir = task_dir / TICKET_ID_T2
         subtask_dir.mkdir(parents=True)
-        (subtask_dir / f"{TICKET_ID_T2}.md").write_text(f"---\nid: {TICKET_ID_T2}\nschema_version: 1.1\ntitle: Test\ntype: t2\n---\n")
+        (subtask_dir / f"{TICKET_ID_T2}.md").write_text(
+            f"---\nid: {TICKET_ID_T2}\nschema_version: 1.1\ntitle: Test\ntype: t2\n---\n"
+        )
 
         # Should find all tickets regardless of nesting level
         tickets = list_tickets()
@@ -392,7 +406,9 @@ class TestListTickets:
         # Valid hierarchical pattern
         valid_dir = hive_path / TICKET_ID_ABC
         valid_dir.mkdir(parents=True)
-        (valid_dir / f"{TICKET_ID_ABC}.md").write_text(f"---\nid: {TICKET_ID_ABC}\nschema_version: 1.1\ntitle: Test\ntype: bee\n---\n")
+        (valid_dir / f"{TICKET_ID_ABC}.md").write_text(
+            f"---\nid: {TICKET_ID_ABC}\nschema_version: 1.1\ntitle: Test\ntype: bee\n---\n"
+        )
 
         # Invalid: directory name doesn't match file name
         invalid_dir = hive_path / "wrong_name"
@@ -410,7 +426,9 @@ class TestListTickets:
         # Create valid ticket
         ticket_dir = hive_path / TICKET_ID_ABC
         ticket_dir.mkdir(parents=True)
-        (ticket_dir / f"{TICKET_ID_ABC}.md").write_text(f"---\nid: {TICKET_ID_ABC}\nschema_version: 1.1\ntitle: Test\ntype: bee\n---\n")
+        (ticket_dir / f"{TICKET_ID_ABC}.md").write_text(
+            f"---\nid: {TICKET_ID_ABC}\nschema_version: 1.1\ntitle: Test\ntype: bee\n---\n"
+        )
 
         # Create index.md (should be excluded)
         (hive_path / "index.md").write_text("# Hive Index\n")
@@ -465,7 +483,9 @@ class TestInferTicketTypeFromId:
         # Create file at canonical hierarchical path (compute_ticket_path-derived)
         canonical_path = _compute_ticket_path(ticket_id, hive_dir)
         canonical_path.parent.mkdir(parents=True, exist_ok=True)
-        canonical_path.write_text(f"---\nid: {ticket_id}\nschema_version: 1.1\ntitle: {title}\ntype: {expected_type}\n---\n\nBody content")
+        canonical_path.write_text(
+            f"---\nid: {ticket_id}\nschema_version: 1.1\ntitle: {title}\ntype: {expected_type}\n---\n\nBody content"
+        )
 
         assert infer_ticket_type_from_id(ticket_id) == expected_type
 
@@ -474,11 +494,23 @@ class TestInferTicketTypeFromId:
         [
             pytest.param(TICKET_ID_PATH_BAD_YAML, "---\n[invalid: yaml: content\n---\n\nBody", None, id="invalid_yaml"),
             pytest.param(TICKET_ID_PATH_NO_TYPE, "---\ntitle: Test\n---\n\nBody content", None, id="missing_type"),
-            pytest.param(TICKET_ID_PATH_NO_VERSION, "---\ntype: bee\ntitle: Test\n---\n\nBody content", None, id="missing_schema_version"),
-            pytest.param(TICKET_ID_LINTER_VALID, f"---\nid: {TICKET_ID_LINTER_VALID}\nschema_version: 1.1\ntitle: Test\ntype: t1\n---\n\nBody content", "t1", id="valid_with_version"),
+            pytest.param(
+                TICKET_ID_PATH_NO_VERSION,
+                "---\ntype: bee\ntitle: Test\n---\n\nBody content",
+                None,
+                id="missing_schema_version",
+            ),
+            pytest.param(
+                TICKET_ID_LINTER_VALID,
+                f"---\nid: {TICKET_ID_LINTER_VALID}\nschema_version: 1.1\ntitle: Test\ntype: t1\n---\n\nBody content",
+                "t1",
+                id="valid_with_version",
+            ),
         ],
     )
-    def test_yaml_frontmatter_edge_cases(self, tmp_path, monkeypatch, mock_global_bees_dir, ticket_id, content, expected):
+    def test_yaml_frontmatter_edge_cases(
+        self, tmp_path, monkeypatch, mock_global_bees_dir, ticket_id, content, expected
+    ):
         """Should handle various YAML frontmatter conditions in hierarchical storage."""
         monkeypatch.chdir(tmp_path)
         backend_dir = tmp_path / "backend"
@@ -524,11 +556,15 @@ class TestListTicketsFromHives:
         # Create hierarchical structures
         backend_ticket_dir = backend_dir / TICKET_ID_ABC
         backend_ticket_dir.mkdir(parents=True)
-        (backend_ticket_dir / f"{TICKET_ID_ABC}.md").write_text(f"---\nid: {TICKET_ID_ABC}\nschema_version: 1.1\ntitle: Test\ntype: bee\n---\n")
+        (backend_ticket_dir / f"{TICKET_ID_ABC}.md").write_text(
+            f"---\nid: {TICKET_ID_ABC}\nschema_version: 1.1\ntitle: Test\ntype: bee\n---\n"
+        )
 
         frontend_ticket_dir = frontend_dir / TICKET_ID_LINTER_TASK_MAIN
         frontend_ticket_dir.mkdir(parents=True)
-        (frontend_ticket_dir / f"{TICKET_ID_LINTER_TASK_MAIN}.md").write_text(f"---\nid: {TICKET_ID_LINTER_TASK_MAIN}\nschema_version: 1.1\ntitle: Test\ntype: t1\n---\n")
+        (frontend_ticket_dir / f"{TICKET_ID_LINTER_TASK_MAIN}.md").write_text(
+            f"---\nid: {TICKET_ID_LINTER_TASK_MAIN}\nschema_version: 1.1\ntitle: Test\ntype: t1\n---\n"
+        )
 
         now = datetime.now().isoformat()
         scope_data = {
@@ -554,7 +590,9 @@ class TestListTicketsFromHives:
         # Valid ticket with hierarchical structure
         valid_dir = hive_path / TICKET_ID_LINTER_VALID
         valid_dir.mkdir(parents=True)
-        (valid_dir / f"{TICKET_ID_LINTER_VALID}.md").write_text(f"---\nid: {TICKET_ID_LINTER_VALID}\nschema_version: 1.1\ntitle: Test\ntype: bee\n---\n")
+        (valid_dir / f"{TICKET_ID_LINTER_VALID}.md").write_text(
+            f"---\nid: {TICKET_ID_LINTER_VALID}\nschema_version: 1.1\ntitle: Test\ntype: bee\n---\n"
+        )
 
         # Invalid ticket without schema_version (in hierarchical structure)
         invalid_dir = hive_path / "b.inv"
@@ -575,12 +613,16 @@ class TestListTicketsFromHives:
         # Valid bee with hierarchical structure
         bee_dir = hive_path / TICKET_ID_EP1
         bee_dir.mkdir(parents=True)
-        (bee_dir / f"{TICKET_ID_EP1}.md").write_text(f"---\nid: {TICKET_ID_EP1}\nschema_version: 1.1\ntitle: Test\ntype: bee\n---\n")
+        (bee_dir / f"{TICKET_ID_EP1}.md").write_text(
+            f"---\nid: {TICKET_ID_EP1}\nschema_version: 1.1\ntitle: Test\ntype: bee\n---\n"
+        )
 
         # Valid task with hierarchical structure
         task_dir = hive_path / TICKET_ID_LINTER_TASK_MAIN
         task_dir.mkdir(parents=True)
-        (task_dir / f"{TICKET_ID_LINTER_TASK_MAIN}.md").write_text(f"---\nid: {TICKET_ID_LINTER_TASK_MAIN}\nschema_version: 1.1\ntitle: Test\ntype: t1\n---\n")
+        (task_dir / f"{TICKET_ID_LINTER_TASK_MAIN}.md").write_text(
+            f"---\nid: {TICKET_ID_LINTER_TASK_MAIN}\nschema_version: 1.1\ntitle: Test\ntype: t1\n---\n"
+        )
 
         # Invalid bee without schema_version
         invalid_dir = hive_path / "b.ep2"
@@ -591,7 +633,9 @@ class TestListTicketsFromHives:
         assert len(epics) == 1
         assert epics[0].name == f"{TICKET_ID_EP1}.md"
 
-    @pytest.mark.parametrize("subdir_name", ["eggs", "evicted", ".hive", "cemetery"], ids=["eggs", "evicted", "hive", "cemetery"])
+    @pytest.mark.parametrize(
+        "subdir_name", ["eggs", "evicted", ".hive", "cemetery"], ids=["eggs", "evicted", "hive", "cemetery"]
+    )
     def test_list_tickets_excludes_special_directories(self, hive_env, subdir_name):
         """Should exclude tickets in eggs/, evicted/, and .hive/ special directories."""
         repo_root, hive_path, hive_name = hive_env
@@ -630,7 +674,9 @@ class TestListTicketsDynamicTypeValidation:
             # Create hierarchical directory structure
             ticket_dir = hive_path / ticket_id
             ticket_dir.mkdir(parents=True)
-            (ticket_dir / f"{ticket_id}.md").write_text(f"---\nid: {ticket_id}\nschema_version: 1.1\ntitle: Test\ntype: {ftype}\n---\n")
+            (ticket_dir / f"{ticket_id}.md").write_text(
+                f"---\nid: {ticket_id}\nschema_version: 1.1\ntitle: Test\ntype: {ftype}\n---\n"
+            )
         tickets = list_tickets(ticket_type)
         assert len(tickets) == expected_count
 
@@ -646,7 +692,13 @@ class TestListTicketsDynamicTypeValidation:
         backend_dir.mkdir(parents=True)
 
         scope_data = {
-            "hives": {"backend": {"path": str(backend_dir), "display_name": "Backend", "created_at": datetime.now().isoformat()}},
+            "hives": {
+                "backend": {
+                    "path": str(backend_dir),
+                    "display_name": "Backend",
+                    "created_at": datetime.now().isoformat(),
+                }
+            },
             "child_tiers": {"t1": [None, None], "t2": [None, None], "t3": [None, None]},
         }
         write_scoped_config(mock_global_bees_dir, tmp_path, scope_data)
@@ -664,10 +716,18 @@ class TestListTicketsDynamicTypeValidation:
         # Create hierarchical directory structure
         ticket_dir = backend_dir / TICKET_ID_EP1
         ticket_dir.mkdir(parents=True)
-        (ticket_dir / f"{TICKET_ID_EP1}.md").write_text(f"---\nid: {TICKET_ID_EP1}\nschema_version: 1.1\ntitle: Test\ntype: bee\n---\n")
+        (ticket_dir / f"{TICKET_ID_EP1}.md").write_text(
+            f"---\nid: {TICKET_ID_EP1}\nschema_version: 1.1\ntitle: Test\ntype: bee\n---\n"
+        )
 
         scope_data = {
-            "hives": {"backend": {"path": str(backend_dir), "display_name": "Backend", "created_at": datetime.now().isoformat()}},
+            "hives": {
+                "backend": {
+                    "path": str(backend_dir),
+                    "display_name": "Backend",
+                    "created_at": datetime.now().isoformat(),
+                }
+            },
             "child_tiers": {},
         }
         write_scoped_config(mock_global_bees_dir, tmp_path, scope_data)
@@ -1000,7 +1060,10 @@ class TestNestedHivePruning:
         ],
     )
     def test_walks_raise_when_global_config_is_unloadable(self, tmp_path, mock_global_bees_dir, walk):
-        """b.cyd: with the registered hive roots unknown, a walk raises ConfigLoadError instead of entering a nested hive."""
+        (
+            'b.cyd: with the registered hive roots unknown, a walk raises ConfigLoadError instead of '
+            'entering a nested hive.'
+        )
         hive = tmp_path / "outer"
         write_ticket_file(hive, "b.aaa")
         (mock_global_bees_dir / "config.json").write_text("{invalid json")

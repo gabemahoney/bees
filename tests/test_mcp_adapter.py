@@ -64,7 +64,9 @@ class TestGetClientRepoRoot:
     @pytest.mark.parametrize(
         "uri,expected_path",
         [
-            pytest.param("file:///Users/test/projects/myrepo", Path("/Users/test/projects/myrepo"), id="with_file_prefix"),
+            pytest.param(
+                "file:///Users/test/projects/myrepo", Path("/Users/test/projects/myrepo"), id="with_file_prefix"
+            ),
             pytest.param("file:///home/user/code/project", Path("/home/user/code/project"), id="strips_file_prefix"),
             pytest.param("/Users/test/projects/myrepo", Path("/Users/test/projects/myrepo"), id="no_file_prefix"),
         ],

@@ -1,9 +1,11 @@
 """Tests for MCP roots protocol integration."""
-import pytest
 from pathlib import Path
 from unittest.mock import Mock
-from src.mcp_repo_utils import get_client_repo_root, get_repo_root
+
+import pytest
+
 from src.config import load_bees_config
+from src.mcp_repo_utils import get_client_repo_root, get_repo_root
 from src.repo_context import repo_root_context
 
 

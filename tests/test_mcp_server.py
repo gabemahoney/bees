@@ -11,15 +11,14 @@ import inspect
 from unittest.mock import patch
 
 import pytest
-
 from fastmcp import Client
 
-from src.config import load_bees_config, save_bees_config
-from src.parser import parse_frontmatter
-from src.mcp_id_utils import parse_ticket_id
-from src.constants import GUID_LENGTH
 import src.mcp_server as server
+from src.config import load_bees_config
+from src.constants import GUID_LENGTH
+from src.mcp_id_utils import parse_ticket_id
 from src.mcp_server import _create_ticket, _show_ticket, _update_ticket
+from src.parser import parse_frontmatter
 from src.repo_context import repo_root_context
 from src.ticket_factory import create_bee, create_child_tier
 from tests.conftest import write_multi_scope_config, write_scoped_config
@@ -130,7 +129,10 @@ class TestUpdateTicketSchema:
 
     @pytest.mark.parametrize("tool_name", ["create_ticket", "update_ticket"])
     async def test_priority_schema_is_integer_or_null(self, tool_name):
-        """priority is integer-or-null on both tools, with no string branch (a string would let clients stringify it)."""
+        (
+            'priority is integer-or-null on both tools, with no string branch (a string would let '
+            'clients stringify it).'
+        )
         from src.mcp_server import mcp
 
         tool = await mcp.get_tool(tool_name)
@@ -171,14 +173,19 @@ class TestPriorityOverMcp:
         from src.mcp_server import mcp
 
         async with Client(mcp) as client:
-            return await client.call_tool(tool_name, {"repo_root": str(hive_dir.parent), **arguments}, raise_on_error=False)
+            return await client.call_tool(
+                tool_name, {"repo_root": str(hive_dir.parent), **arguments}, raise_on_error=False
+            )
 
     def _priority(self, hive):
         return parse_frontmatter(hive / self.TARGET / f"{self.TARGET}.md")[0].get("priority", "<absent>")
 
     @pytest.mark.parametrize("clear_value", [None, "null"], ids=["null", "null_text"])
     async def test_update_sets_then_null_clears(self, hive, clear_value):
-        """An integer priority is stored; null, or the text "null" an LLM tool-call layer can deliver for it, removes it."""
+        (
+            'An integer priority is stored; null, or the text "null" an LLM tool-call layer can '
+            'deliver for it, removes it.'
+        )
         set_result = await self._call(hive, "update_ticket", ticket_ids=self.TARGET, priority=-3)
         stored = self._priority(hive)
         clear_result = await self._call(hive, "update_ticket", ticket_ids=self.TARGET, priority=clear_value)
@@ -198,7 +205,10 @@ class TestPriorityOverMcp:
         assert self._priority(hive) == 0
 
     async def test_batch_update_null_text_clears_every_ticket(self, hive):
-        """A batch update with the text "null" clears the priority of every ticket in the batch (the null case is core-tested)."""
+        (
+            'A batch update with the text "null" clears the priority of every ticket in the batch '
+            '(the null case is core-tested).'
+        )
         other = "b.pr2"
         write_ticket_file(hive, other, priority=4)
         await self._call(hive, "update_ticket", ticket_ids=self.TARGET, priority=5)
@@ -215,7 +225,9 @@ class TestPriorityOverMcp:
     )
     async def test_create_with_priority(self, hive, priority, expected):
         """create_ticket stores an integer (zero included); null stores nothing."""
-        result = await self._call(hive, "create_ticket", ticket_type="bee", title="New", hive=HIVE_BACKEND, priority=priority)
+        result = await self._call(
+            hive, "create_ticket", ticket_type="bee", title="New", hive=HIVE_BACKEND, priority=priority
+        )
 
         assert result.data["status"] == "success"
         path = next(hive.rglob(f"{result.data['ticket_id']}.md"))
@@ -549,11 +561,25 @@ class TestUpdateTicket:
     @pytest.mark.parametrize(
         "factory,factory_kwargs,update_kwargs,error_match",
         [
-            pytest.param("create_child_tier", {"ticket_type": "t1", "title": TITLE_TEST_TASK, "parent": None}, {"up_dependencies": [TICKET_ID_NONEXISTENT]}, "Dependency ticket does not exist", id="nonexistent_up_dep"),
-            pytest.param("create_child_tier", {"ticket_type": "t1", "title": TITLE_TEST_TASK, "parent": None}, {"down_dependencies": [TICKET_ID_NONEXISTENT]}, "Dependency ticket does not exist", id="nonexistent_down_dep"),
+            pytest.param(
+                "create_child_tier",
+                {"ticket_type": "t1", "title": TITLE_TEST_TASK, "parent": None},
+                {"up_dependencies": [TICKET_ID_NONEXISTENT]},
+                "Dependency ticket does not exist",
+                id="nonexistent_up_dep",
+            ),
+            pytest.param(
+                "create_child_tier",
+                {"ticket_type": "t1", "title": TITLE_TEST_TASK, "parent": None},
+                {"down_dependencies": [TICKET_ID_NONEXISTENT]},
+                "Dependency ticket does not exist",
+                id="nonexistent_down_dep",
+            ),
         ],
     )
-    async def test_update_ticket_nonexistent_relationships(self, hive_tier_config, factory, factory_kwargs, update_kwargs, error_match):
+    async def test_update_ticket_nonexistent_relationships(
+        self, hive_tier_config, factory, factory_kwargs, update_kwargs, error_match
+    ):
         """Test updating with non-existent dependencies returns error dict."""
         _, _, tier_config = hive_tier_config
         if factory == "create_child_tier" and "t1" not in tier_config:
@@ -729,7 +755,6 @@ class TestColonizeHiveMCPIntegration:
 
     async def test_colonize_hive_registers_in_config(self, git_repo_tmp_path):
         """Test that colonize_hive registers hive in config.json."""
-        from src.config import load_bees_config
         from src.mcp_hive_ops import _colonize_hive
 
         hive_path = git_repo_tmp_path / "api"
@@ -876,18 +901,29 @@ class TestListHives:
         from src.mcp_hive_ops import _list_hives
 
         _, mock_global_bees_dir = repo_and_ctx
-        write_multi_scope_config(mock_global_bees_dir, {
-            SCOPE_PATTERN_WILDCARD_PARENT: {
-                "hives": {
-                    "shared_hive": {"path": "/some/shared", "display_name": "Shared Hive", "created_at": "2024-01-01T00:00:00"},
+        write_multi_scope_config(
+            mock_global_bees_dir,
+            {
+                SCOPE_PATTERN_WILDCARD_PARENT: {
+                    "hives": {
+                        "shared_hive": {
+                            "path": "/some/shared",
+                            "display_name": "Shared Hive",
+                            "created_at": "2024-01-01T00:00:00",
+                        },
+                    },
+                },
+                SCOPE_PATTERN_EXACT_CHILD: {
+                    "hives": {
+                        "local_hive": {
+                            "path": "/some/local",
+                            "display_name": "Local Hive",
+                            "created_at": "2024-01-01T00:00:00",
+                        },
+                    },
                 },
             },
-            SCOPE_PATTERN_EXACT_CHILD: {
-                "hives": {
-                    "local_hive": {"path": "/some/local", "display_name": "Local Hive", "created_at": "2024-01-01T00:00:00"},
-                },
-            },
-        })
+        )
 
         # Path matches both SCOPE_PATTERN_WILDCARD_PARENT (/**) and SCOPE_PATTERN_EXACT_CHILD (exact)
         resolved = Path(SCOPE_PATTERN_EXACT_CHILD.rstrip("/"))
@@ -956,7 +992,6 @@ class TestAbandonHive:
 
     async def test_abandon_hive_removes_from_config(self, git_repo_tmp_path):
         """Test that abandon_hive removes hive entry from config."""
-        from src.config import load_bees_config
         from src.mcp_hive_ops import _abandon_hive, _colonize_hive
 
         hive_path = git_repo_tmp_path / "test_hive"
@@ -1256,8 +1291,12 @@ class TestShowTicket:
         """Test showing a ticket with dependencies."""
         repo_root, hive_path, hive_name = hive_env
         parent_id, _ = create_bee(title="Parent Bee", hive_name=HIVE_BACKEND)
-        blocking_id, _ = create_child_tier(ticket_type="t1", title="Blocking Task", parent=parent_id, hive_name=HIVE_BACKEND)
-        ticket_id, _ = create_child_tier(ticket_type="t1", title="Dependent Task", parent=parent_id, hive_name=HIVE_BACKEND)
+        blocking_id, _ = create_child_tier(
+            ticket_type="t1", title="Blocking Task", parent=parent_id, hive_name=HIVE_BACKEND
+        )
+        ticket_id, _ = create_child_tier(
+            ticket_type="t1", title="Dependent Task", parent=parent_id, hive_name=HIVE_BACKEND
+        )
         await _update_ticket(ticket_ids=ticket_id, up_dependencies=[blocking_id])
         result = await _show_ticket(ticket_ids=[ticket_id])
         assert result["tickets"][0]["up_dependencies"] == [blocking_id]
@@ -1441,11 +1480,15 @@ class TestMalformedGlobalConfig:
         "tool,kwargs",
         [
             pytest.param("colonize_hive", {"name": "beta", "path": "{base}/beta"}, id="colonize_hive"),
-            pytest.param("add_named_query", {"name": "q", "query_yaml": "stages:\n- ['type=bee']"}, id="add_named_query"),
+            pytest.param(
+                "add_named_query", {"name": "q", "query_yaml": "stages:\n- ['type=bee']"}, id="add_named_query"
+            ),
             pytest.param("create_ticket", {"ticket_type": "bee", "title": "T", "hive": "backend"}, id="create_ticket"),
             pytest.param("show_ticket", {"ticket_ids": ["b.abc"]}, id="show_ticket"),
             pytest.param("list_hives", {}, id="list_hives"),
-            pytest.param("execute_freeform_query", {"query_yaml": "stages:\n- ['type=bee']"}, id="execute_freeform_query"),
+            pytest.param(
+                "execute_freeform_query", {"query_yaml": "stages:\n- ['type=bee']"}, id="execute_freeform_query"
+            ),
             pytest.param("get_resolvers", {}, id="get_resolvers_sync"),
             pytest.param("set_resolver", {"name": "r", "unset": True}, id="set_resolver_sync"),
             pytest.param("update_config", {}, id="update_config_sync"),
@@ -1471,7 +1514,10 @@ class TestMalformedGlobalConfig:
         assert tree_snapshot(git_repo_tmp_path) == before
 
     def test_every_tool_but_health_check_turns_config_errors_into_results(self):
-        """A tool added later without @_config_errors_as_result would raise on a bad config; health_check never loads it."""
+        (
+            'A tool added later without @_config_errors_as_result would raise on a bad config; '
+            'health_check never loads it.'
+        )
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
 
         assert "health_check" in tools
@@ -1488,5 +1534,7 @@ class TestMalformedGlobalConfig:
             server._config_errors_as_result(dummy_async).__code__,
         }
         assert len(wrapper_codes) == 2
-        unwrapped = [name for name, tool in tools.items() if name != "health_check" and tool.fn.__code__ not in wrapper_codes]
+        unwrapped = [
+            name for name, tool in tools.items() if name != "health_check" and tool.fn.__code__ not in wrapper_codes
+        ]
         assert unwrapped == []

@@ -30,7 +30,6 @@ import src.config
 from src.config import _read_identity_cached, invalidate_identity_cache
 from src.mcp_hive_ops import read_identity, write_identity
 
-
 # -- Fixtures -----------------------------------------------------------------
 
 IDENTITY_ALL_FIELDS = {

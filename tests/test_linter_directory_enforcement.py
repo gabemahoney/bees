@@ -352,7 +352,13 @@ class TestEnforceDirectoryStructurePreservesChildren:
         wrong_child_dir = wrong_parent_dir / TICKET_ID_LINTER_CHILD1
 
         # Create grandchild under child
-        write_ticket_file(wrong_child_dir, TICKET_ID_LINTER_CHILD_SUBTASK, title="Grandchild Subtask", type="t2", parent=TICKET_ID_LINTER_CHILD1)
+        write_ticket_file(
+            wrong_child_dir,
+            TICKET_ID_LINTER_CHILD_SUBTASK,
+            title="Grandchild Subtask",
+            type="t2",
+            parent=TICKET_ID_LINTER_CHILD1,
+        )
         _grandchild_dir = wrong_child_dir / TICKET_ID_LINTER_CHILD_SUBTASK
 
         linter = Linter(str(hive_path), hive_name="test_hive")
@@ -367,7 +373,9 @@ class TestEnforceDirectoryStructurePreservesChildren:
         assert (bee_dir / TICKET_ID_LINTER_CHILD1 / f"{TICKET_ID_LINTER_CHILD1}.md").exists()
 
         # Grandchild should still be under child (preserved during move)
-        assert (bee_dir / TICKET_ID_LINTER_CHILD1 / TICKET_ID_LINTER_CHILD_SUBTASK / f"{TICKET_ID_LINTER_CHILD_SUBTASK}.md").exists()
+        assert (
+            bee_dir / TICKET_ID_LINTER_CHILD1 / TICKET_ID_LINTER_CHILD_SUBTASK / f"{TICKET_ID_LINTER_CHILD_SUBTASK}.md"
+        ).exists()
 
 
 class TestEnforceDirectoryStructureEdgeCases:
@@ -399,7 +407,9 @@ class TestEnforceDirectoryStructureEdgeCases:
             report = linter.run()
 
         # Should not crash, should skip enforcement
-        move_fixes = [f for f in report.fixes if f.fix_type == "move_directory" and f.ticket_id == TICKET_ID_LINTER_CHILD1]
+        move_fixes = [
+            f for f in report.fixes if f.fix_type == "move_directory" and f.ticket_id == TICKET_ID_LINTER_CHILD1
+        ]
         assert len(move_fixes) == 0
 
     def test_no_hives_configured_skips_enforcement(self, tmp_path, mock_global_bees_dir, monkeypatch):

@@ -346,7 +346,9 @@ class TestInvalidPriority:
     """A non-integer priority is reported by sanitize_hive and left exactly as stored (b.1zh)."""
 
     @pytest.mark.parametrize("ticket_type,ticket_id", [("bee", "b.par"), ("t1", "t1.par.aa")])
-    @pytest.mark.parametrize("raw,_,type_name", INVALID_PRIORITY_FRONTMATTER.values(), ids=list(INVALID_PRIORITY_FRONTMATTER))
+    @pytest.mark.parametrize(
+        "raw,_,type_name", INVALID_PRIORITY_FRONTMATTER.values(), ids=list(INVALID_PRIORITY_FRONTMATTER)
+    )
     async def test_invalid_priority_remains_unfixed(self, isolated_bees_env, ticket_type, ticket_id, raw, _, type_name):
         """The invalid priority is in errors_remaining, the hive is corrupt, and the ticket file is unchanged."""
         hive_dir = isolated_bees_env.create_hive("backend")

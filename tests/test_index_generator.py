@@ -3,12 +3,21 @@
 
 import pytest
 
-from src.index_generator import _TicketNode, _generate_mermaid_graph, _get_tier_display_names, _topo_sort_nodes, format_index_markdown, generate_index, scan_tickets
+from src.index_generator import (
+    _generate_mermaid_graph,
+    _get_tier_display_names,
+    _TicketNode,
+    _topo_sort_nodes,
+    format_index_markdown,
+    generate_index,
+    scan_tickets,
+)
 from src.repo_context import repo_root_context
 from tests.conftest import write_scoped_config
 from tests.helpers import make_ticket
 from tests.test_constants import (
     HIVE_BACKEND,
+    MERMAID_TEST_TITLE,
     TICKET_ID_EP1,
     TICKET_ID_EP2,
     TICKET_ID_INDEX_BABC1,
@@ -16,7 +25,6 @@ from tests.test_constants import (
     TICKET_ID_INDEX_BEE_DEFAULT1,
     TICKET_ID_INDEX_BEE_DEFAULT2,
     TICKET_ID_INDEX_BEE_FRONTEND,
-    MERMAID_TEST_TITLE,
     TICKET_ID_INDEX_BEES_ONLY_1,
     TICKET_ID_INDEX_BEES_ONLY_2,
     TICKET_ID_INDEX_HIER_BEE,
@@ -24,13 +32,6 @@ from tests.test_constants import (
     TICKET_ID_INDEX_HIER_T2,
     TICKET_ID_INDEX_HIER_T3,
     TICKET_ID_INDEX_PHANTOM_PARENT,
-    TICKET_ID_MERMAID_BEE_A,
-    TICKET_ID_MERMAID_BEE_B,
-    TICKET_ID_MERMAID_CIRC_A,
-    TICKET_ID_MERMAID_CIRC_B,
-    TICKET_ID_MERMAID_EPIC_A,
-    TICKET_ID_MERMAID_EPIC_B,
-    TICKET_ID_MERMAID_ORPHAN_DEP,
     TICKET_ID_INDEX_SUBTASK_B123A,
     TICKET_ID_INDEX_SUBTASK_SB1,
     TICKET_ID_INDEX_SUBTASK_TEST,
@@ -38,6 +39,13 @@ from tests.test_constants import (
     TICKET_ID_INDEX_TASK_TEST,
     TICKET_ID_INDEX_TASK_TS1,
     TICKET_ID_INDEX_UNPARENTED,
+    TICKET_ID_MERMAID_BEE_A,
+    TICKET_ID_MERMAID_BEE_B,
+    TICKET_ID_MERMAID_CIRC_A,
+    TICKET_ID_MERMAID_CIRC_B,
+    TICKET_ID_MERMAID_EPIC_A,
+    TICKET_ID_MERMAID_EPIC_B,
+    TICKET_ID_MERMAID_ORPHAN_DEP,
     TITLE_TEST_BEE,
     TITLE_TEST_EPIC,
     TITLE_TEST_SUBTASK,
@@ -187,7 +195,14 @@ class TestScanTickets:
         index_env.create_ticket(hive, TICKET_ID_EP1, "bee", "Test Epic 1")
         index_env.create_ticket(hive, TICKET_ID_EP2, "bee", "Test Epic 2", status="closed")
         index_env.create_ticket(hive, TICKET_ID_INDEX_TASK_TS1, "t1", "Test Task 1")
-        index_env.create_ticket(hive, TICKET_ID_INDEX_SUBTASK_SB1, "t2", "Test Subtask 1", parent=TICKET_ID_INDEX_TASK_TS1, parent_id=TICKET_ID_INDEX_TASK_TS1)
+        index_env.create_ticket(
+            hive,
+            TICKET_ID_INDEX_SUBTASK_SB1,
+            "t2",
+            "Test Subtask 1",
+            parent=TICKET_ID_INDEX_TASK_TS1,
+            parent_id=TICKET_ID_INDEX_TASK_TS1,
+        )
 
         result = scan_tickets()
         assert len(result["bee"]) == 2
@@ -208,7 +223,9 @@ class TestScanTickets:
         # Create invalid ticket manually in hierarchical structure (missing required fields)
         invalid_dir = hive / "b.inv"
         invalid_dir.mkdir(exist_ok=True)
-        (invalid_dir / "b.inv.md").write_text("---\ntype: bee\nschema_version: '1.1'\n---\n\nInvalid ticket missing id.")
+        (invalid_dir / "b.inv.md").write_text(
+            "---\ntype: bee\nschema_version: '1.1'\n---\n\nInvalid ticket missing id."
+        )
 
         with pytest.warns(UserWarning, match="Failed to load ticket"):
             result = scan_tickets()
@@ -281,19 +298,30 @@ class TestFormatIndexMarkdown:
         epic1 = make_ticket(id=TICKET_ID_EP1, title=TITLE_TEST_EPIC)
         task1 = make_ticket(id=TICKET_ID_INDEX_TASK_TS1, type="t1", title=TITLE_TEST_TASK, status="in_progress")
         subtask1 = make_ticket(
-            id=TICKET_ID_INDEX_SUBTASK_SB1, type="t2", title=TITLE_TEST_SUBTASK, parent=TICKET_ID_INDEX_TASK_TS1, status="closed"
+            id=TICKET_ID_INDEX_SUBTASK_SB1,
+            type="t2",
+            title=TITLE_TEST_SUBTASK,
+            parent=TICKET_ID_INDEX_TASK_TS1,
+            status="closed",
         )
         tickets = {"bee": [epic1], "t1": [task1], "t2": [subtask1]}
         result = format_index_markdown(tickets)
 
         assert "# Ticket Index" in result
         # Bee has no linked children — renders as markdown link in <div> (leaf)
-        assert f'<div id="b-ep1"' in result
+        assert '<div id="b-ep1"' in result
         assert f"[{TITLE_TEST_EPIC}]({TICKET_ID_EP1}/{TICKET_ID_EP1}.md) [{TICKET_ID_EP1}]" in result
         assert '<summary id="b-ep1">' not in result
         # Unlinked tickets appear in Unparented section as markdown links
-        assert f"[Test Task]({TICKET_ID_INDEX_TASK_TS1}/{TICKET_ID_INDEX_TASK_TS1}.md) [{TICKET_ID_INDEX_TASK_TS1}]" in result
-        assert f"[Test Subtask]({TICKET_ID_INDEX_SUBTASK_SB1}/{TICKET_ID_INDEX_SUBTASK_SB1}.md) [{TICKET_ID_INDEX_SUBTASK_SB1}]" in result
+        assert (
+            f"[Test Task]({TICKET_ID_INDEX_TASK_TS1}/{TICKET_ID_INDEX_TASK_TS1}.md) [{TICKET_ID_INDEX_TASK_TS1}]"
+            in result
+        )
+        assert (
+            f"[Test Subtask]({TICKET_ID_INDEX_SUBTASK_SB1}/{TICKET_ID_INDEX_SUBTASK_SB1}.md) "
+            f"[{TICKET_ID_INDEX_SUBTASK_SB1}]"
+            in result
+        )
 
     def test_format_sorts_by_title(self):
         """Should sort tickets by title (alphabetical) within each section."""
@@ -389,7 +417,14 @@ class TestGenerateIndex:
         hive = index_env.setup_default_hive()
         index_env.create_ticket(hive, TICKET_ID_INDEX_BEE_DEFAULT2, "bee", "Test Epic")
         index_env.create_ticket(hive, TICKET_ID_INDEX_TASK_TEST, "t1", "Test Task")
-        index_env.create_ticket(hive, TICKET_ID_INDEX_SUBTASK_TEST, "t2", "Test Subtask", parent=TICKET_ID_INDEX_TASK_TEST, parent_id=TICKET_ID_INDEX_TASK_TEST)
+        index_env.create_ticket(
+            hive,
+            TICKET_ID_INDEX_SUBTASK_TEST,
+            "t2",
+            "Test Subtask",
+            parent=TICKET_ID_INDEX_TASK_TEST,
+            parent_id=TICKET_ID_INDEX_TASK_TEST,
+        )
 
         result = generate_index()
 
@@ -930,11 +965,11 @@ class TestHierarchyRendering:
         result = format_index_markdown(tickets)
 
         # Parent tiers with children render as <details>; deepest leaf renders as plain <a>
-        assert f'<summary id="b-hc1">' in result
-        assert f'<summary id="t1-hc1-ab">' in result
-        assert f'<summary id="t2-hc1-ab-cd">' in result
-        assert f'<div id="t3-hc1-ab-cd-ef"' in result
-        assert f'<summary id="t3-hc1-ab-cd-ef">' not in result
+        assert '<summary id="b-hc1">' in result
+        assert '<summary id="t1-hc1-ab">' in result
+        assert '<summary id="t2-hc1-ab-cd">' in result
+        assert '<div id="t3-hc1-ab-cd-ef"' in result
+        assert '<summary id="t3-hc1-ab-cd-ef">' not in result
 
     def test_partial_two_tier_hierarchy(self):
         """Bee with direct leaf children renders children as <details> blocks."""
@@ -1072,7 +1107,9 @@ class TestGenerateMermaidGraph:
     def test_nodes_carry_status_class(self):
         """Node declarations include :::status syntax."""
         a = make_ticket(id=TICKET_ID_MERMAID_BEE_A, title="A", status="pupa")
-        b = make_ticket(id=TICKET_ID_MERMAID_BEE_B, title="B", status="worker", up_dependencies=[TICKET_ID_MERMAID_BEE_A])
+        b = make_ticket(
+            id=TICKET_ID_MERMAID_BEE_B, title="B", status="worker", up_dependencies=[TICKET_ID_MERMAID_BEE_A]
+        )
         result = _generate_mermaid_graph([a, b])
 
         assert ":::pupa" in result
@@ -1168,7 +1205,7 @@ class TestMermaidIntegration:
         result = format_index_markdown({"bee": [a, b]}, include_timestamp=False)
 
         graph_pos = result.index("graph TD")
-        first_link_pos = result.index(f'id="b-ma1"')
+        first_link_pos = result.index('id="b-ma1"')
         assert graph_pos < first_link_pos
 
     def test_child_tier_graph_inside_bee_details(self):
@@ -1187,7 +1224,7 @@ class TestMermaidIntegration:
         )
 
         # graph TD is inside the bee's <details>, after <summary>
-        summary_pos = result.index(f'id="b-ma1"')
+        summary_pos = result.index('id="b-ma1"')
         graph_pos = result.index("graph TD")
         close_details = result.index("</details>")
         assert summary_pos < graph_pos < close_details
@@ -1249,7 +1286,7 @@ class TestMermaidIntegration:
         )
 
         # Bee B's <details> contains a child-tier graph for t1_b
-        bee_b_summary = f'id="b-mb1"'
+        bee_b_summary = 'id="b-mb1"'
         bee_b_start = result.index(bee_b_summary)
         # Find the </details> that closes bee B
         bee_b_end = result.index("</details>", bee_b_start)
@@ -1268,7 +1305,7 @@ class TestMermaidIntegration:
             result = format_index_markdown({"bee": [a, b]}, include_timestamp=False)
 
         assert "*Dependency graph could not be generated*" in result
-        assert f'id="b-ma1"' in result  # bee links still rendered
+        assert 'id="b-ma1"' in result  # bee links still rendered
         assert "graph TD" not in result
 
     def test_circular_dependency_no_infinite_loop(self):

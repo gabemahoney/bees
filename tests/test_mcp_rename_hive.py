@@ -36,7 +36,14 @@ from unittest.mock import patch
 
 import pytest
 
-from src.config import BeesConfig, HiveConfig, find_matching_scope, load_bees_config, load_global_config, save_bees_config
+from src.config import (
+    BeesConfig,
+    HiveConfig,
+    find_matching_scope,
+    load_bees_config,
+    load_global_config,
+    save_bees_config,
+)
 from src.mcp_hive_ops import _rename_hive
 from src.repo_context import repo_root_context
 from tests.conftest import write_multi_scope_config, write_scoped_config
@@ -67,7 +74,9 @@ def temp_hive_setup(multi_hive_config):
     with repo_root_context(repo_root):
         config = BeesConfig(
             hives={
-                "backend": HiveConfig(path=str(backend_dir), display_name="Backend", created_at=datetime.now().isoformat()),
+                "backend": HiveConfig(
+                    path=str(backend_dir), display_name="Backend", created_at=datetime.now().isoformat()
+                ),
                 "frontend": HiveConfig(
                     path=str(frontend_dir), display_name="Frontend", created_at=datetime.now().isoformat()
                 ),
@@ -421,13 +430,18 @@ class TestRenameHiveMultiScope:
     """Tests for _rename_hive multi-scope lookup guard behavior."""
 
     async def test_rename_hive_degraded_state_config_conflict(self, tmp_path, mock_global_bees_dir):
-        """Two overlapping scopes both define target hive → config_conflict with abandon_hive instruction, no config modified."""
+        (
+            'Two overlapping scopes both define target hive → config_conflict with abandon_hive '
+            'instruction, no config modified.'
+        )
         hive_dir = tmp_path / HIVE_BACKEND
         hive_dir.mkdir()
         hive_marker = hive_dir / ".hive"
         hive_marker.mkdir()
         (hive_marker / "identity.json").write_text(
-            json.dumps({"normalized_name": HIVE_BACKEND, "display_name": "Backend", "created_at": "2026-01-01T00:00:00"})
+            json.dumps(
+                {"normalized_name": HIVE_BACKEND, "display_name": "Backend", "created_at": "2026-01-01T00:00:00"}
+            )
         )
 
         write_multi_scope_config(mock_global_bees_dir, {
@@ -461,7 +475,9 @@ class TestRenameHiveMultiScope:
         hive_marker = hive_dir / ".hive"
         hive_marker.mkdir()
         (hive_marker / "identity.json").write_text(
-            json.dumps({"normalized_name": HIVE_BACKEND, "display_name": "Backend", "created_at": "2026-01-01T00:00:00"})
+            json.dumps(
+                {"normalized_name": HIVE_BACKEND, "display_name": "Backend", "created_at": "2026-01-01T00:00:00"}
+            )
         )
 
         queries = {"my_query": {"stages": [["status=open"]]}}
@@ -520,11 +536,20 @@ class TestRenameHiveDescription:
             json.dumps({"normalized_name": HIVE_BACKEND, "display_name": "Backend"})
         )
 
-        write_multi_scope_config(mock_global_bees_dir, {
-            str(tmp_path): {
-                "hives": {HIVE_BACKEND: {"path": str(hive_dir), "display_name": "Backend", "created_at": "2026-01-01T00:00:00"}},
+        write_multi_scope_config(
+            mock_global_bees_dir,
+            {
+                str(tmp_path): {
+                    "hives": {
+                        HIVE_BACKEND: {
+                            "path": str(hive_dir),
+                            "display_name": "Backend",
+                            "created_at": "2026-01-01T00:00:00",
+                        }
+                    },
+                },
             },
-        })
+        )
 
         with repo_root_context(tmp_path):
             result = await _rename_hive(

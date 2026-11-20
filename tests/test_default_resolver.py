@@ -7,13 +7,11 @@ Covers success paths (absolute/relative), error paths (missing file, no repo_roo
 non-string types), and edge cases (symlinks, directories).
 """
 
-import os
 from pathlib import Path
 
 import pytest
 
 from src.mcp_reference_ops import DEFAULT_RESOLVER_CONVENTION, resolve_file_path
-
 
 # ============================================================================
 # Success cases

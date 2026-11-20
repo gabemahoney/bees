@@ -8,10 +8,7 @@ import json
 import logging
 from pathlib import Path
 
-import pytest
-
 from src.migrations.upgrade_v3_to_v4 import upgrade
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -443,8 +440,18 @@ def test_multiple_hives_migrated_independently(tmp_path):
         "scopes": {
             "/repo/**": {
                 "hives": {
-                    "hive_a": {"path": str(dir_a), "display_name": "A", "created_at": "2026-01-01", "child_tiers": {"t1": ["Epic", "Epics"]}},
-                    "hive_b": {"path": str(dir_b), "display_name": "B", "created_at": "2026-01-01", "status_values": ["open", "done"]},
+                    "hive_a": {
+                        "path": str(dir_a),
+                        "display_name": "A",
+                        "created_at": "2026-01-01",
+                        "child_tiers": {"t1": ["Epic", "Epics"]},
+                    },
+                    "hive_b": {
+                        "path": str(dir_b),
+                        "display_name": "B",
+                        "created_at": "2026-01-01",
+                        "status_values": ["open", "done"],
+                    },
                 }
             }
         }

@@ -241,7 +241,11 @@ class TestFilterByHiveRegex:
         [
             pytest.param("backend", {TICKET_ID_EP1, TICKET_ID_TK1, TICKET_ID_TK2, TICKET_ID_ST1}, id="exact"),
             pytest.param("back.*", {TICKET_ID_EP1, TICKET_ID_TK1, TICKET_ID_TK2, TICKET_ID_ST1}, id="wildcard"),
-            pytest.param("backend|frontend", {TICKET_ID_EP1, TICKET_ID_TK1, TICKET_ID_TK2, TICKET_ID_ST1, TICKET_ID_EP2, "b.nol"}, id="alternation"),
+            pytest.param(
+                "backend|frontend",
+                {TICKET_ID_EP1, TICKET_ID_TK1, TICKET_ID_TK2, TICKET_ID_ST1, TICKET_ID_EP2, "b.nol"},
+                id="alternation",
+            ),
             pytest.param("nonexistent", set(), id="no_match"),
         ],
     )
@@ -314,7 +318,9 @@ class TestFilterByPriority:
             pytest.param("priority>=2", {TICKET_ID_EP1, TICKET_ID_EP2}, id="ge"),
             pytest.param("priority<0", {TICKET_ID_TK2}, id="lt_zero"),
             pytest.param("priority>-1", {TICKET_ID_EP1, TICKET_ID_TK1, TICKET_ID_EP2}, id="gt_negative"),
-            pytest.param("priority>=-1", {TICKET_ID_EP1, TICKET_ID_TK1, TICKET_ID_TK2, TICKET_ID_EP2}, id="ge_negative"),
+            pytest.param(
+                "priority>=-1", {TICKET_ID_EP1, TICKET_ID_TK1, TICKET_ID_TK2, TICKET_ID_EP2}, id="ge_negative"
+            ),
             pytest.param("priority<=-2", set(), id="le_below_all"),
             pytest.param("priority=none", {TICKET_ID_ST1, "b.nol"}, id="none_matches_unset_only"),
             pytest.param("priority=00", {TICKET_ID_TK1}, id="leading_zeros"),
@@ -390,16 +396,25 @@ class TestExecute:
             pytest.param(["guid=nonexistent_guid_val"], set(), id="guid_no_match"),
             pytest.param(["guid=ep1aaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "type=bee"], {TICKET_ID_EP1}, id="guid_and_type"),
             pytest.param(["guid=ep1aaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "type=t1"], set(), id="guid_type_mismatch"),
-            pytest.param(["hive=backend"], {TICKET_ID_EP1, TICKET_ID_TK1, TICKET_ID_TK2, TICKET_ID_ST1}, id="single_hive"),
+            pytest.param(
+                ["hive=backend"], {TICKET_ID_EP1, TICKET_ID_TK1, TICKET_ID_TK2, TICKET_ID_ST1}, id="single_hive"
+            ),
             pytest.param(["hive=backend", "type=bee"], {TICKET_ID_EP1}, id="hive_and_type"),
-            pytest.param(["hive~back.*"], {TICKET_ID_EP1, TICKET_ID_TK1, TICKET_ID_TK2, TICKET_ID_ST1}, id="hive_regex"),
-            pytest.param(["hive~backend|frontend", "type=bee"], {TICKET_ID_EP1, TICKET_ID_EP2}, id="hive_regex_and_type"),
+            pytest.param(
+                ["hive~back.*"], {TICKET_ID_EP1, TICKET_ID_TK1, TICKET_ID_TK2, TICKET_ID_ST1}, id="hive_regex"
+            ),
+            pytest.param(
+                ["hive~backend|frontend", "type=bee"], {TICKET_ID_EP1, TICKET_ID_EP2}, id="hive_regex_and_type"
+            ),
             pytest.param(["type=t1", "priority<=0"], {TICKET_ID_TK1, TICKET_ID_TK2}, id="priority_and_type"),
             pytest.param(["type=t1", "priority=none"], {"b.nol"}, id="priority_none_and_type"),
             pytest.param(["priority>=0", "priority<=2"], {TICKET_ID_EP1, TICKET_ID_TK1}, id="priority_range"),
             pytest.param(["priority>=0", "tag~beta"], {TICKET_ID_EP1}, id="priority_and_tag"),
-            pytest.param(["hive=backend", "priority<1", f"parent={TICKET_ID_EP1}"], {TICKET_ID_TK1, TICKET_ID_TK2},
-                         id="priority_and_hive_and_parent"),
+            pytest.param(
+                ["hive=backend", "priority<1", f"parent={TICKET_ID_EP1}"],
+                {TICKET_ID_TK1, TICKET_ID_TK2},
+                id="priority_and_hive_and_parent",
+            ),
             pytest.param(["priority=9", "type=bee"], set(), id="priority_no_match_and_type"),
         ],
     )

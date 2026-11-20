@@ -455,7 +455,10 @@ def test_batch_priority_across_084_hives(corpus, cli_runner, tmp_path):
     ],
 )
 def test_move_bee_keeps_priority(corpus, cli_runner, role, destination):
-    """move-bee moves 0.8.4 tickets given a priority byte for byte: each keeps its priority, an unset one stays unset."""
+    (
+        'move-bee moves 0.8.4 tickets given a priority byte for byte: each keeps its priority, an'
+        ' unset one stays unset.'
+    )
     bee = ROLES[role]
     priorities = _tree_priorities(bee)
     _set_priorities(cli_runner, priorities)
@@ -482,7 +485,9 @@ def test_clone_keeps_priority(corpus, cli_runner, tmp_path, role):
 
     clone = cli_success(cli_runner, "clone", "--bee-id", bee)["ticket_id"]
 
-    copies = [_read(p.read_bytes(), tmp_path)[0] for p in (corpus.root / _dir(bee)).parent.joinpath(clone).rglob("*.md")]
+    copies = [
+        _read(p.read_bytes(), tmp_path)[0] for p in (corpus.root / _dir(bee)).parent.joinpath(clone).rglob("*.md")
+    ]
     assert {fm["title"]: fm.get("priority") for fm in copies} == {titles[t]: p for t, p in priorities.items()}
     assert _shown_priorities(cli_runner, priorities) == priorities
 
@@ -512,7 +517,10 @@ def test_other_updates_keep_priority(corpus, cli_runner, tmp_path, role, update)
 
 
 def test_dependency_sync_keeps_priority(corpus, cli_runner):
-    """Replacing a 0.8.4 ticket's up_dependencies rewrites the tickets it unlinks and links: they keep their priority."""
+    (
+        "Replacing a 0.8.4 ticket's up_dependencies rewrites the tickets it unlinks and links: "
+        'they keep their priority.'
+    )
     blocked, blocker, new_blocker = ROLES["blocked_bee"], ROLES["blocker_bee"], ROLES["dep_tree_bee"]
     priorities = {blocked: 1, blocker: 0, new_blocker: -1}
     _set_priorities(cli_runner, priorities)

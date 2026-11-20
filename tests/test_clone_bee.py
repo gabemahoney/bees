@@ -39,7 +39,10 @@ def _write_hive_identity(hive_dir: Path, hive_name: str, **extra):
 
 
 def test_clone_flat_bee(isolated_bees_env):
-    """Clone a bee with no children: new ID, new GUID, new created_at; title/status/tags/description/reference_materials identical."""
+    (
+        'Clone a bee with no children: new ID, new GUID, new created_at; '
+        'title/status/tags/description/reference_materials identical.'
+    )
     env = isolated_bees_env
     hive_dir = env.create_hive(HIVE_TEST)
     env.write_config()
@@ -140,7 +143,10 @@ def test_clone_tree_with_children(isolated_bees_env):
 @pytest.mark.parametrize("raw,stored,_", [(None, None, None), *PRIORITY_FRONTMATTER.values()],
                          ids=["absent", *PRIORITY_FRONTMATTER])
 def test_clone_copies_priority_to_every_copy(isolated_bees_env, raw, stored, _):
-    """Every copy, at every tier, gets the source priority as stored (invalid too); an unset source gets no key (b.1zh)."""
+    (
+        'Every copy, at every tier, gets the source priority as stored (invalid too); an unset '
+        'source gets no key (b.1zh).'
+    )
     env = isolated_bees_env
     hive_dir = env.create_hive(HIVE_TEST)
     env.write_config(child_tiers={"t1": ["Task", "Tasks"], "t2": ["Subtask", "Subtasks"]})
@@ -504,8 +510,8 @@ def test_clone_dest_hive_less_specific_scope_not_visible(isolated_bees_env):
     source_dir = env.create_hive(HIVE_TEST)
     dest_dir = env.create_hive(HIVE_CLONE_DEST)
 
-    from tests.conftest import write_multi_scope_config
     from src.repo_context import repo_root_context
+    from tests.conftest import write_multi_scope_config
 
     # Most-specific scope (exact) has source hive only.
     # Less-specific scope (wildcard) has dest hive only.
@@ -608,8 +614,8 @@ def test_clone_source_hive_multiple_scopes(isolated_bees_env):
     source_dir = env.create_hive(HIVE_TEST)
     dest_dir = env.create_hive(HIVE_CLONE_DEST)
 
-    from tests.conftest import write_multi_scope_config
     from src.repo_context import repo_root_context
+    from tests.conftest import write_multi_scope_config
 
     write_multi_scope_config(
         env.global_bees_dir,
@@ -644,8 +650,8 @@ def test_clone_dest_hive_multiple_scopes(isolated_bees_env):
     source_dir = env.create_hive(HIVE_TEST)
     dest_dir = env.create_hive(HIVE_CLONE_DEST)
 
-    from tests.conftest import write_multi_scope_config
     from src.repo_context import repo_root_context
+    from tests.conftest import write_multi_scope_config
 
     # Source hive only in exact scope; dest hive in both scopes → config_conflict
     write_multi_scope_config(
@@ -708,7 +714,7 @@ def test_clone_source_hive_exactly_one_scope(isolated_bees_env):
     """Source hive found in exactly 1 matching scope → clone proceeds normally."""
     env = isolated_bees_env
     source_dir = env.create_hive(HIVE_TEST)
-    dest_dir = env.create_hive(HIVE_CLONE_DEST)
+    env.create_hive(HIVE_CLONE_DEST)
     env.write_config()
 
     write_ticket_file(source_dir, TICKET_ID_CLONE_BEE_ROOT, title="Single Scope Clone")

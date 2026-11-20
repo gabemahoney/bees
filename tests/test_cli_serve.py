@@ -38,7 +38,6 @@ from src.cli import build_parser, handle_serve
 from src.config import load_global_config
 from src.serve_deps import check_serve_dependencies, pip_fix_command
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -226,7 +225,12 @@ class TestServeExtraGating:
     def test_broken_fastmcp_exits_1_with_clean_reinstall(
         self, real_dependency_check, monkeypatch, capsys, serve_log_path, transport, broken_fastmcp, cause
     ):
-        """A missing or half-installed (importable, no files) fastmcp fails both transports (b.zhu): exit 1, nothing on stdout, stderr names the cause, both clean-reinstall commands for the published 'bees-md[serve]' (not bees-cli) and the log, and mcp.log holds the cause."""
+        (
+            'A missing or half-installed (importable, no files) fastmcp fails both transports '
+            '(b.zhu): exit 1, nothing on stdout, stderr names the cause, both clean-reinstall '
+            "commands for the published 'bees-md[serve]' (not bees-cli) and the log, and mcp.log "
+            'holds the cause.'
+        )
         monkeypatch.setitem(sys.modules, "fastmcp", broken_fastmcp)  # None makes the import raise ImportError
 
         out, err = self._serve_expecting_exit(transport, capsys)
@@ -241,8 +245,13 @@ class TestServeExtraGating:
         self._assert_server_not_started()
 
     @pytest.mark.parametrize("transport", TRANSPORTS)
-    def test_unwritable_bees_dir_still_reports_on_stderr(self, real_dependency_check, monkeypatch, capsys, serve_log_path, transport):
-        """If ~/.bees cannot be created (a file is in the way), the dependency message still reaches stderr, exit 1, stdout empty."""
+    def test_unwritable_bees_dir_still_reports_on_stderr(
+        self, real_dependency_check, monkeypatch, capsys, serve_log_path, transport
+    ):
+        (
+            'If ~/.bees cannot be created (a file is in the way), the dependency message still '
+            'reaches stderr, exit 1, stdout empty.'
+        )
         serve_log_path.parent.write_text("not a directory")
         monkeypatch.setitem(sys.modules, "fastmcp", None)
 
@@ -259,7 +268,11 @@ class TestServeExtraGating:
     def test_incompatible_mcp_import_failure_exits_1_on_stderr(
         self, monkeypatch, capsys, serve_log_path, transport
     ):
-        """If the server module still fails to import after the self-check, both transports exit 1 with the reason and the clean-reinstall command on stderr (HTTP used to log it to mcp.log only) and nothing on stdout."""
+        (
+            'If the server module still fails to import after the self-check, both transports exit 1 '
+            'with the reason and the clean-reinstall command on stderr (HTTP used to log it to '
+            'mcp.log only) and nothing on stdout.'
+        )
         monkeypatch.setitem(sys.modules, "src.mcp_server", None)  # `from .mcp_server import ...` raises ImportError
 
         out, err = self._serve_expecting_exit(transport, capsys)
@@ -353,7 +366,10 @@ class TestStdioTransport:
         assert serve_log_path.exists()
 
     def test_stdio_transport_error_goes_to_stderr_and_log_not_stdout(self, capsys, serve_log_path):
-        """A transport error exits 1 with a one-line message and the log path on stderr; stdout (the MCP stream) stays empty (b.bop)."""
+        (
+            'A transport error exits 1 with a one-line message and the log path on stderr; stdout '
+            '(the MCP stream) stays empty (b.bop).'
+        )
         self.mock_mcp.run.side_effect = RuntimeError("pipe broke")
 
         with pytest.raises(SystemExit) as exc_info:
@@ -526,7 +542,10 @@ class TestHttpTransport:
 
     @pytest.mark.parametrize("port", [pytest.param(None, id="no_port"), pytest.param(9000, id="explicit_port")])
     def test_http_refuses_to_start_on_unloadable_config(self, capsys, mock_global_bees_dir, serve_log_path, port):
-        """A malformed global config fails startup with the error JSON on stdout, a short message with the log path on stderr, and exit 1, with or without --port."""
+        (
+            'A malformed global config fails startup with the error JSON on stdout, a short message '
+            'with the log path on stderr, and exit 1, with or without --port.'
+        )
         config_path = mock_global_bees_dir / "config.json"
         config_path.write_text("{invalid json")
         self.server.load_global_config.side_effect = load_global_config  # the real loader, on the real file
@@ -553,7 +572,9 @@ class TestHttpTransport:
         "error,fragment",
         [
             pytest.param(OSError(98, "Address already in use"), "Port 8000 is already in use", id="port_in_use"),
-            pytest.param(OSError(13, "Permission denied"), "Permission denied for 127.0.0.1:8000", id="permission_denied"),
+            pytest.param(
+                OSError(13, "Permission denied"), "Permission denied for 127.0.0.1:8000", id="permission_denied"
+            ),
             pytest.param(OSError(99, "Cannot assign requested address"), "Network error", id="other_os_error"),
             pytest.param(RuntimeError("loop closed"), "Failed to start server: loop closed", id="runtime_error"),
             pytest.param(FileNotFoundError("no config here"), "Configuration error", id="file_not_found"),
@@ -561,7 +582,10 @@ class TestHttpTransport:
         ],
     )
     def test_http_startup_failure_goes_to_stderr_and_log(self, capsys, serve_log_path, error, fragment):
-        """A failing HTTP start exits 1 with the reason and the log path on stderr, the reason in mcp.log, and nothing on stdout."""
+        (
+            'A failing HTTP start exits 1 with the reason and the log path on stderr, the reason in '
+            'mcp.log, and nothing on stdout.'
+        )
         self.server.uvicorn_run.side_effect = error
 
         with pytest.raises(SystemExit) as exc_info:

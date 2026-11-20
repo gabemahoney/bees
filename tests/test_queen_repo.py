@@ -21,9 +21,9 @@ from src.mcp_query_ops import _execute_freeform_query, _execute_named_query
 from src.mcp_ticket_ops import _show_ticket
 from src.repo_context import repo_root_context
 from tests.conftest import (
-    write_queen_repos_config,
     write_global_queries,
     write_multi_scope_config,
+    write_queen_repos_config,
     write_scoped_config,
 )
 from tests.helpers import write_ticket_file

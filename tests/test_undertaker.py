@@ -39,7 +39,10 @@ from tests.test_constants import INVALID_PRIORITY_TERMS
 
 
 def _set_invalid_delete_with_dependencies(config_path: Path) -> bytes:
-    """Make a global config.json parse but fail validation: a non-boolean delete_with_dependencies. Returns the new bytes."""
+    (
+        'Make a global config.json parse but fail validation: a non-boolean '
+        'delete_with_dependencies. Returns the new bytes.'
+    )
     data = json.loads(config_path.read_text())
     data["delete_with_dependencies"] = "yes"
     config_path.write_text(json.dumps(data))
@@ -609,10 +612,16 @@ class TestUndertakerScheduler:
         "damage,logged",
         [
             pytest.param(break_config_with_trailing_comma, "Malformed JSON", id="malformed_json"),
-            pytest.param(_set_invalid_delete_with_dependencies, "delete_with_dependencies must be a boolean", id="invalid_setting_value_error"),
+            pytest.param(
+                _set_invalid_delete_with_dependencies,
+                "delete_with_dependencies must be a boolean",
+                id="invalid_setting_value_error",
+            ),
         ],
     )
-    def test_fire_skips_run_on_unloadable_config_and_resumes_when_fixed(self, isolated_bees_env, mock_global_bees_dir, caplog, damage, logged):
+    def test_fire_skips_run_on_unloadable_config_and_resumes_when_fixed(
+        self, isolated_bees_env, mock_global_bees_dir, caplog, damage, logged
+    ):
         """b.cyd: a config that cannot be loaded (ConfigLoadError, or any other ValueError such as an invalid setting)
         is logged and skips the run (the scheduler thread must survive); fixing it resumes."""
         from src.config import load_bees_config
@@ -664,7 +673,9 @@ class TestUndertakerPriorityTerms:
     async def test_manual_run_archives_only_matching_bees(self, priority_tickets, isolated_bees_env, term, predicate):
         """type=bee plus a priority term archives exactly the matching bees; unset bees are never matched."""
         hive_dir = isolated_bees_env.base_path / "test_hive"
-        expected = {tid for tid, p in priority_tickets.items() if tid.startswith("b.") and p is not None and predicate(p)}
+        expected = {
+            tid for tid, p in priority_tickets.items() if tid.startswith("b.") and p is not None and predicate(p)
+        }
         assert expected  # the case is not vacuous
 
         result = await _undertaker(hive_name="test_hive", query_yaml=f"stages:\n- [type=bee, '{term}']")

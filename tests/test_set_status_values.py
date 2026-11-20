@@ -19,7 +19,6 @@ SCOPE - Tests that DON'T belong here:
 """
 
 import asyncio
-from pathlib import Path
 
 import pytest
 
@@ -37,20 +36,29 @@ from tests.test_constants import (
     STATUS_VALUES_SCOPE,
 )
 
-
 # ===========================================================================
 # Error tests
 # ===========================================================================
 
 
 class TestSetStatusValuesErrors:
-    @pytest.mark.parametrize("kwargs,expected_error_type", [
-        ({"scope": "invalid", "status_values": STATUS_VALUES_SCOPE}, "invalid_scope"),
-        ({"scope": "hive", "status_values": STATUS_VALUES_SCOPE}, "missing_hive_name"),
-        ({"scope": "global", "status_values": None, "unset": False}, "missing_status_values"),
-        ({"scope": "global", "status_values": STATUS_VALUES_SCOPE, "unset": True}, "conflicting_params"),
-        ({"scope": "global", "status_values": ["valid", ""]}, "invalid_status_values"),
-    ], ids=["invalid_scope", "missing_hive_name", "missing_status_values", "conflicting_params", "invalid_status_values"])
+    @pytest.mark.parametrize(
+        "kwargs,expected_error_type",
+        [
+            ({"scope": "invalid", "status_values": STATUS_VALUES_SCOPE}, "invalid_scope"),
+            ({"scope": "hive", "status_values": STATUS_VALUES_SCOPE}, "missing_hive_name"),
+            ({"scope": "global", "status_values": None, "unset": False}, "missing_status_values"),
+            ({"scope": "global", "status_values": STATUS_VALUES_SCOPE, "unset": True}, "conflicting_params"),
+            ({"scope": "global", "status_values": ["valid", ""]}, "invalid_status_values"),
+        ],
+        ids=[
+            "invalid_scope",
+            "missing_hive_name",
+            "missing_status_values",
+            "conflicting_params",
+            "invalid_status_values",
+        ],
+    )
     def test_parameter_validation_errors(self, isolated_bees_env, kwargs, expected_error_type):
         result = asyncio.run(_set_status_values(**kwargs))
         assert result["status"] == "error"

@@ -1387,7 +1387,9 @@ def build_parser():
         help="Apply pending schema migrations to the global bees config",
         description="Apply all pending schema migrations to the global bees configuration. No arguments required.",
     )
-    p_update_config.add_argument("--details", action="store_true", default=False, help="Show pending migrations without applying them")
+    p_update_config.add_argument(
+        "--details", action="store_true", default=False, help="Show pending migrations without applying them"
+    )
     p_update_config.set_defaults(func=handle_update_config)
 
     # --- set-resolver ---
