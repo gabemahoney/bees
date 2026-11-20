@@ -2,6 +2,7 @@
 
 import logging
 import os
+import stat
 from collections.abc import Callable, Generator, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -161,6 +162,86 @@ def find_enclosing_hive_root(hive_root: Path, path: Path) -> Path | None:
         if candidate in other_hive_roots or os.path.isdir(os.path.join(candidate, HIVE_MARKER_DIR)):
             return Path(candidate)
     return None
+
+
+def _resolve_archive_path(path: Path) -> Path:
+    """Resolve archive ownership paths, normalizing Python 3.10's loop error.
+
+    Resolve strictly first so access errors cannot masquerade as unowned paths.
+    Missing targets retain their resolved spelling. Other resolution failures
+    propagate to the archive lookup's per-hive failure handler.
+    """
+    try:
+        try:
+            return path.resolve(strict=True)
+        except (FileNotFoundError, NotADirectoryError):
+            return path.resolve()
+    except RuntimeError as error:  # Path.resolve raises this for loops before Python 3.13.
+        raise ValueError(f"Cannot resolve archive ownership path {path}: {error}") from error
+
+
+def _archive_registered_roots() -> frozenset[Path]:
+    """Resolve raw registered roots from every scope once for an archive scan.
+
+    Ignore entries without a non-empty string path; unrelated hive settings
+    need no parsing. Config-loading and path-resolution failures propagate,
+    since an incomplete ownership view must not permit foreign archives.
+    """
+    from .config import load_global_config
+
+    scopes = load_global_config().get("scopes", {})
+    if not isinstance(scopes, dict):
+        raise ValueError("Cannot determine archive ownership: scopes must be a dict")
+    roots = set()
+    for scope in scopes.values():
+        hives = scope.get("hives") if isinstance(scope, dict) else None
+        if not isinstance(hives, dict):
+            continue
+        for hive in hives.values():
+            path = hive.get("path") if isinstance(hive, dict) else None
+            if isinstance(path, str) and path:
+                roots.add(_resolve_archive_path(Path(path)))
+    return frozenset(roots)
+
+
+def _archive_hive_marker(directory: Path) -> bool:
+    """Check for a .hive directory without hiding ownership-probe failures."""
+    try:
+        return stat.S_ISDIR((directory / HIVE_MARKER_DIR).stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+class ArchiveHiveBoundary:
+    """A single archive scan's resolved root and all-scope registration snapshot.
+
+    This archive-only check leaves lexical traversal and mutation guards alone.
+    Construct it per hive scan, then check the cemetery and any listed file
+    symlinks. No configuration or resolved-path state survives the scan.
+    """
+
+    def __init__(self, hive_root: Path):
+        """Resolve the searched root and registrations, propagating failures."""
+        self.hive_root = _resolve_archive_path(hive_root)
+        self.registered_roots = _archive_registered_roots()
+
+    def is_foreign(self, path: Path, *, is_file: bool = False) -> bool:
+        """Judge the nearest resolved owner, allowing this hive or no owner.
+
+        Check a directory itself, or a file target's parent, then its ancestors.
+        The searched root is its own boundary even without a marker or registry
+        entry. Other owners have a .hive directory or a resolved registration.
+        Resolution/probe errors propagate; they never mean unowned. The caller
+        retains the original path spelling for matching and returned hints.
+        """
+        resolved = _resolve_archive_path(path)
+        directory = resolved.parent if is_file else resolved
+        for candidate in (directory, *directory.parents):
+            if candidate == self.hive_root:
+                return False
+            if candidate in self.registered_roots or _archive_hive_marker(candidate):
+                return True
+        return False
 
 
 def hive_crossing_reason(

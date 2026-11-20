@@ -1,4 +1,4 @@
-"""Cemetery file discovery: archive rename layouts, pruning and traversal failures.
+"""Cemetery file discovery: rename layouts, pruning, directory links and failures.
 
 Lookup matching/messages belong in test_archive_hints.py; ordinary hive walkers
 and the optional onerror contract belong in test_paths.py.
@@ -99,6 +99,16 @@ def test_nested_hives_are_pruned(tmp_path, mock_global_bees_dir, boundary):
 
     assert list(iter_archive_ticket_files(cemetery)) == [own]
     assert hidden.is_file()
+
+
+def test_descendant_directory_symlink_is_not_followed(tmp_path):
+    cemetery = tmp_path / "cemetery"
+    own = archive_file(cemetery, "b.abc")
+    foreign = archive_file(tmp_path / "foreign", "b.xyz")
+    (cemetery / foreign.parent.name).symlink_to(foreign.parent, target_is_directory=True)
+
+    assert list(iter_archive_ticket_files(cemetery)) == [own]
+    assert foreign.is_file()
 
 
 def test_enumeration_failure_propagates_after_a_file_was_yielded(tmp_path, monkeypatch):

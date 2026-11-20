@@ -1,6 +1,7 @@
 """Read-only archive discovery and hint formatting shared by ticket commands."""
 
 import logging
+import stat
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,7 +9,7 @@ from typing import TypedDict
 
 from .id_utils import ArchiveIDKind, classify_archive_id, is_long_form_id, is_ticket_id
 from .parser import ParseError
-from .paths import find_enclosing_hive_root, iter_archive_ticket_files
+from .paths import ArchiveHiveBoundary, iter_archive_ticket_files
 from .reader import read_ticket
 from .validator import ValidationError
 
@@ -89,15 +90,32 @@ def _matching_ids(file_path: Path, targets: list[_Target]) -> list[str]:
 def _lookup_hive(
     targets: list[_Target], hive_name: str, hive_path: Path | str
 ) -> tuple[dict[str, list[ArchiveMatch]], set[str]]:
-    """Keep a hive's results private until its whole scan succeeds."""
+    """Keep results private until traversal and resolved ownership checks succeed.
+
+    Reject foreign-owned cemeteries before walking and foreign file symlinks
+    before matching or GUID reads. Regular files need no ownership recheck;
+    walk_hive prunes nested hives and never follows descendant directory links.
+    Ownership uses one registration snapshot per scan, permits unowned targets,
+    and preserves lexical paths in hints. Probe/resolution/config failures
+    propagate so the caller discards this hive's matches and internal metadata.
+    """
     matches: dict[str, list[ArchiveMatch]] = {}
     non_bee_ids: set[str] = set()
     hive_root = Path(hive_path).absolute()
     cemetery = hive_root / "cemetery"
-    if not cemetery.is_dir() or find_enclosing_hive_root(hive_root, cemetery) is not None:
+    try:
+        cemetery_mode = cemetery.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return matches, non_bee_ids
+    if not stat.S_ISDIR(cemetery_mode):
+        return matches, non_bee_ids
+    boundary = ArchiveHiveBoundary(hive_root)
+    if boundary.is_foreign(cemetery):
         return matches, non_bee_ids
 
     for file_path in sorted(iter_archive_ticket_files(cemetery), key=str):
+        if stat.S_ISLNK(file_path.lstat().st_mode) and boundary.is_foreign(file_path, is_file=True):
+            continue
         for target_id in _matching_ids(file_path, targets):
             matches.setdefault(target_id, []).append({"hive": hive_name, "path": str(file_path)})
             if file_path.stem.partition(".")[0] != "b":
@@ -133,9 +151,11 @@ def lookup_archive_hints(
 
     Hints are ordered by each target's first input occurrence; their matches by
     hive search order, then path. Read failures reject only GUID confirmations.
-    Walk/enclosing-hive failures discard that hive's matches. Callers omit the
-    archive_hints response key when the returned list is empty, and read any
-    replacement message from its hint entry. non_bee_ids stays off the wire.
+    Walk, resolved-ownership and registration-loading failures warn and discard
+    that hive's matches and internal metadata. Foreign-owned cemeteries and
+    file symlinks are skipped before matching. Callers omit archive_hints when
+    its list is empty and read replacement messages from its hint entries.
+    non_bee_ids stays off the wire.
     """
     targets = _eligible_targets(target_ids)
     if not targets:

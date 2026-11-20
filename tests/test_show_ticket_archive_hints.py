@@ -1,6 +1,6 @@
 """show-ticket archive wiring through the CLI and actual MCP tool function.
 
-Covers transport parity, existing report slots/live payloads, selected scopes,
+Covers transport parity, existing report slots/live payloads, scope/link boundaries,
 explicit unresolved targets and the asynchronous lookup budget.
 Builders/assertions come from tests.archive_helpers. Matching and cache isolation
 belong to test_archive_hints.py; Undertaker runs in Docker CI.
@@ -22,22 +22,26 @@ from src.repo_context import get_repo_root
 from tests import archive_helpers
 from tests.archive_helpers import assert_hint, cemetery_snapshot, write_archive, write_live
 from tests.conftest import write_multi_scope_config, write_queen_repos_config
-from tests.helpers import break_config_with_trailing_comma, write_ticket_file
+from tests.helpers import break_config_with_trailing_comma, tree_snapshot, write_ticket_file
 
 archive_case = archive_helpers.write_case
 
 
 @pytest.fixture
 def show_both(cli_runner):
-    """Compare complete CLI/MCP answers and enforce read-only, content-free archives."""
-    def run(ids, hives, exit_code=0):
+    """Compare CLI/MCP answers and immutable archives, with optional per-call checks."""
+    def run(ids, hives, exit_code=0, *, check=None):
         before = cemetery_snapshot(hives)
         stdout, code = cli_runner(["show-ticket", "--ids", *ids])
         assert code == exit_code
         cli = json.loads(stdout)
         assert cemetery_snapshot(hives) == before
+        if check is not None:
+            check()
         mcp = asyncio.run(show_ticket(ticket_ids=ids))
         assert cemetery_snapshot(hives) == before
+        if check is not None:
+            check()
         assert cli == mcp
         assert "non_bee_ids" not in cli
         for marker in ("ARCHIVE_TITLE_SENTINEL", "ARCHIVE_BODY_SENTINEL", "ARCHIVE_TAG_SENTINEL"):
@@ -195,6 +199,37 @@ def test_scope_selection_retains_all_ordered_matches(
         assert_hint(result["archive_hints"][1], "b.hid", [("shared", hidden)])
     else:
         assert str(foreign) not in json.dumps(result)
+
+
+@pytest.mark.parametrize("destination", ["cemetery", "interior"])
+def test_foreign_cemetery_link_keeps_ordinary_miss(
+    archive_case, show_both, mock_global_bees_dir, tmp_path, destination,
+):
+    root, hive, name, specimens = archive_case
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    target = foreign / destination
+    cemetery = hive / "cemetery"
+    cemetery.rename(target)
+    cemetery.symlink_to(target, target_is_directory=True)
+    write_multi_scope_config(mock_global_bees_dir, {
+        str(root): {"hives": {name: {"path": str(hive)}}},
+        "/elsewhere/**": {"hives": {"foreign": {"path": str(foreign)}}},
+    })
+
+    def snapshot_foreign():
+        tree = tree_snapshot(foreign)
+        mtimes = {rel: (foreign / rel).stat().st_mtime_ns for rel, data in tree.items() if data is not None}
+        return tree, mtimes
+
+    before = snapshot_foreign()
+
+    def check_foreign():
+        assert snapshot_foreign() == before
+
+    result = show_both([specimens[0][0]], [hive, foreign], check=check_foreign)
+
+    assert result == {"status": "success", "tickets": [], "not_found": ["b.abc"], "errors": []}
 
 
 @pytest.mark.parametrize("failure", ["parse", "os_error", "vanished", "value_error", "reference"])

@@ -1,4 +1,4 @@
-"""Shared Archive Lookup matching, failures, scan budget, freshness and result contract.
+"""Shared Archive Lookup matching, resolved ownership, failures and freshness.
 
 Uses real discovery and parsing; direct walker/reader contracts live in
 test_archive_paths.py and test_cache.py. Command wiring and CLI/MCP parity are
@@ -16,7 +16,7 @@ import pytest
 import src.archive_hints as archive_hints
 from src import cache
 from src.archive_hints import lookup_archive_hints
-from src.config import ConfigLoadError
+from src.config import ConfigLoadError, load_global_config
 from src.constants import GUID_LENGTH
 from src.reader import read_ticket
 from tests.conftest import write_multi_scope_config, write_scoped_config
@@ -30,6 +30,25 @@ def archives(multi_hive_config):
     """Two real registered hives, in configuration order, with isolated cache/config."""
     _, _, config = multi_hive_config
     return [(name, Path(hive["path"])) for name, hive in config["hives"].items()]
+
+
+@pytest.fixture(params=["marker", "registered", "registered_alias"])
+def foreign_hive(archives, tmp_path, mock_global_bees_dir, request):
+    """A separate owner, marked only or registered only outside the caller's scope."""
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    if request.param == "marker":
+        (foreign / ".hive").mkdir()
+    else:
+        registered = foreign
+        if request.param == "registered_alias":
+            registered = tmp_path / "foreign_alias"
+            registered.symlink_to(foreign, target_is_directory=True)
+        write_multi_scope_config(mock_global_bees_dir, {
+            **load_global_config()["scopes"],
+            "/elsewhere/**": {"hives": {"foreign": {"path": str(registered)}}},
+        })
+    return foreign
 
 
 def write_archive(hive, ticket_id, guid, layout="long", parents=(), **fields):
@@ -200,8 +219,8 @@ def test_only_direct_cemetery_of_supplied_hives_is_searched(archives, direct_exi
     assert [hint["matches"] for hint in result.archive_hints] == ([expected] if expected else [])
 
 
-@pytest.mark.parametrize("boundary", ["marker", "registered", "other_scope", "enclosing_hive"])
-def test_cemetery_in_another_hive_is_skipped(archives, mock_global_bees_dir, monkeypatch, boundary):
+@pytest.mark.parametrize("boundary", ["marker", "registered", "other_scope"])
+def test_cemetery_in_another_hive_is_skipped(archives, mock_global_bees_dir, boundary):
     name, hive = archives[0]
     write_archive(hive, "b.abc", "abc".ljust(GUID_LENGTH, "x"))
     cemetery = hive / "cemetery"
@@ -210,11 +229,8 @@ def test_cemetery_in_another_hive_is_skipped(archives, mock_global_bees_dir, mon
         (cemetery / ".hive").mkdir()
     elif boundary == "registered":
         write_scoped_config(mock_global_bees_dir, hive.parent, {"hives": nested})
-    elif boundary == "other_scope":
-        write_multi_scope_config(mock_global_bees_dir, {"/elsewhere/**": {"hives": nested}})
     else:
-        # The lookup must also honor an enclosing ancestor returned by its guard.
-        monkeypatch.setattr("src.archive_hints.find_enclosing_hive_root", lambda *_: hive / "another_hive")
+        write_multi_scope_config(mock_global_bees_dir, {"/elsewhere/**": {"hives": nested}})
 
     with patch("src.archive_hints.iter_archive_ticket_files", side_effect=AssertionError("nested hive scanned")):
         result = lookup_archive_hints(["b.abc"], [(name, hive)])
@@ -223,7 +239,7 @@ def test_cemetery_in_another_hive_is_skipped(archives, mock_global_bees_dir, mon
     assert result.non_bee_ids == frozenset()
 
 
-@pytest.mark.parametrize("stage", ["walk", "enclosing_check"])
+@pytest.mark.parametrize("stage", ["walk", "ownership_check"])
 @pytest.mark.parametrize("error_type", [OSError, ValueError, ConfigLoadError], ids=["oserror", "valueerror", "config"])
 def test_failed_hive_discards_partial_matches_and_metadata(archives, monkeypatch, caplog, stage, error_type):
     _, failed_hive = archives[0]
@@ -234,7 +250,7 @@ def test_failed_hive_discards_partial_matches_and_metadata(archives, monkeypatch
     error = ConfigLoadError(failed_hive, "injected") if error_type is ConfigLoadError else error_type("injected")
     yielded = []
     real_walk = archive_hints.iter_archive_ticket_files
-    real_check = archive_hints.find_enclosing_hive_root
+    real_check = archive_hints.ArchiveHiveBoundary.is_foreign
 
     def walk(cemetery):
         for path in real_walk(cemetery):
@@ -243,15 +259,15 @@ def test_failed_hive_discards_partial_matches_and_metadata(archives, monkeypatch
                 yielded.append(path)
                 raise error
 
-    def check(hive, cemetery):
-        if hive == failed_hive:
+    def check(boundary, path, *, is_file=False):
+        if boundary.hive_root == failed_hive:
             raise error
-        return real_check(hive, cemetery)
+        return real_check(boundary, path, is_file=is_file)
 
-    monkeypatch.setattr(
-        archive_hints, "iter_archive_ticket_files" if stage == "walk" else "find_enclosing_hive_root",
-        walk if stage == "walk" else check,
-    )
+    if stage == "walk":
+        monkeypatch.setattr(archive_hints, "iter_archive_ticket_files", walk)
+    else:
+        monkeypatch.setattr(archive_hints.ArchiveHiveBoundary, "is_foreign", check)
     with caplog.at_level(logging.WARNING, logger="src.archive_hints"):
         result = lookup_archive_hints(["t1.abc.de", guid, "b.abc"], archives)
 
@@ -260,6 +276,217 @@ def test_failed_hive_discards_partial_matches_and_metadata(archives, monkeypatch
     assert result.non_bee_ids == frozenset()
     assert yielded == ([child] if stage == "walk" else [])
     assert any(record.levelno == logging.WARNING for record in caplog.records)
+
+
+@pytest.mark.parametrize("destination", ["root", "cemetery", "interior"])
+def test_foreign_cemetery_link_is_rejected_before_walk(archives, foreign_hive, destination):
+    _, hive = archives[0]
+    child = write_archive(foreign_hive, "t1.abc.de", "abcde".ljust(GUID_LENGTH, "x"))
+    target = foreign_hive if destination == "root" else foreign_hive / destination
+    target.mkdir(exist_ok=True)
+    if destination != "cemetery":
+        child.parent.rename(target / child.parent.name)
+    (hive / "cemetery").symlink_to(target, target_is_directory=True)
+
+    with patch.object(archive_hints, "iter_archive_ticket_files", side_effect=AssertionError("foreign walk")):
+        result = lookup_archive_hints(["t1.abc.de"], [archives[0]])
+
+    assert result.archive_hints == []
+    assert result.non_bee_ids == frozenset()
+
+
+@pytest.mark.parametrize("arrangement", ["registered_alias", "nested_hive", "unowned_cemetery"])
+def test_supported_roots_keep_lexical_hint_paths(archives, tmp_path, mock_global_bees_dir, arrangement):
+    name, hive = archives[0]
+    searched = hive
+    if arrangement == "registered_alias":
+        searched = tmp_path / "own_alias"
+        searched.symlink_to(hive, target_is_directory=True)
+        write_scoped_config(mock_global_bees_dir, hive.parent, {"hives": {name: {"path": str(searched)}}})
+    elif arrangement == "nested_hive":
+        # An unmarked searched root must win over its marked and registered outer hive.
+        searched = hive / "nested"
+    guid = "abc".ljust(GUID_LENGTH, "x")
+    path = write_archive(searched, "b.abc", guid, "short")
+    if arrangement == "unowned_cemetery":
+        unowned = tmp_path / "unowned"
+        (hive / "cemetery").rename(unowned)
+        (hive / "cemetery").symlink_to(unowned, target_is_directory=True)
+
+    result = lookup_archive_hints(["b.abc", guid], [(name, searched)])
+
+    assert [hint["id"] for hint in result.archive_hints] == ["b.abc", guid]
+    assert all(hint["matches"] == [{"hive": name, "path": str(path)}] for hint in result.archive_hints)
+    assert result.non_bee_ids == frozenset()
+
+
+@pytest.mark.parametrize("layout", ["long", "short"], ids=["name_only", "guid_confirmation"])
+def test_foreign_file_link_is_never_matched_or_read(archives, foreign_hive, layout):
+    name, hive = archives[0]
+    guid = "abcde".ljust(GUID_LENGTH, "x")
+    foreign = write_archive(foreign_hive, "t1.abc.de", guid, layout)
+    link = write_archive(hive, "t1.abc.de", guid, layout)
+    link.unlink()
+    link.symlink_to(foreign)
+    own = write_archive(hive, "b.xyz", "xyz".ljust(GUID_LENGTH, "y"))
+
+    with patch.object(archive_hints, "read_ticket", wraps=read_ticket) as reader:
+        result = lookup_archive_hints(["t1.abc.de", f"t1.{guid}", guid, "b.xyz"], [archives[0]])
+
+    reader.assert_not_called()
+    assert [hint["id"] for hint in result.archive_hints] == ["b.xyz"]
+    assert result.archive_hints[0]["matches"] == [{"hive": name, "path": str(own)}]
+    assert result.non_bee_ids == frozenset()
+
+
+@pytest.mark.parametrize("owner", ["own", "unowned"])
+def test_allowed_file_links_keep_name_and_guid_matches(archives, tmp_path, owner):
+    name, hive = archives[0]
+    guid = "abcde".ljust(GUID_LENGTH, "x")
+    target_root = hive / "artifacts" if owner == "own" else tmp_path / "unowned"
+    target = write_ticket_file(target_root, "t1.abc.de", type="t1", guid=guid)
+    link = write_archive(hive, "t1.abc.de", guid, "short")
+    link.unlink()
+    link.symlink_to(target)
+    targets = ["t1.abc.de", f"t1.{guid}", guid]
+
+    result = lookup_archive_hints(targets, [archives[0]])
+
+    assert [hint["id"] for hint in result.archive_hints] == targets
+    assert all(hint["matches"] == [{"hive": name, "path": str(link)}] for hint in result.archive_hints)
+    assert result.non_bee_ids == frozenset(targets)
+
+
+@pytest.mark.parametrize("change", ["link_target", "registration"])
+def test_successive_calls_refresh_resolved_ownership(archives, tmp_path, mock_global_bees_dir, change):
+    name, hive = archives[0]
+    guid = "abc".ljust(GUID_LENGTH, "x")
+    path = write_archive(hive, "b.abc", guid)
+    foreign = write_archive(archives[1][1], "b.abc", guid)
+    unowned = tmp_path / "unowned"
+    cemetery = hive / "cemetery"
+    cemetery.rename(unowned)
+    cemetery.symlink_to(unowned, target_is_directory=True)
+    scopes = load_global_config()["scopes"]
+    before = lookup_archive_hints(["b.abc"], [archives[0]])
+    assert before.archive_hints[0]["matches"] == [{"hive": name, "path": str(path)}]
+
+    if change == "link_target":
+        cemetery.unlink()
+        cemetery.symlink_to(foreign.parent.parent, target_is_directory=True)
+    else:
+        write_multi_scope_config(mock_global_bees_dir, {
+            **scopes, "/elsewhere/**": {"hives": {"new_owner": {"path": str(unowned)}}},
+        })
+    assert lookup_archive_hints(["b.abc"], [archives[0]]).archive_hints == []
+
+    if change == "link_target":
+        cemetery.unlink()
+        cemetery.symlink_to(unowned, target_is_directory=True)
+    else:
+        write_multi_scope_config(mock_global_bees_dir, scopes)
+    assert lookup_archive_hints(["b.abc"], [archives[0]]) == before
+
+
+@pytest.mark.parametrize("failure", [
+    "root_resolution", "registration_resolution", "config_load", "cemetery_resolution", "cemetery_marker",
+])
+def test_ownership_setup_failure_skips_walk(archives, tmp_path, mock_global_bees_dir, monkeypatch, caplog, failure):
+    failed_name, failed = archives[0]
+    good_name, good_hive = archives[1]
+    guid = "abcde".ljust(GUID_LENGTH, "x")
+    write_archive(failed, "t1.abc.de", guid)
+    good = write_archive(good_hive, "b.abc", guid)
+    registration = tmp_path / "registered"
+    registration.mkdir()
+    write_multi_scope_config(mock_global_bees_dir, {
+        **load_global_config()["scopes"],
+        "/elsewhere/**": {"hives": {"registered": {"path": str(registration)}}},
+    })
+    injected = []
+    real_resolve, real_stat = Path.resolve, Path.stat
+
+    def resolve(path, *args, **kwargs):
+        bad_path = {"root_resolution": failed, "registration_resolution": registration,
+                    "cemetery_resolution": failed / "cemetery"}[failure]
+        if path == bad_path and not injected:
+            injected.append(path)
+            raise PermissionError("injected ownership resolution failure")
+        return real_resolve(path, *args, **kwargs)
+
+    def stat(path, *args, **kwargs):
+        if path == failed / "cemetery" / ".hive":
+            injected.append(path)
+            raise PermissionError("injected ownership probe failure")
+        return real_stat(path, *args, **kwargs)
+
+    def load_config():
+        if not injected:
+            injected.append("config")
+            raise ConfigLoadError(mock_global_bees_dir / "config.json", "injected transient failure")
+        return load_global_config()
+
+    if failure == "config_load":
+        monkeypatch.setattr("src.config.load_global_config", load_config)
+    elif failure == "cemetery_marker":
+        monkeypatch.setattr(Path, "stat", stat)
+    else:
+        monkeypatch.setattr(Path, "resolve", resolve)
+    with caplog.at_level(logging.WARNING, logger="src.archive_hints"), patch.object(
+        archive_hints, "iter_archive_ticket_files", wraps=archive_hints.iter_archive_ticket_files,
+    ) as walker:
+        result = lookup_archive_hints(["t1.abc.de", guid, "b.abc"], archives)
+
+    assert injected
+    walker.assert_called_once_with(good_hive / "cemetery")
+    assert [hint["id"] for hint in result.archive_hints] == [guid, "b.abc"]
+    assert all(hint["matches"] == [{"hive": good_name, "path": str(good)}] for hint in result.archive_hints)
+    assert result.non_bee_ids == frozenset()
+    assert any(r.levelno == logging.WARNING and failed_name in r.message for r in caplog.records)
+
+
+@pytest.mark.parametrize("failure", ["resolution", "marker_probe", "real_loop", "legacy_loop_error"])
+def test_file_ownership_failure_discards_processed_child(archives, tmp_path, monkeypatch, caplog, failure):
+    failed_name, failed = archives[0]
+    good_name, good_hive = archives[1]
+    guid = "abcde".ljust(GUID_LENGTH, "x")
+    child = write_archive(failed, "t1.abc.de", guid, "short")
+    good = write_archive(good_hive, "b.abc", guid)
+    link_guid = "zzzzz".ljust(GUID_LENGTH, "y")
+    link = write_archive(failed, "t1.zzz.zz", link_guid, "short")
+    target = write_ticket_file(tmp_path / "unowned", "t1.zzz.zz", type="t1", guid=link_guid)
+    link.unlink()
+    link.symlink_to(link.name if failure == "real_loop" else target)
+    assert child < link
+    real_resolve, real_stat = Path.resolve, Path.stat
+
+    def resolve(path, *args, **kwargs):
+        if path == link:
+            # Older supported Python raises RuntimeError here; only this resolver seam is injected.
+            error = RuntimeError if failure == "legacy_loop_error" else PermissionError
+            raise error("injected file resolution failure")
+        return real_resolve(path, *args, **kwargs)
+
+    def stat(path, *args, **kwargs):
+        if path == target.parent / ".hive":
+            raise PermissionError("injected file ownership probe failure")
+        return real_stat(path, *args, **kwargs)
+
+    if failure == "marker_probe":
+        monkeypatch.setattr(Path, "stat", stat)
+    elif failure != "real_loop":
+        monkeypatch.setattr(Path, "resolve", resolve)
+    with caplog.at_level(logging.WARNING, logger="src.archive_hints"), patch.object(
+        archive_hints, "read_ticket", wraps=read_ticket,
+    ) as reader:
+        result = lookup_archive_hints(["t1.abc.de", guid, "b.abc", "t1.zzz.zz"], archives)
+
+    # The real child GUID read finishes before the later link fails, not while sorted() collects paths.
+    reader.assert_called_once_with("t1.abc.de", file_path=child, use_cache=False)
+    assert [hint["id"] for hint in result.archive_hints] == [guid, "b.abc"]
+    assert all(hint["matches"] == [{"hive": good_name, "path": str(good)}] for hint in result.archive_hints)
+    assert result.non_bee_ids == frozenset()
+    assert any(r.levelno == logging.WARNING and failed_name in r.message for r in caplog.records)
 
 
 @pytest.mark.parametrize("targets", [[], ["", "b.zz!", "../b.abc", "/tmp/b.abc", "B.abc"]], ids=["empty", "other_only"])
