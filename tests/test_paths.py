@@ -1321,6 +1321,37 @@ class TestFindForeignSubtrees:
         assert all(f.is_relative_to(subtree.root) for f in subtree.files)
 
 
+class TestWalkOnError:
+    """Enumeration errors retain os.walk defaults or reach the supplied callback."""
+
+    @pytest.mark.parametrize("mode", ["omitted", "explicit_none", "collect", "raise"])
+    def test_enumeration_error_callback(self, tmp_path, monkeypatch, mode):
+        error = PermissionError("injected enumeration failure")
+        seen = []
+
+        def fail_scandir(path):
+            raise error
+
+        def onerror(exc):
+            seen.append(exc)
+            if mode == "raise":
+                raise exc
+
+        monkeypatch.setattr("src.paths.os.scandir", fail_scandir)
+        kwargs = {} if mode == "omitted" else {"onerror": None if mode == "explicit_none" else onerror}
+        if mode == "raise":
+            with pytest.raises(PermissionError) as caught:
+                list(walk_hive(tmp_path, **kwargs))
+            assert caught.value is error
+        else:
+            assert list(walk_hive(tmp_path, **kwargs)) == []
+        assert seen == ([error] if mode in ("collect", "raise") else [])
+
+    def test_callback_is_keyword_only(self, tmp_path):
+        with pytest.raises(TypeError):
+            walk_hive(tmp_path, None, (), lambda error: None)
+
+
 class TestWalkSkipDirs:
     """walk_hive and find_ticket_file never enter the skip_dirs (b.94t).
 

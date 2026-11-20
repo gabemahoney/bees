@@ -118,6 +118,16 @@ For tests of the `docker/` CI scripts that talk HTTP, without a real server or n
 - Records each timer's interval and cancellation state, so debounce tests can check rescheduling without real-time sleeps
 - Cancels every recorded timer at teardown
 
+### Archive Lookup Test Builders
+
+These helpers are local to their test files; shared `conftest.py`, `helpers.py` and constants need no archive-specific changes.
+
+- `test_archive_paths.py`'s `archive_file(root, ticket_id, layout="short")` writes through `tests.helpers.write_ticket_file`, derives an explicit GUID from the dot-stripped short ID padded to `GUID_LENGTH`, and returns the resulting file path. `short` leaves both names unchanged, `partial` renames only the file, and `long` renames both file and directory. Passing an archived parent's directory as `root` builds nested layouts. Walker-only cases use `tmp_path` and the autouse isolation; nested-hive cases use the scoped-config writers.
+- `test_archive_hints.py`'s `archives` fixture uses `multi_hive_config` with its `two_hives_isolated` variant and returns `(registered_name, Path)` pairs in configuration order. Other multi-hive variants would repeat the same lookup contract. `write_archive(hive, ticket_id, guid, layout="long", parents=(), **fields)` creates the direct cemetery layout through the shared writer, with an explicit GUID, optional parent directory names and frontmatter overrides. Its three layout names mean the same as above. These fixtures bypass the undertaker so the lookup tests cannot inherit its preexisting cache state.
+- `test_cache.py`'s `TestUncachedArchiveRead` uses the `two_tier` variant of `hive_tier_config`, the shared ticket-file writer and `backdate()` for the cached live entry. The cache and lookup regressions rely on the normal per-test cache isolation, and never clear it between the uncached operation/GUID confirmation and the assertions about cache contents or ID-only reads.
+
+Filesystem and parsing operations remain real. Narrow spies establish the lookup's scan/read budgets; deterministic error injection covers enumeration failures, inaccessible files, and whole-hive failures. Lookup freshness tests change files and call again immediately, without sleeps or resets.
+
 ### Removed Deprecated Fixtures
 The following fixtures were removed from conftest.py and migrated to parameterized alternatives:
 - `single_hive` -> `hive_tier_config`

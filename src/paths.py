@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from .id_utils import is_ticket_id, normalize_hive_name, parent_id_from_ticket_id
+from .id_utils import is_long_form_id, is_ticket_id, normalize_hive_name, parent_id_from_ticket_id
 from .reader import get_ticket_type, read_ticket
 from .types import TicketType
 
@@ -82,6 +82,8 @@ def walk_hive(
     hive_root: str | os.PathLike,
     enter: Callable[[str], bool] | None = None,
     skip_dirs: Iterable[str | os.PathLike] = (),
+    *,
+    onerror: Callable[[OSError], None] | None = None,
 ) -> Iterator[tuple[str, list[str], list[str]]]:
     """Walk a hive's directory tree top-down like os.walk, never entering another hive.
 
@@ -101,6 +103,8 @@ def walk_hive(
         skip_dirs: Directories below hive_root to prune like another hive's
             root, e.g. the foreign subtrees of find_foreign_subtrees(). Paths
             not inside hive_root are ignored.
+        onerror: Passed to os.walk for directory-listing errors. None keeps
+            os.walk's default of ignoring them.
 
     Yields:
         (dirpath, dirnames, filenames) as os.walk yields them, with dirnames
@@ -114,7 +118,7 @@ def walk_hive(
         rel = _relpath_inside(os.path.abspath(skip_dir), os.path.abspath(top))
         if rel is not None:
             skipped.add(os.path.join(top, rel))
-    for dirpath, dirs, files in os.walk(top):
+    for dirpath, dirs, files in os.walk(top, onerror=onerror):
         if dirpath in skipped or _is_other_hive_root(top, dirpath, dirs, other_hive_roots):
             dirs[:] = []
             continue
@@ -222,6 +226,49 @@ def iter_ticket_files(hive_root: Path) -> Generator[Path, None, None]:
             md_name = f"{dir_name}.md"
             if md_name in files:
                 yield Path(dirpath) / md_name
+
+
+def _is_archive_dir(name: str) -> bool:
+    return is_ticket_id(name) or is_long_form_id(name)
+
+
+def _raise_walk_error(error: OSError) -> None:
+    raise error
+
+
+def _is_archive_ticket_file(dir_name: str, filename: str) -> bool:
+    """Match a listed file to an eligible archive directory, allowing a file-only rename."""
+    if filename == f"{dir_name}.md":
+        return True
+    if not is_ticket_id(dir_name) or not filename.endswith(".md"):
+        return False
+    stem = filename[:-3]
+    if not is_long_form_id(stem):
+        return False
+    dir_tier, _, dir_id = dir_name.partition(".")
+    tier, _, guid = stem.partition(".")
+    return tier == dir_tier and guid.startswith(dir_id.replace(".", ""))
+
+
+def iter_archive_ticket_files(cemetery_root: Path) -> Generator[Path, None, None]:
+    """Yield archived ticket files, including files renamed before their directories.
+
+    Enter only ticket-ID and Long-Form-ID directories, pruning nested hives
+    through walk_hive(). Files must match the directory name or be a Long-Form
+    name with the same tier and short-ID prefix as an unrenamed directory.
+    Non-ticket folders (including artifacts and foreign subtrees) are skipped.
+
+    The caller selects the cemetery and checks that it is not itself inside
+    another hive. Traversal errors propagate so a caller can discard the whole
+    hive's partial results. Paths come only from the directory listings.
+    """
+    for dirpath, _dirs, files in walk_hive(cemetery_root, enter=_is_archive_dir, onerror=_raise_walk_error):
+        dir_name = Path(dirpath).name
+        if not _is_archive_dir(dir_name):
+            continue
+        for filename in sorted(files):
+            if _is_archive_ticket_file(dir_name, filename):
+                yield Path(dirpath) / filename
 
 
 def iter_ticket_files_deep(hive_root: Path) -> Generator[Path, None, None]:

@@ -2,9 +2,9 @@
 
 ## Overview
 
-Bees maintains a module-level in-memory cache of parsed ticket data, keyed by `ticket_id`. The cache is scoped to the MCP server process lifetime and is populated lazily on first read. Its purpose is to avoid redundant file I/O and parse operations when ticket files have not changed since the last read.
+Bees maintains a module-level in-memory cache of parsed ticket data, keyed by `ticket_id`. The cache is scoped to the MCP server process lifetime and is populated lazily by reads using the default `use_cache=True`. Its purpose is to avoid redundant file I/O and parse operations when ticket files have not changed since the last read. Explicit uncached cemetery reads leave it untouched.
 
-The cache is an internal implementation detail of `read_ticket()` in `src/reader.py`. Callers do not interact with the cache directly.
+Ticket-cache reads and population are internal to `read_ticket()` in `src/reader.py`. Other permitted operations follow [Cache Ownership](#cache-ownership).
 
 ## Data Structure
 
@@ -13,7 +13,14 @@ The cache maps a key to a tuple of file signature, file path, and parsed ticket 
 - **Key**: `ticket_id` — the ticket's unique identifier.
 - **Value**: `(FileSignature | None, Path, Ticket)` — `FileSignature` is the value returned by `file_signature()` in `src/cache.py`: the file's absolute path, device, inode, size, and nanosecond mtime (`st_mtime_ns`), taken from one `stat()` call. The stored signature is `None` when the file was too recently modified to trust (see Freshness Check). `Path` is the absolute filesystem path to the ticket's markdown file. `Ticket` is the parsed dataclass defined in `src/models.py`.
 
-The backing store (`src/cache.py`) is a plain dict with five operations: `get`, `put`, `evict`, `clear`, and `contains`. `get` returns `(FileSignature | None, Path, Ticket) | None`. `put` takes `(ticket_id, signature, path, ticket)`, where `signature` may be `None`. Callers outside `src/reader.py` must not access it directly.
+The backing store (`src/cache.py`) is a plain dict with five operations: `get`, `put`, `evict`, `clear`, and `contains`. `get` returns `(FileSignature | None, Path, Ticket) | None`. `put` takes `(ticket_id, signature, path, ticket)`, where `signature` may be `None`.
+
+## Cache Ownership
+
+- **Reads and population:** Only `src/reader.py` may call ticket-cache `get()` or `put()` in production code. `read_ticket()` owns freshness checks and stale-entry recovery.
+- **Writes and other mutations:** `write_ticket_file()` owns eviction for every file it writes, including related tickets during relationship sync; callers must not evict again. Filesystem mutations that bypass the writer must call `cache.evict(ticket_id)` after they succeed. Failed mutations do not evict. See [Write Path Eviction](#write-path-eviction).
+- **Presence checks:** Any module may call `cache.contains(ticket_id)` to check whether an entry exists; it returns no cached ticket data and does not establish freshness.
+- **Tests:** Tests may inspect or reset the cache directly.
 
 ## Freshness Check
 
@@ -27,17 +34,17 @@ Two cases can still serve stale contents: a writer that sets the mtime back to a
 
 ## Lazy-Loading Lifecycle
 
-The cache is empty on server startup. No pre-warming or background population occurs. Entries are added on demand as tickets are read:
+The cache is empty on server startup. No pre-warming or background population occurs. Entries are added on demand by cached reads:
 
 1. **First read**: Cache miss. File is read from disk, parsed, and the result is stored under `ticket_id` with the file's current signature, or `None` if the file was modified within the racy window.
 2. **Subsequent reads (unchanged file)**: `stat()` is called to compute the current signature. If it matches the cached signature, the cached `Ticket` is returned with no file I/O.
 3. **Subsequent reads (changed file)**: Signature mismatch. File is re-read, re-parsed, and the cache entry is updated.
 
-The cache has no eviction policy — entries are retained for the lifetime of the server process.
+The cache has no size-based eviction policy. Entries remain until explicitly evicted or cleared, or until the server process ends.
 
 ## Read-Through Behavior
 
-`read_ticket(ticket_id, file_path=None)` is the single entry point for all ticket reads in the server. It operates in two modes depending on whether `file_path` is provided.
+`read_ticket(ticket_id, file_path=None, *, use_cache=True)` is the single entry point for all ticket reads in the server. The keyword-only `use_cache` defaults to `True`, preserving the two cached flows below for ordinary live reads.
 
 **Path-provided mode** (`file_path` is given):
 
@@ -52,26 +59,31 @@ The cache has no eviction policy — entries are retained for the lifetime of th
    - Signature match: returns cached ticket immediately.
    - Signature mismatch: re-reads from cached path and updates cache.
    - `FileNotFoundError`: evicts the stale entry and falls through to discovery.
-3. On cache miss or after stale eviction, searches all configured hives via `find_ticket_file()`.
+3. On cache miss or after stale eviction, checks the expected live ticket path in each configured hive via `compute_ticket_path()`.
 4. Once a path is found, reads, parses, and caches the result (including the discovered path).
 5. Raises `FileNotFoundError` if the ticket is not found in any hive.
 
+**Uncached cemetery mode** (`use_cache=False`): Requires an explicit `file_path`; omitting it raises `ValueError`. It uses the same parsing, structural validation and field conversions as cached reads, but never consults, populates, replaces, evicts or otherwise changes the ticket cache, on success or failure. It also bypasses the cache's file-signature checks and performs no ID-only discovery.
+
+`lookup_archive_hints()` in `src/archive_hints.py` uses this mode only when a short-named archive file needs its frontmatter `guid` confirmed against a Long-Form ID or bare GUID; name-only matches need no read. Since the cache is keyed by ticket ID, an archive read must neither replace a cached live ticket with the same ID nor seed later ID-only reads. With no live ticket or preexisting cache entry, an ID-only read of the archived ID after GUID confirmation still raises `FileNotFoundError`. The Archive Lookup retains no state between calls, so the next call sees archive changes without a cache reset.
+
 ## Bulk Read Path Caching
 
-Bulk operations that iterate ticket files also flow through `read_ticket()` and are therefore fully cache-backed. These callers pass an explicit `file_path` after discovery:
+Ordinary bulk operations that iterate live ticket files use `read_ticket()` with the default `use_cache=True`. These callers pass an explicit `file_path` after discovery:
 
 - **`list_tickets()`** (`src/paths.py`): Discovers ticket files via `iter_ticket_files()`, then calls `read_ticket(ticket_id, file_path=path)` for each. Ticket parsing is cache-backed; only directory traversal touches the disk unconditionally.
-- **`infer_ticket_type_from_id()`** (`src/paths.py`): Finds a ticket file via `find_ticket_file()`, then calls `read_ticket(ticket_id, file_path=path)` to extract the type field. Cache hit avoids re-parsing on repeat calls.
 - **`PipelineEvaluator._load_tickets()`** (`src/pipeline.py`): Iterates all ticket files across all hives and calls `read_ticket(ticket_id, file_path=path)` for each. On repeated `PipelineEvaluator` instantiations within the same server process, unchanged tickets are served from the cache.
 
-File discovery itself (`iter_ticket_files()`, `find_ticket_file()`) still performs direct directory traversal — the cache operates at the parsed-ticket level, not the filesystem-scan level. After discovery, every parse operation goes through the cache store.
+`infer_ticket_type_from_id()` (`src/paths.py`) also uses the cache, but delegates to `get_ticket_type()`, which calls `read_ticket(ticket_id)` without a path. It follows the ID-only flow in [Read-Through Behavior](#read-through-behavior), using a cached path or checking computed paths in configured hives; it does not perform a directory search.
+
+File discovery itself (`iter_ticket_files()`, `find_ticket_file()`) still performs direct directory traversal — the cache operates at the parsed-ticket level, not the filesystem-scan level. Reads after discovery use the cache unless explicitly disabled for cemetery files as described above.
 
 ## Error Handling
 
-Three distinct error cases arise during `stat()` calls in the read path:
+The following cache effects apply only to `stat()` calls in cached reads. Uncached cemetery reads propagate read, parse and validation errors without any cache interaction.
 
-- **`FileNotFoundError` on a provided or cached path**: The ticket file no longer exists at the expected location. The cache entry is evicted, and the exception propagates to the caller unchanged. No warning is logged — external deletion is a valid state.
-- **`FileNotFoundError` on a cached path in ID-only mode (stale path recovery)**: The cached path no longer exists, but the ticket may have moved to a different location. The cache entry is evicted and `read_ticket()` falls through to hive discovery (`find_ticket_file()`). This is distinct from a deleted ticket — if discovery succeeds, the ticket is read and cached with its new path.
+- **`FileNotFoundError` on a provided path**: The ticket file no longer exists at the expected location. The cache entry is evicted, and the exception propagates to the caller unchanged. No warning is logged — external deletion is a valid state.
+- **`FileNotFoundError` on a cached path in ID-only mode (stale path recovery)**: The cached path no longer exists, but the ticket may have moved to a different location. The cache entry is evicted and `read_ticket()` falls through to the live hive discovery described above. This is distinct from a deleted ticket — if discovery succeeds, the ticket is read and cached with its new path.
 - **Any other `OSError`** (e.g., `PermissionError`): The file still exists but is temporarily unreadable. The cache entry is **not** evicted, and the exception propagates to the caller unchanged. The cache layer does not swallow or transform these errors.
 
 ## Write Path Eviction
@@ -84,17 +96,17 @@ Eviction always occurs **after** the filesystem operation completes successfully
 
 ### Single Eviction Owner: `write_ticket_file()`
 
-`write_ticket_file()` (`src/writer.py`) is the **sole owner** of write-path cache eviction. It evicts the affected ticket's cache entry immediately after `os.rename()` succeeds. Eviction does **not** occur in the except/cleanup branch — a failed write leaves the cache entry intact.
+`write_ticket_file()` (`src/writer.py`) is the **sole eviction owner for files it writes**. It evicts the affected ticket's cache entry immediately after `os.rename()` succeeds. Eviction does **not** occur in the except/cleanup branch — a failed write leaves the cache entry intact.
 
 **Callers must not call `cache.evict()` themselves after `write_ticket_file()`.** The writer handles eviction internally, so adding a caller-side evict would result in a redundant (harmless but incorrect) double eviction.
 
 ### Non-Writer Eviction Sites
 
-A small number of filesystem operations outside `write_ticket_file()` must still evict directly, because they mutate ticket state without going through the writer:
+Outside `write_ticket_file()`, these operations call `cache.evict(ticket_id)` directly after a successful mutation or when recovering a stale cached path:
 
 - **`_delete_ticket()`** (`src/mcp_ticket_ops.py`): Evicts each ticket after `shutil.rmtree()` removes its directory. Deletion is not a write operation and does not call `write_ticket_file()`.
 - **`enforce_directory_structure()`** (`src/linter.py`): `_move_ticket_dir()` evicts each ticket after relocating its directory (a refused move, or one that fails partway, evicts nothing). Moving is not a write operation.
-- **`read_ticket()`** (`src/reader.py`): Evicts the cache entry on `FileNotFoundError` during `stat()` — the file no longer exists at the cached path.
+- **`read_ticket()`** (`src/reader.py`): In cached mode, evicts the cache entry on `FileNotFoundError` during `stat()` of a provided or cached path, with the different outcomes described in [Error Handling](#error-handling).
 
 ### Create Operations
 

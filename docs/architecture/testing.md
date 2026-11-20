@@ -154,6 +154,18 @@ Create constants for complex formats used in 5+ places. Inline simple strings li
 | Upgrade compatibility | `test_upgrade_compat.py`, `test_upgrade_compat_ops.py` | Reads, re-saves and operates on hives written by the released bees-md 0.8.4; see [Upgrade Compatibility Tests](#upgrade-compatibility-tests) |
 | Test isolation | `test_conftest.py` | `TestRealHomeIsolation`: runs an inner pytest session on this conftest with `HOME` set to a stand-in real home. A concurrent change to its `~/.bees/config.json` is kept; a write into it (swallowed, at import, or relative to a cwd in that home) is blocked and fails the run, keeping a worse exit status; a leaked `HOME` fails the test; child processes keep the original user base; the temp home is deleted, also after `pytest --version` |
 
+### Archive Lookup suites
+
+Archive Lookup coverage is split by contract, using real temporary cemetery files:
+
+- `test_id_utils.py`: `TestArchiveIdClassification` distinguishes ticket IDs, Long-Form IDs, bare GUIDs and other inputs. The existing strict live-ID cases also reject archive forms; the relaxed directory predicate stays separate.
+- `test_paths.py`: `TestWalkOnError` checks the keyword-only `onerror` callback and the unchanged default handling of enumeration errors. Existing walker regressions still cover ordering, entry predicates and skipped directories.
+- `test_archive_paths.py`: skipped, complete and file-only renames for bees and children, under short and Long-Form parents; tier/prefix and filename exclusions; hidden, non-ticket and foreign subtrees; marker-based and registered nested hives, including another scope; `.md` child directories; and enumeration failures after yielding a file. Discovery does not parse frontmatter.
+- `test_cache.py`: `TestUncachedArchiveRead` checks normal parsing/conversions and preserves an empty cache or a cached live ticket with the same ID on success, missing/unreadable files, invalid YAML/schema, and omission of the required path. Cache consultation is forbidden during the operation; subsequent ID-only reads prove the live or not-found result without clearing the cache.
+- `test_archive_hints.py`: every ID-form matching rule for bees and children, filename-based matching and child metadata, selective uncached GUID confirmation, read and whole-hive failures, direct-cemetery selection, scan budgets, fresh results after filesystem changes, and the actual GUID-confirmation/cache regression. It asserts input/hive/path order, exact singular/plural messages, wire fields and result-field immutability. It does not require deep immutability or test command wiring.
+
+The local archive builders and `archives` fixture are documented in [tests/TESTING.md](../../tests/TESTING.md#archive-lookup-test-builders). CLI/MCP response placement, command scope selection and end-to-end integration belong to command-level suites.
+
 ### Test Execution
 
 ```bash

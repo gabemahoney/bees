@@ -15,6 +15,7 @@ SCOPE - Tests that belong here:
 - FileNotFoundError evicts cache entry and propagates to caller
 - PermissionError (non-FileNotFoundError OSError) propagates without evicting cache
 - Write-path eviction: update, delete-subtree, and create-with-parent evict stale entries
+- Explicit uncached cemetery reads bypass cache consultation and preserve live/empty entries
 
 SCOPE - Tests that DON'T belong here:
 - Cache module unit tests (get/put/evict/clear in isolation)
@@ -25,17 +26,24 @@ mtime is cached untrusted and re-read on every lookup.
 
 import os
 import time
+from contextlib import nullcontext
+from datetime import datetime
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 import src.cache as ticket_cache
+from src.constants import GUID_LENGTH
 from src.mcp_ticket_ops import _create_ticket, _delete_ticket, _update_ticket
+from src.parser import ParseError
 from src.parser import parse_frontmatter as real_parse_frontmatter
 from src.paths import get_ticket_path
 from src.reader import read_ticket
+from src.validator import ValidationError
 from src.writer import write_ticket_file
 from tests.helpers import backdate
+from tests.helpers import write_ticket_file as write_test_ticket
 from tests.test_constants import TICKET_ID_TEST_BEE
 
 
@@ -131,6 +139,79 @@ class TestCacheReadThrough:
         assert read_ticket(TICKET_ID_TEST_BEE, file_path=file_a).title == "Title A"
         assert read_ticket(TICKET_ID_TEST_BEE, file_path=file_b).title == "Title B"
         assert read_ticket(TICKET_ID_TEST_BEE, file_path=file_a).title == "Title A"
+
+
+@pytest.mark.parametrize("hive_tier_config", ["two_tier"], indirect=True)
+class TestUncachedArchiveRead:
+    """Cemetery reads never consult, populate, replace or evict the live cache."""
+
+    @pytest.mark.parametrize("live_cached", [False, True], ids=["empty_cache", "cached_live"])
+    @pytest.mark.parametrize(
+        "outcome,error_type",
+        [
+            pytest.param("success", None, id="success"),
+            pytest.param("missing", FileNotFoundError, id="missing_file"),
+            pytest.param("unreadable", ParseError, id="unreadable_file"),
+            pytest.param("parse", ParseError, id="bad_yaml"),
+            pytest.param("validation", ValidationError, id="invalid_ticket"),
+            pytest.param("no_path", ValueError, id="explicit_path_required"),
+        ],
+    )
+    def test_preserves_cache(self, hive_tier_config, live_cached, outcome, error_type):
+        _, hive, _ = hive_tier_config
+        guid = "abc".ljust(GUID_LENGTH, "x")
+        archived = write_test_ticket(hive / "cemetery", "b.abc", title="Archived", guid=guid)
+        if live_cached:
+            live = write_test_ticket(hive, "b.abc", title="Live", guid="abc".ljust(GUID_LENGTH, "y"))
+            backdate(live)
+            live_ticket = read_ticket("b.abc", live)
+        before = ticket_cache.get("b.abc")
+        if outcome == "missing":
+            archived.unlink()
+        elif outcome == "parse":
+            archived.write_text("---\ntitle: [\n---\n")
+        elif outcome == "validation":
+            archived.write_text("---\nid: b.abc\ntype: bee\ntitle: Missing schema\n---\n")
+
+        read_error = (
+            patch.object(Path, "read_text", side_effect=PermissionError("injected unreadable file"))
+            if outcome == "unreadable" else nullcontext()
+        )
+        expectation = pytest.raises(error_type) if error_type else nullcontext()
+        # Instrument only consultation; real entries below establish no cache mutation.
+        with patch("src.reader.cache.get", side_effect=AssertionError("uncached read consulted cache")):
+            with read_error, expectation:
+                ticket = read_ticket("b.abc", None if outcome == "no_path" else archived, use_cache=False)
+                assert ticket.title == "Archived"
+                assert ticket.guid == guid
+
+        assert ticket_cache.get("b.abc") is before
+        if live_cached:
+            assert read_ticket("b.abc") is live_ticket
+            assert live_ticket.title == "Live"
+        else:
+            with pytest.raises(FileNotFoundError):
+                read_ticket("b.abc")
+            assert ticket_cache.get("b.abc") is None
+
+    def test_normal_parser_conversions_without_cache(self, hive_tier_config):
+        _, hive, _ = hive_tier_config
+        archived = write_test_ticket(
+            hive / "cemetery", "b.abc", guid="abc".ljust(GUID_LENGTH, "x"),
+            body="\nArchived body with whitespace.\n", omit_reference_materials=True,
+            raw_fields={"egg": "legacy-note", "created_at": "'2024-01-02T03:04:05+00:00'", "priority": "''"},
+        )
+
+        ticket = read_ticket("b.abc", str(archived), use_cache=False)
+
+        # The helper writes one terminal newline, which the reader treats as the file separator.
+        assert ticket.body == "\nArchived body with whitespace."
+        assert ticket.created_at == datetime.fromisoformat("2024-01-02T03:04:05+00:00")
+        assert ticket.reference_materials == [{"value": "legacy-note"}]
+        assert ticket.priority is None
+        assert "egg" in ticket._raw_keys
+        assert "reference_materials" not in ticket._raw_keys
+        assert ticket_cache.get("b.abc") is None
 
 
 class TestTrustedSignature:

@@ -198,7 +198,7 @@ The `read_ticket()` function validates `schema_version` field presence in frontm
 
 ### Cache-Backed Reads
 
-All ticket parsing flows through `read_ticket()`, which is backed by an in-memory cache validated against each file's stat signature. This includes single-ticket reads and bulk operations like `list_tickets()` and `infer_ticket_type_from_id()`. See [caching.md](caching.md) for the full cache design.
+All ticket parsing flows through `read_ticket()`, which by default uses an in-memory cache validated against each file's stat signature. Single-ticket reads and bulk operations like `list_tickets()` and `infer_ticket_type_from_id()` retain this default; Archive Lookup's GUID-confirmation reads explicitly use the uncached mode. See [caching.md](caching.md#read-through-behavior) for both read paths.
 
 ### Design Rationale
 
@@ -307,6 +307,7 @@ frontend/b.r8p/b.r8p.md
 - The one directory walker for hives: walks top-down like `os.walk`, yielding sorted subdirectory lists
 - Takes an optional `enter` predicate on subdirectory names; only accepted subdirectories are entered
 - Takes optional `skip_dirs`, directories below the walk root pruned like another hive's root (the linter passes its foreign subtrees); paths not inside the walk root are ignored
+- Takes optional keyword-only `onerror`, forwarded to `os.walk` for directory-listing errors; the default `None` preserves existing callers' behavior of ignoring those errors
 - Never enters another hive nested below the walk root (see [Nested Hives](#nested-hives)); the walk root itself is always walked, so it may be a hive root or a ticket directory
 - Used by the ticket walkers below and directly by empty-directory cleanup, delete's subtree collection, and the undertaker's archive renames
 
@@ -345,6 +346,11 @@ frontend/b.r8p/b.r8p.md
 - Yields tickets in foreign subtrees too; the linter's `TicketScanner` filters those out
 - Used when scanning for misplaced or invalid tickets that need correction
 
+**`iter_archive_ticket_files(cemetery_root)`** (`src/paths.py`):
+- Cemetery traversal from an explicitly selected root, used by `lookup_archive_hints()` in `src/archive_hints.py`
+- Uses `walk_hive()` with ticket-ID or Long-Form-ID directory recognition and a raising `onerror` callback
+- Yields archived ticket files across complete, skipped and file-only renames; see [Directory Traversal](#directory-traversal) for layout and boundary rules
+
 **`find_ticket_file()`** (`src/paths.py`):
 - Locates a specific ticket's file by ID using selective traversal
 - Supports both strict mode (default, ticket-ID directories only) and deep mode (for finding misplaced tickets)
@@ -368,26 +374,31 @@ frontend/b.r8p/b.r8p.md
 - Performance: O(n) where n = ticket directories in hive tree
 
 **`infer_ticket_type_from_id()`** (`src/paths.py`):
-- Reads the ticket with `read_ticket()` (via `get_ticket_type()`), which locates it with `compute_ticket_path()`, with no directory walk
+- Delegates to `get_ticket_type()` for an ID-only `read_ticket()`, using a cached path or `compute_ticket_path()` over configured hives, with no directory walk; see [Read-Through Behavior](caching.md#read-through-behavior)
 - Parses YAML frontmatter to extract `type` field
 - Validates `schema_version` field presence
 - Returns type from frontmatter (authoritative source)
 
 ### Directory Traversal
 
-**Design Decision**: The system uses positive-match traversal to discover ticket directories. During traversal, only directories whose names match the ticket ID pattern are entered. This is the inverse of a blocklist approach — rather than listing directories to skip, the system only descends into directories it recognizes as ticket IDs.
+**Design Decision**: Strict traversal uses positive matching to discover live ticket directories: only directories whose names match the ticket ID pattern are entered. Cemetery discovery has its own utility that also recognizes Long-Form IDs; it does not change live discovery.
 
 **Rationale**:
 - **No hardcoded exclusion lists**: Adding new special directories (like `/cemetery`) requires no code changes to traversal logic
 - **Self-maintaining**: Any non-ticket directory at any level of the tree is automatically ignored
 - **Forward-compatible**: Future special directories are excluded by default without updates
 
-**Two traversal modes**:
+**Traversal utilities**:
 
 - **Strict** (`iter_ticket_files`): Only enters ticket-ID directories. Used for all normal operations — queries, indexing, path resolution. Naturally excludes `/cemetery`, `.hive/`, `evicted/`, and any other non-ticket directory.
 - **Deep** (`iter_ticket_files_deep`): Enters all non-hidden directories except `evicted/` and `cemetery/` (hidden ones include `.hive/`). Used by the linter to find misplaced tickets that may have ended up in unexpected locations. This broader scan is necessary because a misplaced ticket's parent directory won't match the ticket ID pattern, so strict traversal would miss it.
+- **Cemetery** (`iter_archive_ticket_files`): Starts at the selected cemetery root and enters only directories recognized by `is_ticket_id()` or `is_long_form_id()`. A Long-Form ID is a tier prefix followed by a full GUID. Hidden and non-ticket directories, including `artifacts/` and foreign subtrees rooted in non-ticket folders, are excluded.
 
-Both modes run on `walk_hive()`, so neither enters a nested hive.
+The cemetery walker yields a directory's matching `<directory name>.md` file. In a ticket-ID directory, it also yields a Long-Form-named `.md` file when its tier matches and its GUID starts with the directory's short-ID characters, dots removed. These rules cover complete, skipped and file-only archive renames under renamed or unrenamed parents. Discovery uses listed names, without parsing frontmatter. All three utilities distinguish listed files from subdirectories, so ticket directories ending in `.md` remain traversable and are never yielded as files.
+
+All three utilities use `walk_hive()` to prune nested hives. Because the walk root itself is always visited, `lookup_archive_hints()` selects only `cemetery/` directly under each supplied hive's registered path and checks it with `find_enclosing_hive_root()` before scanning. An absent cemetery, or one that is or lies inside another hive, is skipped.
+
+The cemetery walker supplies a raising `onerror` callback so directory-listing failures reach the Archive Lookup. An `OSError` or `ValueError` (including `ConfigLoadError`) from traversal or the enclosing-hive check is logged at warning level by the lookup, which discards that hive's entire result and preserves other hives' matches.
 
 ### Nested Hives
 
@@ -557,7 +568,7 @@ Always validate `schema_version` field when scanning for tickets to distinguish 
 
 ### Path Resolution
 
-**For existing tickets**: Use `get_ticket_path()` which scans recursively to find the ticket file
+**For existing tickets**: Use `get_ticket_path()`, which computes the expected path and checks its existence without scanning; see [Key Functions](#key-functions).
 
 **For new tickets**: Use `compute_ticket_directory()` to determine where to create the ticket directory based on parent relationship
 

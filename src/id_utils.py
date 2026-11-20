@@ -4,6 +4,7 @@ import os
 import random
 import re
 from pathlib import Path
+from typing import Literal
 
 from src.constants import GUID_LENGTH, ID_CHARSET
 
@@ -12,6 +13,30 @@ from src.constants import GUID_LENGTH, ID_CHARSET
 # Pattern: b.XXX (3 chars) OR t{N}.XXX(.YY)+ (3-char base + N two-char segments separated by periods)
 # Charset: 1-9, a-k, m-z (lowercase only; excludes 0, O, I, l, and all uppercase)
 ID_PATTERN = re.compile(r"^(b\.[1-9a-km-z]{3}|t(\d+)\.[1-9a-km-z]{3}(\.[1-9a-km-z]{2})+)$")
+_LONG_FORM_ID_PATTERN = re.compile(rf"(?:b|t[0-9]+)\.[{re.escape(ID_CHARSET)}]{{{GUID_LENGTH}}}")
+
+ArchiveIDKind = Literal["ticket_id", "long_form_id", "guid", "other"]
+
+
+def is_long_form_id(value: str) -> bool:
+    """Recognize an archive's tier prefix followed by a full GUID."""
+    return isinstance(value, str) and _LONG_FORM_ID_PATTERN.fullmatch(value) is not None
+
+
+def is_bare_guid(value: str) -> bool:
+    """Recognize a GUID without a ticket tier prefix."""
+    return isinstance(value, str) and len(value) == GUID_LENGTH and all(char in ID_CHARSET for char in value)
+
+
+def classify_archive_id(value: str) -> ArchiveIDKind:
+    """Classify a lookup target without relaxing live ticket-ID validation."""
+    if is_valid_ticket_id(value):
+        return "ticket_id"
+    if is_long_form_id(value):
+        return "long_form_id"
+    if is_bare_guid(value):
+        return "guid"
+    return "other"
 
 
 def normalize_hive_name(hive_name: str) -> str:

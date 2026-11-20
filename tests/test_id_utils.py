@@ -10,6 +10,7 @@ SCOPE - Tests that belong here:
 - generate_ticket_id(): Generate new ticket IDs with type prefix
 - generate_guid(): Generate 32-char GUID from short_id
 - is_valid_ticket_id(): Validate ID format
+- Archive ID recognisers/classification, without relaxing live-ID validation
 - generate_unique_ticket_id(): Generate IDs avoiding collisions via shallow hive scan
 - generate_child_tier_id(): Generate hierarchical child IDs from parent ID
 - ID format rules (b.XXX, t1.XXXX, t2.XXXXX pattern)
@@ -32,10 +33,13 @@ import pytest
 
 from src.constants import GUID_LENGTH, ID_CHARSET
 from src.id_utils import (
+    classify_archive_id,
     generate_child_tier_id,
     generate_guid,
     generate_ticket_id,
     generate_unique_ticket_id,
+    is_bare_guid,
+    is_long_form_id,
     is_ticket_id,
     is_valid_ticket_id,
     parent_id_from_ticket_id,
@@ -397,11 +401,42 @@ class TestIsValidTicketIdNewFormat:
             pytest.param("bAmx", False, id="no_dot"),
             pytest.param("b.", False, id="empty_short_id"),
             pytest.param(".Amx", False, id="empty_prefix"),
+            pytest.param("b." + "a" * GUID_LENGTH, False, id="archive_bee"),
+            pytest.param("t1." + "a" * GUID_LENGTH, False, id="archive_child"),
+            pytest.param("a" * GUID_LENGTH, False, id="archive_guid"),
         ],
     )
     def test_validate_ticket_id(self, ticket_id, expected):
         """Should validate new type-prefixed ticket ID format."""
         assert is_valid_ticket_id(ticket_id) is expected
+
+
+class TestArchiveIdClassification:
+    """Archive-only forms are classified separately from strict live ticket IDs."""
+
+    @pytest.mark.parametrize(
+        "value,kind",
+        [
+            pytest.param("b.abc", "ticket_id", id="bee"),
+            pytest.param("t2.abc.de.fg", "ticket_id", id="child"),
+            pytest.param("b." + ID_CHARSET[:GUID_LENGTH], "long_form_id", id="long_bee"),
+            pytest.param("t12." + "z" * GUID_LENGTH, "long_form_id", id="long_child"),
+            pytest.param(ID_CHARSET[-GUID_LENGTH:], "guid", id="bare_guid"),
+            pytest.param("b.a", "other", id="relaxed_directory_only"),
+            pytest.param("", "other", id="blank"),
+            pytest.param("b.zz!", "other", id="malformed"),
+            pytest.param("B." + "a" * GUID_LENGTH, "other", id="uppercase_tier"),
+            pytest.param("A" * GUID_LENGTH, "other", id="uppercase_guid"),
+            pytest.param("t1." + "a" * (GUID_LENGTH - 1), "other", id="short_guid"),
+            pytest.param("a" * (GUID_LENGTH + 1), "other", id="long_guid"),
+            pytest.param("b." + "a" * (GUID_LENGTH - 1) + "0", "other", id="excluded_char"),
+            pytest.param("t1." + "a" * GUID_LENGTH + "\n", "other", id="trailing_newline"),
+        ],
+    )
+    def test_forms(self, value, kind):
+        assert classify_archive_id(value) == kind
+        assert is_long_form_id(value) is (kind == "long_form_id")
+        assert is_bare_guid(value) is (kind == "guid")
 
 
 class TestTicketTypeFromPrefix:

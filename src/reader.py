@@ -13,7 +13,7 @@ from .validator import ValidationError, validate_structure
 __all__ = ["get_ticket_type", "read_ticket"]
 
 
-def read_ticket(ticket_id: str, file_path: Path | str | None = None) -> Ticket:
+def read_ticket(ticket_id: str, file_path: Path | str | None = None, *, use_cache: bool = True) -> Ticket:
     """
     Read and parse a ticket file, returning a Ticket object.
 
@@ -30,10 +30,14 @@ def read_ticket(ticket_id: str, file_path: Path | str | None = None) -> Ticket:
     freshness check). If the cached path is stale (FileNotFoundError) or there
     is no cache entry, all configured hives are searched for the ticket file.
 
+    For a cemetery file, use_cache=False parses and validates the explicit path
+    without consulting or modifying the cache, including when the read fails.
+
     Args:
         ticket_id: The ticket ID (e.g., "b.Amx", "t1.X4F2")
         file_path: Optional path to the ticket markdown file. If omitted,
             the cached path or hive discovery is used.
+        use_cache: False for cemetery reads; requires an explicit file_path.
 
     Returns:
         Ticket object with type specified in frontmatter
@@ -42,6 +46,7 @@ def read_ticket(ticket_id: str, file_path: Path | str | None = None) -> Ticket:
         FileNotFoundError: If file doesn't exist or cannot be found in any hive
         ParseError: If file has invalid format or YAML
         ValidationError: If ticket data doesn't match schema
+        ValueError: If use_cache=False without a file_path
 
     Examples:
         >>> ticket = read_ticket("b.Amx", "backend/b.Amx.md")
@@ -53,6 +58,11 @@ def read_ticket(ticket_id: str, file_path: Path | str | None = None) -> Ticket:
         >>> ticket.type
         'bee'
     """
+    if not use_cache:
+        if file_path is None:
+            raise ValueError("An explicit file_path is required for an uncached cemetery read")
+        return _parse_ticket_file(Path(file_path))
+
     if file_path is not None:
         # Path-based lookup: use provided path directly
         file_path = Path(file_path)
@@ -118,8 +128,13 @@ def _read_from_path(ticket_id: str, file_path: Path, *, _known_signature: cache.
 
     # Decide whether the signature can be trusted before reading the contents
     cache_signature = cache.trusted_signature(file_signature)
+    ticket = _parse_ticket_file(file_path)
+    cache.put(ticket_id, cache_signature, file_path, ticket)
+    return ticket
 
-    # Parse file
+
+def _parse_ticket_file(file_path: Path) -> Ticket:
+    """Parse and validate a ticket without performing any cache operations."""
     frontmatter, body = parse_frontmatter(file_path)
 
     # Check for schema_version field to confirm this is a Bees ticket
@@ -154,8 +169,6 @@ def _read_from_path(ticket_id: str, file_path: Path, *, _known_signature: cache.
     # Return Ticket object - type validation happens in __post_init__
     ticket = Ticket(**_filter_ticket_fields(frontmatter))
     ticket._raw_keys = raw_keys
-
-    cache.put(ticket_id, cache_signature, file_path, ticket)
 
     return ticket
 
