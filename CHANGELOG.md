@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- `show-ticket` (MCP `show_ticket`) now adds `archive_hints` for archived ticket IDs,
+- `show-ticket`, `update-ticket`, `delete-ticket`, `append-ticket-body`, `move-bee` and
+  `clone` (MCP `show_ticket`, `update_ticket`, `delete_ticket`, `append_ticket_body`,
+  `move_bee` and `clone_bee`) now add `archive_hints` for archived ticket IDs,
   Long-Form IDs and bare GUIDs, naming their hives and file paths for direct file access.
 - Added `docker/Dockerfile.unit` and instructions for running the full unit suite offline through a job scheduler (b.gd4).
 - PRD Appendix F now matches the CLI's `--body` and `--body-file` help for `create-ticket` and `update-ticket` (b.chx).

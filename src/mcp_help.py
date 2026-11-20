@@ -388,6 +388,8 @@ def _help() -> dict[str, Any]:
             ],
             "returns": (
                 "On success: {status, moved: list, skipped: list, not_found: list, failed: list[{id, reason}]}. "
+                "Matching unresolved archived IDs add optional archive_hints: list[{id, message, "
+                "matches: list[{hive, path}]}], without changing report slots or status. "
                 "On error: {status: 'error', message, error_type}."
             ),
         },
@@ -405,6 +407,8 @@ HIVES
 - Naming: Display name normalized (lowercase, spaces→underscores, special chars removed)
 - Config keys and ticket ID prefixes use normalized names
 - Discovery: Primary lookup in config.json, fallback scan_for_hive() for .hive markers
+- Archived IDs: show_ticket, update_ticket, delete_ticket, append_ticket_body, move_bee and clone_bee can return
+  archive_hints with hive/file locations; open the files directly to read them.
 
 QUEEN REPOS
 - Registered manually in ~/.bees/config.json under queen_repos; list_hives, show_ticket and queries read all scopes.

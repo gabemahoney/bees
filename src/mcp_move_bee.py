@@ -5,12 +5,15 @@ Validates source and destination hives, checks scope compatibility,
 and performs moves of bee ticket directories.
 """
 
+import asyncio
 import logging
 import shutil
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from . import cache
+from .archive_hints import ArchiveLookupResult, lookup_archive_hints
 from .config import (
     check_for_config_conflicts,
     check_schema_version,
@@ -21,14 +24,86 @@ from .config import (
     resolve_owning_scope,
 )
 from .hive_compat import check_cross_hive_compatibility
-from .id_utils import is_valid_ticket_id, normalize_hive_name
-from .paths import find_ticket_file, hive_crossing_reason, iter_ticket_files
+from .id_utils import classify_archive_id, is_valid_ticket_id, normalize_hive_name
+from .paths import compute_ticket_path, find_ticket_file, hive_crossing_reason, iter_ticket_files
 from .queen_write import queen_write_scope
 from .reader import read_ticket
 from .repo_context import get_repo_root
 from .repo_utils import get_repo_root_from_path  # noqa: F401 - kept for monkeypatching in tests
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _MoveArchiveSearch:
+    """Internal pre-move census, kept separate from the command's wire answer."""
+
+    targets: list[str] = field(default_factory=list)
+    hives: list[tuple[str, Path]] = field(default_factory=list)
+
+
+def _live_child(ticket_id: str, hives: list[tuple[str, Path]]) -> bool:
+    """Check a strict child ID without reading it or walking a subtree.
+
+    Args:
+        ticket_id: A validated non-bee ticket ID.
+        hives: Ordered registrations in the core's active configuration view.
+
+    Returns:
+        True for a present or uninspectable live path; otherwise False.
+        An OSError conservatively excludes the ID from archive discovery.
+    """
+    try:
+        return any(compute_ticket_path(ticket_id, path).exists() for _, path in hives)
+    except OSError:
+        return True
+
+
+def _move_archive_targets(
+    bee_ids: list[str], located: dict, hives: list[tuple[str, Path]],
+) -> list[str]:
+    """Select unresolved inputs from the census before any parent can move.
+
+    Args:
+        bee_ids: Original requested IDs, including duplicates.
+        located: Core census; tuples identify live bees, dictionaries misses.
+        hives: Ordered registrations searched for live tickets.
+
+    Returns:
+        Eligible absent IDs in input order, retaining duplicates. Live
+        children and all live bees, including failed moves, are excluded.
+    """
+    targets = []
+    for ticket_id in bee_ids:
+        kind = classify_archive_id(ticket_id)
+        if kind == "other" or isinstance(located[ticket_id], tuple):
+            continue
+        if kind == "ticket_id" and not ticket_id.startswith("b.") and _live_child(ticket_id, hives):
+            continue
+        targets.append(ticket_id)
+    return targets
+
+
+def _apply_move_archive_hints(result: dict[str, Any], lookup: ArchiveLookupResult) -> None:
+    """Attach nonempty hints and replace only hinted malformed-ID reasons.
+
+    Args:
+        result: Successful move report, mutated in place without moving slots.
+        lookup: Shared lookup's hints and internal child-match metadata.
+
+    Returns:
+        None. Child suffixes depend solely on lookup metadata; other reasons,
+        statuses and lists retain their original values.
+    """
+    if not lookup.archive_hints:
+        return
+    result["archive_hints"] = lookup.archive_hints
+    messages = {hint["id"]: hint["message"] for hint in lookup.archive_hints}
+    for failure in result["failed"]:
+        ticket_id = failure["id"]
+        if failure["reason"] == "malformed ticket ID" and ticket_id in messages:
+            suffix = " Only bee tickets can be moved." if ticket_id in lookup.non_bee_ids else ""
+            failure["reason"] = messages[ticket_id] + suffix
 
 
 def _collect_tree_statuses_and_types(
@@ -67,6 +142,8 @@ def _move_bee_core(
     bee_ids: list[str],
     destination_hive: str,
     force: bool = False,
+    *,
+    _archive_search: _MoveArchiveSearch | None = None,
 ) -> dict[str, Any]:
     """Synchronous core of the move_bee operation — runs inside an active repo_root_context.
 
@@ -75,10 +152,14 @@ def _move_bee_core(
         destination_hive: Friendly or normalized name of the destination hive
         force: When True, skip cross-hive compatibility checks and move regardless
             of status/tier mismatches between source and destination hive configurations.
+        _archive_search: Optional internal output for the async wrapper. Filled
+            after preflight and before mutations; never included in the answer.
 
     Returns:
         dict with status and moved/skipped/not_found/failed lists.
         On error: dict with status "error", message, and error_type.
+        No archive lookup runs here; direct synchronous callers keep the same
+        answers. Request-wide failures leave the internal search empty.
 
     Note:
         After a successful move, the bee's cache entry is evicted. Child tickets
@@ -182,6 +263,11 @@ def _move_bee_core(
                 "failed_bees": failed_compat,
             }
 
+    if _archive_search is not None:
+        hives = [(name, Path(hive.path)) for name, hive in config.hives.items()]
+        _archive_search.targets = _move_archive_targets(bee_ids, located, hives)
+        _archive_search.hives = hives
+
     # ── Process each bee ID ───────────────────────────────────────────────
     moved: list[str] = []
     skipped: list[str] = []
@@ -265,8 +351,8 @@ async def _move_bee(
 ) -> dict[str, Any]:
     """Move bee tickets to a different hive within the same scope.
 
-    Thin async wrapper that resolves repo_root, sets context, and delegates
-    to _move_bee_core.
+    Delegates mutations to _move_bee_core and searches archives once in a worker
+    thread for eligible IDs recorded before any move, within the owning view.
 
     Destination hive integrity is checked before executing the move.
     Source hive corruption does NOT block the move.
@@ -297,6 +383,9 @@ async def _move_bee(
                 'not_found': list[str],  # Bee IDs not found in any registered hive
                 'failed': list[dict],    # Dicts with 'id' and 'reason' for each failure
             }
+        Nonempty archive_hints may accompany unresolved inputs. Each entry has
+        id, message and matches (hive/path pairs). Only hinted malformed-ID
+        reasons change; child matches append the bee-only restriction.
         On error (destination hive not found, cemetery destination, etc.):
             {
                 'status': 'error',
@@ -357,4 +446,9 @@ async def _move_bee(
     if schema_error is not None:
         return schema_error
 
-    return _move_bee_core(bee_ids, destination_hive, force=force)
+    search = _MoveArchiveSearch()
+    result = _move_bee_core(bee_ids, destination_hive, force=force, _archive_search=search)
+    if result.get("status") == "success" and search.targets:
+        lookup = await asyncio.to_thread(lookup_archive_hints, search.targets, search.hives)
+        _apply_move_archive_hints(result, lookup)
+    return result

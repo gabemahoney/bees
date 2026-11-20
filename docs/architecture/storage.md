@@ -35,7 +35,7 @@ hive_root/
 - `child_tiers`: (optional) Per-hive tier configuration override
 - `status_values`: (optional) Per-hive status values override — can be a list (override active), `null` (explicit override — use no labels), or absent (inherit from scope/global)
 
-**`/cemetery`**: Archive directory for retired tickets managed by the undertaker. Archived tickets keep their directory layout under `{tier}.{guid}` names (see [Location and File Naming](#location-and-file-naming)). Excluded from ordinary ticket reads and modifications, queries, linting, indexing and live path resolution; `show-ticket` can report an archived ID's hive and file path as a hint. Not auto-created during colonization.
+**`/cemetery`**: Archive directory for retired tickets managed by the undertaker. Archived tickets keep their directory layout under `{tier}.{guid}` names (see [Location and File Naming](#location-and-file-naming)). Excluded from ordinary ticket reads and modifications, queries, linting, indexing and live path resolution; `show-ticket`, `update-ticket`, `delete-ticket`, `append-ticket-body`, `move-bee` and `clone` can report an unresolved archived ID's hive and file path as a hint. Not auto-created during colonization.
 
 **`evicted/`**: Reserved directory for completed/archived tickets (not auto-created during colonization)
 
@@ -79,7 +79,7 @@ Configuration fields are optional. Only fields with hive-level overrides are pre
 
 ### Purpose
 
-The cemetery is an archive for tickets that have been retired by the undertaker. When a ticket reaches the end of its lifecycle, it is moved to the cemetery rather than deleted, preserving a historical record outside ordinary ticket operations. The `show-ticket` archive hint can locate its file without returning its contents.
+The cemetery is an archive for tickets that have been retired by the undertaker. When a ticket reaches the end of its lifecycle, it is moved to the cemetery rather than deleted, preserving a historical record outside ordinary ticket operations. The six commands listed above and their MCP tools can locate an unresolved archived ID's file through `archive_hints`, without returning its contents or changing it.
 
 ### Location and File Naming
 
@@ -96,7 +96,9 @@ Bee IDs are checked for uniqueness only against the live hive (see [Uniqueness](
 
 The cemetery is excluded from ordinary ticket reads and modifications, queries, linting, indexing and live path resolution. Strict traversal excludes it without a blocklist, as a natural consequence of the positive-match approach described in the Directory Traversal section below. The linter's deep traversal, which also enters non-ticket directories, skips `cemetery/` by name.
 
-The exception is `show-ticket` (MCP `show_ticket`): after live lookup, it can add `archive_hints` for an unresolved input ticket ID, Long-Form ID or bare GUID. Hints give the registered hive names and absolute archived file paths in the same searched hives; they return no archived frontmatter or body and leave archive files unchanged. Callers open the reported files directly.
+The location-only exception covers `show-ticket`, `update-ticket`, `delete-ticket`, `append-ticket-body`, `move-bee` and `clone` (MCP `show_ticket`, `update_ticket`, `delete_ticket`, `append_ticket_body`, `move_bee` and `clone_bee`). After live lookup, they can add optional top-level `archive_hints` for initially unresolved explicit target IDs of archived bees or children: original ticket IDs, Long-Form IDs (tier prefix plus a dot and the 32-character GUID), or bare GUIDs, including skipped archive renames. Each entry has the supplied `id`, a direct-file-access `message`, and `matches` with every registered `hive` name and absolute file `path`. Entries follow distinct input-ID order; matches follow hive search order then path order, including multiple matches in or across hives. The key is absent without matches. Live/reused-live targets, including live children rejected by move/clone or targets whose later mutation fails, take precedence. Relationship IDs receive no hints; all-live calls do not scan cemeteries. No archived frontmatter or body is returned and no archive files are changed. Callers open the reported files directly.
+
+`show-ticket` searches its live collection (matching scopes, or all scopes for a queen). Named-hive update/delete/append search only that hive. Without a hive name, those writes and destination-free clone use the current configuration view, including applicable accessible foreign hives for a write queen in its original view; missing or unreadable foreign hives are skipped. An active owning-scope view stays narrowed to its merged inherited hives. Move and clone with a destination use the core's full view (the destination's view for a write queen), including visible sibling and inherited hives, without expanding to every queen scope. Archives elsewhere get no hints. Request-wide failures and clone's no-visible-hives error retain their answers without hints, with error precedence unchanged. Command-specific response fields and message replacements are defined in [PRD §8](../PRD.md#8-ticket-crud-operations), [§17.4](../PRD.md#174-response) and [§18.3](../PRD.md#183-response).
 
 ## Ticket ID System
 

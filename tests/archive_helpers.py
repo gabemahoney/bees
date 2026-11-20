@@ -80,33 +80,42 @@ def write_case(hive_env):
 
 @pytest.fixture
 def write_call(cli_runner, mock_mcp_context):
-    """Call one public transport, checking the exit code, archive immutability and content isolation."""
+    """Call a public write/move/clone transport; check exits, archive immutability and content isolation."""
     def call(operation, targets, hives, *, via, hive=None, exit_code=0, root=None, **kwargs):
         before = cemetery_snapshot(hives)
         try:
             if via == "cli":
-                argv = [operation.replace("_", "-")]
-                if operation == "append_ticket_body":
+                argv = ["clone" if operation == "clone_bee" else operation.replace("_", "-")]
+                if operation == "clone_bee":
+                    argv += ["--bee-id", targets]
+                elif operation == "append_ticket_body":
                     argv += ["--ticket-id", targets]
                 else:
                     argv += ["--ids", *([targets] if isinstance(targets, str) else targets)]
                 if hive:
                     argv += ["--hive", hive]
                 for key, value in kwargs.items():
+                    if isinstance(value, bool):
+                        if value:
+                            argv += ["--" + key.replace("_", "-")]
+                        continue
                     argv += ["--" + key.replace("_", "-"),
                              json.dumps(value) if isinstance(value, (list, dict)) or value is None else str(value)]
                 stdout, code = cli_runner(argv)
                 result = json.loads(stdout)
                 assert code == exit_code, result
             else:
-                key = "ticket_id" if operation == "append_ticket_body" else "ticket_ids"
+                key = {
+                    "append_ticket_body": "ticket_id", "move_bee": "bee_ids", "clone_bee": "bee_id",
+                }.get(operation, "ticket_ids")
                 if root is not None:
                     kwargs.update(ctx=mock_mcp_context(root), repo_root=str(root))
                 result = asyncio.run(getattr(mcp_server, operation)(**{key: targets}, hive=hive, **kwargs))
         finally:
             assert cemetery_snapshot(hives) == before
         wire = json.dumps(result)
-        assert "non_bee_ids" not in wire
+        for internal in ("non_bee_ids", "_archive_search", "_archive_targets"):
+            assert internal not in wire
         for marker in ("ARCHIVE_TITLE_SENTINEL", "ARCHIVE_BODY_SENTINEL", "ARCHIVE_TAG_SENTINEL"):
             assert marker not in wire
         return result

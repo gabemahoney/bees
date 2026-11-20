@@ -1192,6 +1192,8 @@ async def move_bee(
 
     Only bee tickets can be moved. Cemetery is never a valid destination — use undertaker instead.
 
+    An archived ticket's ID gets an `archive_hints` entry with its hive and file path.
+
     Args:
         bee_ids: Bee ticket IDs to move (e.g., ["b.amx", "b.x4f"]).
         hive: Friendly or normalized name of the destination hive (e.g., "Back End" or "back_end").
@@ -1227,6 +1229,8 @@ async def clone_bee(
     Creates a deep copy with fresh IDs. Cross-references within the cloned
     tree are remapped to the new IDs; references to tickets outside the
     tree are copied as-is.
+
+    An archived ticket's ID gets an `archive_hints` entry with its hive and file path.
 
     Args:
         bee_id: Bee ticket ID to clone (e.g. b.amx, b. prefix required).

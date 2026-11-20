@@ -82,7 +82,7 @@ A scope is a path pattern in the config that maps a repository root (or set of r
 
 ### 2.4 Cemetery
 
-A special directory within each hive (`{hive_root}/cemetery/`) where archived tickets are stored. Cemetery contents are excluded from ordinary ticket reads and modifications, iteration, queries, linting and indexing. The exception is `show-ticket` (MCP `show_ticket`): a matching archived input ID gets an `archive_hints` entry naming its hive and file path, without returning archived contents. Open the reported file directly.
+A special directory within each hive (`{hive_root}/cemetery/`) where archived tickets are stored. Cemetery contents are excluded from ordinary ticket reads and modifications, iteration, queries, linting and indexing. The location-only exception covers `show-ticket`, `update-ticket`, `delete-ticket`, `append-ticket-body`, `move-bee` and `clone` (MCP `show_ticket`, `update_ticket`, `delete_ticket`, `append_ticket_body`, `move_bee` and `clone_bee`): a matching unresolved input ID gets an `archive_hints` entry naming its hive and file path, without returning archived contents or changing the files. Open the reported files directly; see §16.3 for search scopes.
 
 ---
 
@@ -1107,7 +1107,9 @@ Per-hive configuration in `undertaker_schedule`, inside the hive's entry under `
 
 ### 16.3 Archived Ticket Exclusion
 
-Cemetery contents are excluded from ordinary ticket reads and modifications, queries, linting, indexing and live path resolution via positive-match traversal (the live filesystem scanner only enters directories matching ticket ID patterns). The exception is `show-ticket` (MCP `show_ticket`), which can locate an unresolved archived input ID and return `archive_hints` with its hive and absolute file path (§8.2). It leaves the archived file unchanged and returns no archived frontmatter or body; open the file directly.
+Cemetery contents are excluded from ordinary ticket reads and modifications, queries, linting, indexing and live path resolution via positive-match traversal (the live filesystem scanner only enters directories matching ticket ID patterns). The location-only exception covers the six CLI commands and MCP tools in §2.4. They can add optional top-level `archive_hints` for initially unresolved explicit target IDs, with the fields and ordering in §8.2. Archived bees and children match by original ticket ID, Long-Form ID (tier prefix plus a dot and its 32-character GUID), or bare GUID, including files whose archive rename was skipped. Each hint lists every matching registered hive name and absolute file path, including multiple matches within or across hives. No matches means no key. Live or reused-live IDs take precedence, including live children rejected by move/clone and targets whose later operation fails; relationship IDs get no hints. No archived frontmatter or body is returned and no archive file is changed; open the reported files directly.
+
+Search is command-specific. `show-ticket` uses its live-lookup collection: the caller's matching scopes, or all scopes for a queen. Named-hive update/delete/append search only that hive. Without a hive name, those writes and destination-free clone use their current configuration view; a write queen in its original view also searches applicable accessible foreign hives from its by-ID lookup, skipping missing or unreadable foreign hives. An active owning-scope view stays narrowed to its merged inherited hives. Move and clone with a destination search the core's full configuration view (the destination's view for a write queen), including visible sibling and inherited hives, without expanding to all queen scopes. Archives outside the selected hives get no hint. Request-wide failures get no hints; clone's no-visible-hives `bee_not_found` also gets none. Existing validation and source/destination error precedence stays unchanged.
 
 ---
 
@@ -1150,11 +1152,17 @@ When `force=false` (default):
   "moved": ["b.abc"],
   "skipped": ["b.def"],
   "not_found": ["b.zzz"],
-  "failed": [{"id": "t1.abc.de", "reason": "Only bee tickets can be moved"}]
+  "failed": [{"id": "t1.abc.de", "reason": "cannot move non-bee tickets"}]
 }
 ```
 
 Errors: `hive_not_found`, `cemetery_destination`, `compatibility_error`
+
+Initially unresolved archived targets add optional top-level `archive_hints` as in §8.2: one entry per distinct matched input ID in first-input order, with `id` as supplied, a `message` explaining archive locations and direct-file access, and `matches` listing every registered `hive` name and absolute file `path` in hive search order then path order. The key is absent without matches. Bees and children match by ticket ID, Long-Form ID or bare GUID, including skipped archive renames.
+
+The completed report retains `status: success`, CLI exit 0 and all four lists. An archived bee ticket ID stays in `not_found`; an archived child ticket ID stays in `failed` with `cannot move non-bee tickets`. A hinted Long-Form ID or bare GUID stays in `failed`, with its `malformed ticket ID` reason replaced by the hint's `message`. Append exactly ` Only bee tickets can be moved.` to that reason when any match is a child; the suffix never enters `archive_hints.message`.
+
+Search uses the core's configuration view (the destination's view for a write queen), including sibling and inherited hives visible there. Only explicit targets absent before any move qualify; live or reused-live IDs and live children get no hint, even if their later move fails or a requested parent moves them. Relationship IDs are not targets. All-live calls do not scan cemeteries. Whole-call failures and unmatched inputs keep their existing answers without hints. No archived contents are returned and no archive files are changed; open the reported files directly.
 
 ---
 
@@ -1197,7 +1205,11 @@ Child write failures: non-fatal, recorded in `failed` list
 }
 ```
 
-Errors: `invalid_source_type` (non-bee ID), `bee_not_found`, `clone_write_error`, `compatibility_error`, `hive_not_found` (cross-scope)
+Errors: `invalid_source_type` (non-bee ID), `bee_not_found`, `clone_write_error`, `compatibility_error`, `hive_not_found` (unregistered destination), `cross_scope_error`
+
+An initially unresolved archived source adds optional top-level `archive_hints` with the fields, match ordering and three ID forms in §17.4 and §8.2, for bees and children alike. The single input has one hint entry when matched, and no key otherwise. This does not make clone succeed: it retains `status: error` and CLI exit 1. An archived bee ticket ID keeps `bee_not_found` and its original message. An archived child ticket ID, Long-Form ID or bare GUID keeps `invalid_source_type`; only its message becomes the hint's `message`, followed by exactly ` Only bee tickets (b. prefix) can be cloned.` when any match is a child. The suffix never enters `archive_hints.message`; all other fields stay unchanged.
+
+With a destination, search uses the core's full configuration view (the destination's view for a write queen), including visible sibling and inherited hives. Without one, it uses the current view and the shared no-hive-name selection, including applicable accessible foreign hives for a write queen in its original view (§16.3). Only the initially unresolved explicit source qualifies; live/reused-live sources, live children, generated IDs and relationship IDs get no hints. All-live calls do not scan cemeteries. Request-wide failures, including an invalid destination, and `bee_not_found` with no visible hives get no hint. Early source errors retain precedence even when the destination is invalid; hint selection never substitutes a destination error. Unmatched inputs and failures after live source discovery keep their answers. No archived contents are returned and no archive files are changed; open the reported files directly.
 
 ---
 
@@ -1429,8 +1441,8 @@ The MCP server needs to know which repository the caller is working in, so it ca
 | `list_named_queries` | `list-named-queries` | |
 | `generate_index` | `generate-index` | On success returns `{status, skipped_hives: []}`; errors in §15.7 |
 | `undertaker` | `undertaker` | |
-| `move_bee` | `move-bee` | `force: bool = False` |
-| `clone_bee` | `clone` | `hive: str|None`, `force: bool = False` |
+| `move_bee` | `move-bee` | `force: bool = False`; optional top-level `archive_hints` for unresolved archived targets (§17.4) |
+| `clone_bee` | `clone` | `hive: str\|None`, `force: bool = False`; initial source errors may include optional top-level `archive_hints` (§18.3) |
 
 ### 23.4 HTTP-Specific Features
 
@@ -1935,24 +1947,30 @@ Use query_name instead of query_yaml to reference a named query.
 ### `move_bee`
 Move bee tickets to a different hive.
 
-Only bee tickets (b. prefix) can be moved. Cemetery is never a valid destination — use undertaker instead.
+Only bee tickets can be moved. Cemetery is never a valid destination — use undertaker instead.
+
+An archived ticket's ID gets an `archive_hints` entry with its hive and file path.
 
 Args:
 - `bee_ids`: Bee ticket IDs to move (e.g., ["b.amx", "b.x4f"]).
 - `hive`: Friendly or normalized name of the destination hive (e.g., "Back End" or "back_end").
 - `force`: When True, skip cross-hive compatibility checks (bypass status/tier mismatch errors).
 
+Returns a completed `status: success` report with `moved`, `skipped`, `not_found` and `failed` lists (CLI exit 0). Optional top-level `archive_hints` has the fields, matching, scope and exclusions in §17.4. Archived bee ticket IDs stay in `not_found`, child ticket IDs stay in `failed` with their non-bee reason, and hinted Long-Form IDs/bare GUIDs stay in `failed` with the hint message replacing the malformed-ID reason, plus the child-match suffix specified there. Whole-call errors get no hints. Archived contents and files remain untouched; open the reported files directly.
+
 ### `clone_bee`
 Clone a bee ticket and its entire subtree.
 
-Creates a deep copy with fresh IDs and GUIDs. Internal cross-references (parent, children, dependencies) are remapped to the new IDs. External references are preserved unchanged.
+Creates a deep copy with fresh IDs. Cross-references within the cloned tree are remapped to the new IDs; references to tickets outside the tree are copied as-is.
+
+An archived ticket's ID gets an `archive_hints` entry with its hive and file path.
 
 Args:
-- `bee_id`: The bee ticket ID to clone (e.g., "b.amx"). Must be a bee ticket (b. prefix).
+- `bee_id`: Bee ticket ID to clone (e.g. b.amx, b. prefix required).
 - `hive`: Destination hive name. Defaults to source hive.
 - `force`: Skip compatibility check for cross-hive clones.
 
-Returns: `{"status": "success", "ticket_id": "<new-bee-id>", "written": N, "failed": [...]}`
+Returns: `{"status": "success", "ticket_id": "<new-id>", "written": N, "failed": [...]}` on a live clone. An archived source retains `status: error`, CLI exit 1 and `bee_not_found` for a bee ticket ID, or `invalid_source_type` for a child ticket ID, Long-Form ID or bare GUID. It may add optional top-level `archive_hints` as in §18.3; only hinted `invalid_source_type` messages change, with that section's child-match suffix confined to the error message. `bee_not_found` text stays unchanged. The destination-specific view or destination-free shared selection, live precedence and no-visible-hives/whole-call exclusions follow §18.3. No archived contents are returned or files changed; open the reported files directly.
 
 ## Appendix F: CLI Help Text
 
@@ -2376,21 +2394,42 @@ usage: bees generate-index [--hive HIVE]
 ### `bees move-bee`
 
 ```
-usage: bees move-bee --ids ID [ID ...] --hive HIVE [--force]
+usage: bees move-bee [-h] --ids ID [ID ...] --hive HIVE [--force]
+                     [--test-config [TEST_CONFIG]] [--config CONFIG]
 
-  --ids ID [ID ...]     One or more bee ticket IDs
+Move bee tickets to a different hive. Only bee tickets can be moved. Cemetery
+is never a valid destination — use undertaker instead. An archived ticket's ID
+gets an archive_hints entry with its hive and file path.
+
+options:
+  -h, --help            show this help message and exit
+  --ids ID [ID ...]     One or more bee ticket IDs (e.g. b.amx b.x4f)
   --hive HIVE           Destination hive name (friendly or normalized)
-  --force               Skip cross-hive compatibility checks
+  --force               Skip cross-hive compatibility checks (bypass
+                        status/tier mismatch errors).
+  --test-config [TEST_CONFIG]
+  --config CONFIG
 ```
 
 ### `bees clone`
 
 ```
-usage: bees clone --bee-id ID [--hive HIVE] [--force]
+usage: bees clone [-h] --bee-id ID [--hive HIVE] [--force]
+                  [--test-config [TEST_CONFIG]] [--config CONFIG]
 
+Clone a bee ticket and its entire subtree. Creates a deep copy with fresh IDs.
+Cross-references within the cloned tree are remapped to the new IDs;
+references to tickets outside the tree are copied as-is. An archived ticket's
+ID gets an archive_hints entry with its hive and file path.
+
+options:
+  -h, --help            show this help message and exit
   --bee-id ID           Source bee ticket ID to clone (e.g. b.amx)
-  --hive HIVE           Destination hive (defaults to source hive)
-  --force               Skip compatibility check for cross-hive clones
+  --hive HIVE           Destination hive name (friendly or normalized).
+                        Defaults to source hive.
+  --force               Skip compatibility check when cloning cross-hive.
+  --test-config [TEST_CONFIG]
+  --config CONFIG
 ```
 
 ### `bees undertaker`

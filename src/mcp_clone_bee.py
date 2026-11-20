@@ -5,11 +5,13 @@ generating fresh IDs and GUIDs while preserving titles, body content,
 tags, statuses, and internal cross-references (remapped to new IDs).
 """
 
+import asyncio
 import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .archive_hints import ArchiveLookupResult, lookup_archive_hints
 from .config import (
     check_schema_version,
     hive_not_found_error,
@@ -21,19 +23,98 @@ from .config import (
 from .constants import SCHEMA_VERSION
 from .hive_compat import check_cross_hive_compatibility
 from .id_utils import (
+    classify_archive_id,
     generate_child_tier_id,
     generate_guid,
     generate_unique_ticket_id,
     is_valid_ticket_id,
     normalize_hive_name,
 )
-from .paths import find_ticket_file, iter_ticket_files
-from .queen_write import queen_write_scope
+from .paths import compute_ticket_path, find_ticket_file, iter_ticket_files
+from .queen_write import queen_write_scope, select_write_archive_hives
 from .reader import read_ticket
 from .repo_context import get_repo_root
 from .writer import write_ticket_file
 
 logger = logging.getLogger(__name__)
+
+
+def _live_clone_child(bee_id: str, hives: list[tuple[str, Path]]) -> bool:
+    """Exclude a live child from hints without reading ticket contents.
+
+    Args:
+        bee_id: Archive-eligible input ID, in any supported form.
+        hives: Ordered registrations selected for live and archive search.
+
+    Returns:
+        True only for a strict non-bee ID with a present or uninspectable live
+        path. OSError conservatively suppresses hints without changing errors.
+    """
+    if not is_valid_ticket_id(bee_id) or bee_id.startswith("b."):
+        return False
+    try:
+        return any(compute_ticket_path(bee_id, path).exists() for _, path in hives)
+    except OSError:
+        return True
+
+
+def _lookup_clone_archive_hints(
+    bee_id: str, destination_hive: str | None, resolved_root: Path | None,
+) -> ArchiveLookupResult:
+    """Validate hint eligibility and search once, entirely in a worker thread.
+
+    Args:
+        bee_id: Eligible input reported as an initial source error by the core.
+        destination_hive: Original destination, or None for selector expansion.
+        resolved_root: Caller root passed to the shared selector, with fallback.
+
+    Returns:
+        Shared hints/metadata, or an empty result for an ineligible destination,
+        live child, or configuration/selection failure. The original source
+        error retains precedence in all of these cases. With a destination,
+        search only the core view; otherwise reuse the shared queen selector.
+    """
+    empty = ArchiveLookupResult([], frozenset())
+    try:
+        config = load_bees_config()
+        hives = [(name, Path(hive.path)) for name, hive in config.hives.items()] if config else []
+        if destination_hive is not None:
+            destination = normalize_hive_name(destination_hive)
+            if not config or destination not in config.hives:
+                return empty
+            _, error = resolve_owning_scope(destination, load_global_config(), get_repo_root())
+            if error is not None:
+                return empty
+        if _live_clone_child(bee_id, hives):
+            return empty
+        if destination_hive is None:
+            hives = select_write_archive_hives(resolved_root=resolved_root)
+    except (OSError, ValueError) as error:
+        logger.warning("Cannot select clone archive search: %s", error)
+        return empty
+    if _live_clone_child(bee_id, hives):
+        return empty
+    return lookup_archive_hints([bee_id], hives)
+
+
+def _apply_clone_archive_hints(result: dict[str, Any], bee_id: str, lookup: ArchiveLookupResult) -> None:
+    """Attach nonempty hints, replacing only invalid-source-type wording.
+
+    Args:
+        result: Original source error, mutated in place.
+        bee_id: The requested source, never a generated or subtree ID.
+        lookup: Shared hints and metadata determining the bee-only suffix.
+
+    Returns:
+        None. Status and error_type are preserved; bee_not_found text stays as
+        before and invalid_source_type gets the shared message plus any suffix.
+    """
+    if not lookup.archive_hints:
+        return
+    result["archive_hints"] = lookup.archive_hints
+    if result["error_type"] == "invalid_source_type":
+        suffix = " Only bee tickets (b. prefix) can be cloned." if bee_id in lookup.non_bee_ids else ""
+        result["message"] = lookup.archive_hints[0]["message"] + suffix
 
 
 def _collect_tree(bee_dir: Path) -> list[tuple[str, Path]]:
@@ -56,6 +137,8 @@ def _clone_bee_core(
     bee_id: str,
     destination_hive: str | None = None,
     force: bool = False,
+    *,
+    _archive_targets: list[str] | None = None,
 ) -> dict[str, Any]:
     """Synchronous core of the clone_bee operation — runs inside an active repo_root_context.
 
@@ -66,12 +149,19 @@ def _clone_bee_core(
             named hive (must be in the same scope as the source hive).
         force: When True, skip compatibility check and clone regardless of status/tier
             mismatches between source and destination hive configurations.
+        _archive_targets: Optional internal output list for initial source
+            errors. No-visible-hives and errors after live discovery leave it
+            empty. Never exposed in the wire result.
 
     Returns:
         dict with operation result. See _clone_bee docstring for full schema.
+        Direct synchronous calls retain their original answers without hints.
+        Validation/source errors still precede destination validation.
     """
     # ── Input validation ────────────────────────────────────────────────
     if not is_valid_ticket_id(bee_id) or not bee_id.startswith("b."):
+        if _archive_targets is not None:
+            _archive_targets.append(bee_id)
         return {
             "status": "error",
             "error_type": "invalid_source_type",
@@ -98,6 +188,8 @@ def _clone_bee_core(
             break
 
     if source_file is None or source_hive is None:
+        if _archive_targets is not None:
+            _archive_targets.append(bee_id)
         return {
             "status": "error",
             "error_type": "bee_not_found",
@@ -301,7 +393,9 @@ async def _clone_bee(
     (parent, children, dependencies) are remapped to new IDs. External
     references are preserved unchanged.
 
-    Thin async wrapper that delegates to _clone_bee_core.
+    Delegates to _clone_bee_core and adds hints only for eligible initial source
+    errors. Selection and archive scanning run together in one worker thread,
+    retaining the active owning view and the original validation precedence.
 
     Constraints:
         - Only bee tickets (b. prefix) can be cloned
@@ -344,6 +438,11 @@ async def _clone_bee(
                 'incompatible_status_values': list[str],
                 'incompatible_tier_types': list[str],
             }
+        Initial bee_not_found or invalid_source_type errors may also carry
+        nonempty archive_hints: entries with id, message and hive/path matches.
+        Only hinted invalid_source_type text changes, appending the bee-only
+        restriction when lookup metadata includes a child match. No-visible-
+        hives, destination and other whole-call errors never gain hints.
 
     Error Conditions:
         - invalid_source_type: bee_id is not a valid bee ticket ID (wrong format or not b. prefix)
@@ -358,4 +457,9 @@ async def _clone_bee(
     schema_error = check_schema_version()
     if schema_error is not None:
         return schema_error
-    return _clone_bee_core(bee_id, destination_hive=destination_hive, force=force)
+    targets: list[str] = []
+    result = _clone_bee_core(bee_id, destination_hive=destination_hive, force=force, _archive_targets=targets)
+    if targets and classify_archive_id(bee_id) != "other":
+        lookup = await asyncio.to_thread(_lookup_clone_archive_hints, bee_id, destination_hive, resolved_root)
+        _apply_clone_archive_hints(result, bee_id, lookup)
+    return result

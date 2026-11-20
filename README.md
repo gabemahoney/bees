@@ -36,7 +36,7 @@ You are now ready to start using bees. See the [Advanced Usage](#advanced-usage)
 - Support for optional custom resolvers to transform references to actual content for calling LLMs
 
 🐝 **Archives tickets based on a query you define**
-- Archived tickets move to a `/cemetery` directory, excluded from normal operations and queries; `show-ticket` given an archived ID reports its hive and file path
+- Archived tickets move to a `/cemetery` directory, excluded from normal operations and queries; `show-ticket`, `update-ticket`, `delete-ticket`, `append-ticket-body`, `move-bee` and `clone` given an archived ID report its hive and file path
 - Run manually or schedule automatic archival in HTTP server mode
 
 🐝 **Every operation is available via CLI and MCP server (stdio or HTTP)**

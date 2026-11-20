@@ -1359,6 +1359,7 @@ def build_parser():
         description=(
             "Move bee tickets to a different hive. Only bee tickets can be moved."
             " Cemetery is never a valid destination — use undertaker instead."
+            " An archived ticket's ID gets an archive_hints entry with its hive and file path."
         ),
     )
     p_move.add_argument("--ids", required=True, nargs="+", metavar="ID", help="One or more bee ticket IDs (e.g. b.amx b.x4f)")  # noqa: E501
@@ -1370,7 +1371,12 @@ def build_parser():
     p_clone = subparsers.add_parser(
         "clone",
         help="Clone a bee and its entire subtree with fresh IDs",
-        description="Clone a bee ticket and its entire subtree. Creates a deep copy with fresh IDs. Cross-references within the cloned tree are remapped to the new IDs; references to tickets outside the tree are copied as-is.",  # noqa: E501
+        description=(
+            "Clone a bee ticket and its entire subtree. Creates a deep copy with fresh IDs. "
+            "Cross-references within the cloned tree are remapped to the new IDs; "
+            "references to tickets outside the tree are copied as-is. "
+            "An archived ticket's ID gets an archive_hints entry with its hive and file path."
+        ),
     )
     p_clone.add_argument("--bee-id", required=True, metavar="ID", help="Source bee ticket ID to clone (e.g. b.amx)")
     p_clone.add_argument("--hive", metavar="HIVE", default=None, help="Destination hive name (friendly or normalized). Defaults to source hive.")  # noqa: E501
