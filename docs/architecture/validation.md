@@ -24,7 +24,7 @@ Bees implements a three-level validation strategy to separate concerns between t
 
 **Structural Validation** (`validate_structure()` in `src/validator.py`):
 - Used by Reader when loading tickets from disk
-- Checks only required fields exist: `id`, `type`, `title`, `ticket_status`
+- Checks only required fields exist: `id`, `type`, `title`
 - Validates fields are not empty and have basic correct types (id and title are strings)
 - Does NOT validate business rules (valid ticket types, subtask parent requirements)
 - Allows Reader to load tickets with invalid types for later Linter inspection
@@ -243,15 +243,15 @@ The linter validates ticket structure and relationships through a two-phase scan
 - Applies to every tier; `priority` is optional, so a ticket without the key is valid
 - When the key is present, the value must be an integer. A boolean is not an integer.
 - A non-integer value (string, float, boolean, list, or an explicit null or empty value) generates one `invalid_field_type` error: "Field 'priority' must be integer, got <type>"
-- Detect-only, no auto-fix: the linter never rewrites or removes a priority
+- No dedicated priority auto-fix. Unrelated fixes that rewrite the ticket omit null or empty priority; other stored priority values are retained
 - The model loads `priority` permissively (any stored value passes through, null or empty reads as unset), so the linter is where a bad value is caught
 
 **Disallowed Fields Detection**:
-- Scans raw YAML frontmatter for deprecated fields removed in schema cleanup (SR-6.3)
-- Accesses raw frontmatter via `parse_frontmatter()` since Ticket model filters these fields
-- Disallowed fields: `owner`, `description`, `created_by`, `updated_at`, `bees_version` (`priority` is a valid field, see Priority Validator)
+- Checks `ticket._raw_keys`, captured by the reader before `_filter_ticket_fields()` filters frontmatter to the Ticket model
+- Only keys in `DISALLOWED_FIELDS` are flagged: `owner`, `description`, `created_by`, `updated_at`, `bees_version`, `ticket_status` (`priority` is a valid field, see Priority Validator)
 - Each disallowed field generates a separate error: `disallowed_field`
-- Detect-only, no auto-removal
+- Other unknown frontmatter keys are not flagged
+- There is no dedicated auto-fix for `disallowed_field`. However, every ticket rewrite drops unknown and deny-listed keys because they are absent from the model. This includes `update-ticket`, nonempty `append-ticket-body`, and `sanitize-hive` auto-fixes for other issues on the same ticket; tickets not rewritten keep their keys on disk
 
 **Relationship Validation**:
 

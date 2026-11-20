@@ -110,7 +110,9 @@ A special directory within each hive (`{hive_root}/cemetery/`) where archived ti
 
 ### 3.2 Allowed Frontmatter Fields
 
-Only the fields listed in section 3.1 are permitted in ticket frontmatter: `id`, `type`, `title`, `status`, `tags`, `parent`, `children`, `up_dependencies`, `down_dependencies`, `reference_materials`, `priority`, `guid`, `created_at`, `schema_version`. The `description` field is stored in the Markdown body (after the closing `---`), not in frontmatter. Any other field present in frontmatter is flagged as a linter error.
+The supported ticket frontmatter fields are `id`, `type`, `title`, `status`, `tags`, `parent`, `children`, `up_dependencies`, `down_dependencies`, `reference_materials`, `priority`, `guid`, `created_at`, and `schema_version` (section 3.1). The `description` field is stored in the Markdown body (after the closing `---`), not in frontmatter.
+
+The linter reports `disallowed_field` only for this deny-list: `owner`, `description`, `created_by`, `updated_at`, `bees_version`, and `ticket_status`. Other unknown frontmatter keys, such as `area`, are not flagged. All unknown and deny-listed keys are discarded when bees rewrites that ticket, including through `update-ticket`, a nonempty `append-ticket-body`, or a `sanitize-hive` auto-fix for another issue. Tickets that are not rewritten keep those keys on disk.
 
 ---
 
@@ -585,7 +587,7 @@ Parameters:
 
 **Immutable fields**: `parent` and `children` cannot be set via update — attempting to pass these returns an error.
 
-**Partial updates**: only specified fields change; unspecified fields preserved. `created_at` is never modified.
+**Partial updates**: only specified supported fields change; unspecified supported fields are preserved. Unknown and deny-listed frontmatter keys are dropped when the ticket is rewritten (section 3.2). `created_at` is never modified.
 
 **Reference materials behavior**: unchanged when `reference_materials` parameter not passed; set to new value (including null) when passed.
 
@@ -1252,7 +1254,7 @@ Returns:
 | `invalid_guid_length` | error | No | Not 32 chars |
 | `invalid_guid_charset` | error | No | Invalid chars |
 | `invalid_guid_prefix` | error | No | Doesn't start with short_id |
-| `disallowed_field` | error | No | `owner`, `created_by`, etc. in frontmatter (`priority` is a valid field) |
+| `disallowed_field` | error | No dedicated fix | Only `owner`, `description`, `created_by`, `updated_at`, `bees_version`, `ticket_status` in frontmatter; other unknown keys are not flagged. Any ticket rewrite drops both kinds of keys (§3.2) |
 | `invalid_field_type` | error | No | Status not string; `reference_materials` invalid format; `priority` present but not an integer (string, float, boolean, list, or an explicit null or empty value) |
 | `invalid_status` | error | No | Status not in configured `status_values` |
 | `unknown_tier` | error | No | Undefined tier type for hive |
@@ -1722,7 +1724,7 @@ Args:
 ### `append_ticket_body`
 Append a chunk of text to the end of an existing ticket's body.
 
-Call `create_ticket` or `update_ticket` first, then loop `append_ticket_body` to build a longer body. Inline chunks are capped at 10000 Unicode codepoints; file-sourced chunks have no size cap. Exactly one of `chunk` or `chunk_file` must be provided. MCP does not support stdin (`"-"`) for `chunk_file`. Inline chunks expand literal \n and \t; file content is appended verbatim. Chunks follow call order from a single caller, with no separator, newline or framing added. Only the body changes; every frontmatter field is preserved.
+Call `create_ticket` or `update_ticket` first, then loop `append_ticket_body` to build a longer body. Inline chunks are capped at 10000 Unicode codepoints; file-sourced chunks have no size cap. Exactly one of `chunk` or `chunk_file` must be provided. MCP does not support stdin (`"-"`) for `chunk_file`. Inline chunks expand literal \n and \t; file content is appended verbatim. Chunks follow call order from a single caller, with no separator, newline or framing added. A nonempty append rewrites the ticket: supported frontmatter fields are retained, but unknown and deny-listed keys are dropped (section 3.2).
 
 An empty chunk is a success no-op for an existing live ticket, leaving its file bytes and modification time unchanged. Success returns `status: success`, `appended: [ticket_id]`, and empty `not_found` and `failed` lists. Missing targets, including archived ones with an empty chunk, keep `status: error`, `error_type: ticket_not_found` and their original message (CLI exit 1); live success exits 0. Other error types include `hive_not_found`, `read_error` and `write_error`.
 

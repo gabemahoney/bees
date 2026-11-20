@@ -182,7 +182,7 @@ created_at: 2026-02-01T12:00:00
 ---
 ```
 
-**Deprecated Fields**: The following fields were removed in schema cleanup (SR-6.3) and are disallowed in ticket frontmatter: `owner`, `description`, `created_by`, `updated_at`, `bees_version`. The linter detects these fields and generates validation errors. See [Disallowed Fields Detection](validation.md#disallowed-fields-detection) for details.
+**Unsupported Frontmatter Fields**: The linter reports `disallowed_field` only for `owner`, `description`, `created_by`, `updated_at`, `bees_version`, and `ticket_status`. Other unknown keys are not flagged. The reader's `_filter_ticket_fields()` keeps only Ticket model fields, so unknown and deny-listed keys are dropped whenever bees rewrites that ticket, including `update-ticket`, nonempty `append-ticket-body`, and `sanitize-hive` auto-fixes for other issues. Tickets not rewritten keep their keys on disk. See Disallowed Fields Detection in [validation.md](validation.md#validation-rules).
 
 **Priority Field**: `priority` is an optional field on every tier (the `Ticket` model carries it for bees and child tiers alike).
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Corrected frontmatter docs: the linter flags only six deny-listed keys; ticket rewrites drop all unknown and deny-listed keys (b.oji).
 - `sanitize-hive` no longer slows quadratically on clean hives: directory enforcement walks the hive once instead of once per ticket (b.dpy).
 - Update, append, delete and undertaker now accept hive display names in CLI and MCP calls (b.rzt).
 - `create-ticket` help now explains when `--status` is required, and the `status_required` error names the flag and lists the allowed values (b.bf4).

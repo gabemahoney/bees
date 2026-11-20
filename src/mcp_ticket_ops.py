@@ -1223,14 +1223,18 @@ async def _append_ticket_body(
     ``find_hive_for_ticket`` fallback), reads the existing ticket, concatenates
     ``existing_body + chunk`` exactly (no separator, no newline, no
     framing), persists via ``write_ticket_file`` (atomic temp + rename),
-    and evicts the cache. Every frontmatter field is preserved unchanged.
+    and evicts the cache. A nonempty append retains supported frontmatter
+    fields, but drops unknown and deny-listed keys when rewriting the ticket.
+    An empty chunk is a success no-op for an existing live ticket, leaving
+    its file bytes and modification time unchanged.
 
     ``unescape_chunk`` expands literal ``\\n`` / ``\\t`` sequences in ``chunk``
     when True (inline chunk); pass False to append a file-sourced chunk
     verbatim.
 
-    Never creates a new ticket, never modifies any field other than ``body``,
-    and never touches bidirectional relationships.
+    Never creates a new ticket or synchronizes bidirectional relationships.
+    Supported fields other than ``body`` retain their values, subject to
+    normal writer serialization (such as omitting unset priority).
 
     Args:
         ticket_id: Target ID; only strict IDs enter live path lookup.
@@ -1324,7 +1328,8 @@ async def _append_ticket_body(
     new_body = (ticket.body or "") + chunk
     ticket.body = new_body
 
-    # Preserve frontmatter exactly by serializing the same ticket dataclass.
+    # Serialize supported fields from the model; unknown and deny-listed keys
+    # were filtered out by the reader and are dropped on this rewrite.
     frontmatter_data = asdict(ticket)
     frontmatter_data.pop("body", None)
 

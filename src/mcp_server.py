@@ -495,10 +495,10 @@ async def append_ticket_body(
     An archived ticket's ID gets an `archive_hints` entry with its hive and file path.
 
     Workflow: call `create_ticket` (or `update_ticket`) first, then loop
-    `append_ticket_body` to add the rest. Only the `body` field is touched;
-    every other frontmatter field (tags, status, guid, created_at, parent,
-    children, up_dependencies, down_dependencies, reference_materials) is
-    preserved unchanged.
+    `append_ticket_body` to add the rest. A nonempty append rewrites the
+    ticket: supported frontmatter fields are retained, but unknown and
+    deny-listed keys are dropped. An empty chunk leaves the existing live
+    ticket file unchanged.
 
     Args:
         ticket_id: The ticket whose body is being appended to.
