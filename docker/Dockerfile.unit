@@ -1,0 +1,25 @@
+# Full pytest suite from this checkout; Dockerfile.test is the release CI image.
+FROM python:3.10-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    POETRY_VIRTUALENVS_IN_PROJECT=true
+
+RUN apt-get update && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+# Keep Poetry's dependencies separate from the locked test environment.
+RUN python -m venv /opt/poetry \
+    && /opt/poetry/bin/pip install --no-cache-dir poetry==2.4.0
+
+WORKDIR /app
+COPY . /app
+RUN /opt/poetry/bin/poetry install --all-extras --with dev --no-interaction --no-ansi
+
+# Permission tests need a non-root user and some tests need a Git repository.
+RUN useradd -m tester && chown -R tester /app
+USER tester
+RUN git config --global user.email t@example.com \
+    && git config --global user.name tester \
+    && git init -q /app
+
+CMD ["/app/.venv/bin/python", "-m", "pytest", "tests/", "-q", "-p", "no:cacheprovider", "-rfE"]

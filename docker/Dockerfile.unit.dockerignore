@@ -1,0 +1,10 @@
+# BuildKit only, for Dockerfile.unit; the release CI build context is unchanged.
+# Legacy builders ignore this file: use a clean git archive extraction instead.
+# Ignore both a checkout's .git directory and a worktree's .git pointer file.
+/.git
+/.venv
+/venv
+/.pytest_cache
+/.ruff_cache
+**/__pycache__
+**/*.pyc

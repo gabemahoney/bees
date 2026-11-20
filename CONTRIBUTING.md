@@ -54,6 +54,33 @@ The containers run the test plan `b.qi9` from this checkout's `docker/testplans`
 
 Bugs go into this repo's bugs hive: the hive named `bugs`, else the only hive whose name contains `bugs`. A bugs hive in this repo's own scope wins over one in a broader scope it inherits from. If no hive fits, or several do, set `BEES_BUGS_HIVE` to the hive's name. Hives are looked up for this checkout; set `BEES_REPO_ROOT` to look them up for another path. Each bug gets the first status value configured for the bugs hive, its scope or globally, or no status if none is set. A phase with no result after 60 minutes is reported as timed out; set `BEES_CI_PHASE_TIMEOUT_MINUTES` to change the limit.
 
+### Run the unit suite in Docker
+
+[`docker/Dockerfile.unit`](docker/Dockerfile.unit) runs the full pytest suite from
+the checkout, with all extras and development dependencies from `poetry.lock`.
+It installs Poetry in a separate environment and runs tests as a non-root user.
+Build and run from the repository root:
+
+```bash
+docker build -f docker/Dockerfile.unit -t bees-unit .
+docker run --rm --network none bees-unit
+```
+
+The build needs network access to install dependencies; the test run needs none.
+With BuildKit (the default in current Docker), the adjacent
+`Dockerfile.unit.dockerignore` excludes host Git metadata, virtual environments
+and caches from the build context. The legacy builder, used by some job
+schedulers, ignores this file: give it a clean `git archive` extraction (or a
+clean clone with `.git` and any virtual environments removed). The image
+initializes its own Git repository.
+
+For a job scheduler, submit that same repository snapshot as the build context
+and select `docker/Dockerfile.unit`. Run the built image with its default command,
+networking disabled (Docker's `--network none`), and no host mounts or credentials.
+Wait for the job to finish and check its exit code and pytest output. This image
+is separate from `docker/Dockerfile.test`, which `/ci` uses for release integration
+tests.
+
 ### Publish to PyPI
 
 Use the `/publish` skill from Claude Code. It bumps the version, builds, checks, uploads to PyPI, commits, and tags the release.
