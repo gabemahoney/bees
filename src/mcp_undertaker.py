@@ -73,7 +73,7 @@ from .config import (
     no_hives_visible_message,
     resolve_named_query,
 )
-from .id_utils import is_ticket_id
+from .id_utils import is_ticket_id, normalize_hive_name
 from .index_generator import generate_index
 from .paths import find_ticket_file, hive_crossing_reason, walk_hive
 from .pipeline import PipelineEvaluator
@@ -113,18 +113,19 @@ def _undertaker_core(
         }
 
     # ── Validate hive ────────────────────────────────────────────────────
+    normalized_hive = normalize_hive_name(hive_name)
     config = load_bees_config()
     if not config or not config.hives:
         return {"status": "error", "message": no_hives_visible_message(get_repo_root(), load_global_config())}
 
-    if hive_name not in config.hives:
+    if normalized_hive not in config.hives:
         available = sorted(config.hives.keys())
         return {
             "status": "error",
             "message": f"Hive not found: {hive_name}. Available: {', '.join(available)}",
         }
 
-    hive_path = Path(config.hives[hive_name].path)
+    hive_path = Path(config.hives[normalized_hive].path)
 
     # ── Step 2: Execute query ────────────────────────────────────────────
     try:
@@ -159,7 +160,7 @@ def _undertaker_core(
     try:
         evaluator = PipelineEvaluator()
         result_ids = evaluator.execute_query(stages)
-        result_ids = {tid for tid in result_ids if evaluator.tickets.get(tid, {}).get("hive") == hive_name}
+        result_ids = {tid for tid in result_ids if evaluator.tickets.get(tid, {}).get("hive") == normalized_hive}
     except Exception as e:
         return {"status": "error", "message": f"Query execution failed: {e}"}
 

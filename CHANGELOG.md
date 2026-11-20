@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Update, append, delete and undertaker now accept hive display names in CLI and MCP calls (b.rzt).
 - `create-ticket` help now explains when `--status` is required, and the `status_required` error names the flag and lists the allowed values (b.bf4).
 - `show-ticket`, `update-ticket`, `delete-ticket`, `append-ticket-body`, `move-bee` and
   `clone` (MCP `show_ticket`, `update_ticket`, `delete_ticket`, `append_ticket_body`,

@@ -984,7 +984,7 @@ class TestValidateDepsViaUpdate:
 
 
 class TestResolveHiveViaUpdate:
-    """Tests for hive resolution in single-ticket updates (exercises _resolve_hive)."""
+    """Tests for hive resolution in single-ticket updates."""
 
     async def test_invalid_hive_name_raises(self, isolated_bees_env):
         """Explicit hive_name not in config raises ValueError."""

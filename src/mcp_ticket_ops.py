@@ -643,19 +643,6 @@ def _check_deps_syncable(dep_ids: set[str]) -> None:
             _log_raise(f"Dependency ticket cannot be read: {dep_id}: {e}")
 
 
-def _resolve_hive(ticket_id: str, hive_name: str | None) -> str:
-    """Resolve hive for a ticket, raising ValueError on failure."""
-    if hive_name:
-        config = load_bees_config()
-        if not config or hive_name not in config.hives:
-            _log_raise(f"Hive '{hive_name}' not found in configuration")
-        return hive_name
-    resolved = find_hive_for_ticket(ticket_id)
-    if not resolved:
-        _log_raise(f"Ticket not found in any configured hive: {ticket_id}")
-    return resolved  # type: ignore[return-value]
-
-
 def _batch_update_field_error(**updates) -> dict[str, Any] | None:
     """Reject non-batchable fields without reading or writing any tickets."""
     for field_name in ("title", "body", "reference_materials", "tags", "up_dependencies", "down_dependencies"):
@@ -904,9 +891,11 @@ async def _update_ticket_batch(
 
     # If hive_name provided, validate config once before the loop
     if hive_name:
+        normalized_hive = normalize_hive_name(hive_name)
         config = load_bees_config()
-        if not config or hive_name not in config.hives:
+        if not config or normalized_hive not in config.hives:
             return hive_not_found_error(f"Hive '{hive_name}' not found in configuration")
+        hive_name = normalized_hive
 
     updated: list[str] = []
     not_found: list[str] = []
@@ -1042,9 +1031,11 @@ async def _update_ticket_single(
     # Resolve hive and validate ticket existence with a single config load.
     ticket_type = ticket_type_from_prefix(ticket_id)
     if hive_name:
+        normalized_hive = normalize_hive_name(hive_name)
         _upd_config = load_bees_config()
-        if not _upd_config or hive_name not in _upd_config.hives:
+        if not _upd_config or normalized_hive not in _upd_config.hives:
             return hive_not_found_error(f"Hive '{hive_name}' not found in configuration")
+        hive_name = normalized_hive
         if not is_valid_ticket_id(ticket_id):
             return await _missing_write_target(
                 ticket_id, f"Ticket not found in any configured hive: {ticket_id}", hive_name, resolved_root,
@@ -1278,9 +1269,11 @@ async def _append_ticket_body(
 
     # Resolve hive + validate ticket existence (mirrors _update_ticket_single).
     if hive_name:
+        normalized_hive = normalize_hive_name(hive_name)
         _app_config = load_bees_config()
-        if not _app_config or hive_name not in _app_config.hives:
+        if not _app_config or normalized_hive not in _app_config.hives:
             return hive_not_found_error(f"Hive '{hive_name}' not found in configuration")
+        hive_name = normalized_hive
         if not is_valid_ticket_id(ticket_id):
             return await _missing_write_target(
                 ticket_id, f"Ticket not found in any configured hive: {ticket_id}", hive_name, resolved_root,
@@ -1730,12 +1723,13 @@ async def _delete_ticket_single(
         OSError: Uncaught initial live lookup or deletion failure.
     """
     if hive_name:
-        resolved_hive = hive_name
+        resolved_hive = normalize_hive_name(hive_name)
         config = load_bees_config()
         if not config or resolved_hive not in config.hives:
-            error = hive_not_found_error(f"Hive '{resolved_hive}' not found in configuration")
+            error = hive_not_found_error(f"Hive '{hive_name}' not found in configuration")
             logger.error(error["message"])
             return error
+        hive_name = resolved_hive
     else:
         resolved_hive = _find_live_write_hive(ticket_id)
         if not resolved_hive:
@@ -1835,8 +1829,10 @@ async def _delete_ticket(
     # Load config once for the entire bulk operation
     config = load_bees_config()
     if hive_name:
-        if not config or hive_name not in config.hives:
+        normalized_hive = normalize_hive_name(hive_name)
+        if not config or normalized_hive not in config.hives:
             return hive_not_found_error(f"Hive '{hive_name}' not found in configuration")
+        hive_name = normalized_hive
 
     # Sort by tier so ancestors are processed before descendants.
     # This ensures a parent's rmtree removes child directories first;
