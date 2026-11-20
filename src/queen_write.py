@@ -21,6 +21,7 @@ from .config import (
     compute_scope_specificity,
     config_load_error_result,
     find_all_matching_scopes,
+    load_bees_config,
     load_global_config,
     match_scope_pattern,
     validate_scope_pattern,
@@ -115,17 +116,115 @@ class _ScopeResolver:
         return self.views[owner]
 
 
-def _find_foreign_tickets(ticket_ids: set[str], scope: str, name: str, hive) -> set[str]:
-    """A missing or inaccessible foreign hive is unavailable, not a write failure."""
+def _foreign_hive_path(scope: str, name: str, hive) -> Path | None:
+    """Return a foreign registration's directory, or log its unavailability.
+
+    Args:
+        scope: Registry scope containing the registration, for diagnostics.
+        name: Registered hive name.
+        hive: Parsed hive configuration with its registered path.
+
+    Returns:
+        The path when it is a directory, otherwise None. OSError during the
+        availability probe is logged and isolated to this registration.
+    """
     path = Path(hive.path)
     try:
         if not path.is_dir():
             logger.warning("Skipping missing foreign hive %r in scope %r: %s", name, scope, path)
-            return set()
+            return None
+        return path
+    except OSError as exc:
+        logger.warning("Skipping unreadable foreign hive %r in scope %r: %s: %s", name, scope, path, exc)
+        return None
+
+
+def _find_foreign_tickets(ticket_ids: set[str], scope: str, name: str, hive) -> set[str]:
+    """Return live IDs in a foreign registration, isolating filesystem failures.
+
+    Args:
+        ticket_ids: Strict ticket IDs still absent from the caller's view.
+        scope: Registry scope containing the registration.
+        name: Registered hive name.
+        hive: Parsed hive configuration.
+
+    Returns:
+        Found IDs, or an empty set for a missing/unreadable hive. Availability
+        and live-path OSError failures are logged, never raised.
+    """
+    path = _foreign_hive_path(scope, name, hive)
+    if path is None:
+        return set()
+    try:
         return set(build_ticket_path_map(ticket_ids, hive_collection=[(name, hive)]))
     except OSError as exc:
         logger.warning("Skipping unreadable foreign hive %r in scope %r: %s: %s", name, scope, path, exc)
         return set()
+
+
+def _foreign_archive_hives(root: Path, global_config: dict) -> list[tuple[str, Path]]:
+    """List available foreign registrations in scope/hive registry order.
+
+    Args:
+        root: Original caller root; scopes matching it are excluded.
+        global_config: Loaded global registry. Only foreign hive entries are
+            parsed, not their unrelated scope settings.
+
+    Returns:
+        Registered names and paths; missing/unreadable directories are skipped.
+
+    Raises:
+        ValueError: A foreign hive entry cannot be parsed, as in live routing.
+    """
+    hives = []
+    for scope, data in global_config.get("scopes", {}).items():
+        if match_scope_pattern(root, scope):
+            continue
+        for name, entry in data.get("hives", {}).items():
+            hive = _parse_hives_data({name: entry})[name]
+            path = _foreign_hive_path(scope, name, hive)
+            if path is not None:
+                hives.append((name, path))
+    return hives
+
+
+def select_write_archive_hives(
+    hive_name: str | None = None, resolved_root: Path | None = None,
+) -> list[tuple[str, Path]]:
+    """Select archive search registrations from the current write view.
+
+    Call only after request-wide validation and an eligible target miss, in a
+    worker thread: queen elevation and foreign availability probes touch disk.
+    Owning-scope context takes precedence over root matching and never expands.
+
+    Args:
+        hive_name: Optional registered name, already validated by the caller.
+            Selects only that hive, including for a queen.
+        resolved_root: Original caller root, falling back to get_repo_root().
+
+    Returns:
+        Ordered (registered name, Path) pairs from load_bees_config(), plus
+        available foreign registrations for a write queen outside an owning
+        scope. Repeated pairs are omitted; same names at different paths remain.
+
+    Raises:
+        ValueError: Configuration cannot be loaded/parsed or the named hive
+            is not registered. Foreign availability OSError failures are logged.
+    """
+    config = load_bees_config()
+    hives = config.hives if config else {}
+    if hive_name:
+        if hive_name not in hives:
+            raise ValueError(f"Hive '{hive_name}' not found in configuration")
+        return [(hive_name, Path(hives[hive_name].path))]
+    selected = [(name, Path(hive.path)) for name, hive in hives.items()]
+    if get_owning_scope() is not None:
+        return selected
+    root = resolved_root or get_repo_root()
+    global_config = load_global_config()
+    if check_queen_elevation(root, global_config) == (True, True):
+        selected.extend(_foreign_archive_hives(root, global_config))
+    return list(dict.fromkeys(selected))
 
 
 def _owner_view(owner: str, global_config: dict) -> frozenset[str]:
@@ -179,13 +278,33 @@ async def _run_groups(
     fn: _WriteCore, bound: inspect.BoundArguments, ticket_param: str, groups: dict[str | None, list[str]],
     resolver: _ScopeResolver, result_key: str,
 ) -> dict[str, Any]:
-    """Run whole batches per scope, retaining the cores' list result shapes."""
+    """Run scope groups with preflight and preserve their results and hints.
+
+    Args:
+        fn: Decorated write core to invoke in each owning view.
+        bound: Original call, retaining target order for archive hints.
+        ticket_param: Name of the list-of-IDs argument.
+        groups: Target IDs grouped by owning scope.
+        resolver: Resolver used to preflight every owning view.
+        result_key: Primary success list key for the combined answer.
+
+    Returns:
+        A single group's answer unchanged; otherwise the existing merged lists
+        and nonempty archive_hints, distinct and in original target order.
+        Error groups retain their hints and become per-ID failed entries.
+
+    Raises:
+        _AmbiguousScope: An owning view is ambiguous before any group runs.
+        Exception: A single group raises an error other than ConfigLoadError;
+            multiple groups instead record the error and continue.
+    """
     # Routing and schema errors are deterministic, so preflight every group's
     # view before any core runs. Later runtime failures must retain all results.
     views = {scope: resolver.view(scope) for scope in groups}
     if schema_error := check_schema_version():
         return schema_error
     combined = {"status": "success", result_key: [], "not_found": [], "failed": []}
+    archive_hints = {}
     for scope, ids in groups.items():
         group_call = bound.signature.bind_partial()
         group_call.arguments.update(bound.arguments)
@@ -204,6 +323,7 @@ async def _run_groups(
             result = {"status": "error", "error_type": "write_error", "message": str(exc)}
         if len(groups) == 1:
             return result
+        archive_hints.update((hint["id"], hint) for hint in result.get("archive_hints", []))
         if result.get("status") != "success":
             reason = result.get("message") or result.get("error_type") or "Group write failed"
             combined["failed"].extend({"id": tid, "reason": reason} for tid in ids)
@@ -211,6 +331,10 @@ async def _run_groups(
         for key in ("updated", "deleted", "moved", "skipped", "not_found", "failed"):
             if key in result:
                 combined.setdefault(key, []).extend(result[key])
+    if archive_hints:
+        combined["archive_hints"] = [
+            archive_hints[tid] for tid in dict.fromkeys(bound.arguments[ticket_param]) if tid in archive_hints
+        ]
     return combined
 
 

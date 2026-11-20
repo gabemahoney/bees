@@ -69,7 +69,7 @@ from .paths import (
     iter_ticket_files,
     walk_hive,
 )
-from .queen_write import queen_write_scope
+from .queen_write import queen_write_scope, select_write_archive_hives
 from .reader import read_ticket
 from .repo_utils import get_repo_root_from_path  # noqa: F401 - kept for monkeypatching in tests
 from .ticket_factory import create_bee, create_child_tier
@@ -676,6 +676,175 @@ def _update_ticket_preflight(ticket_ids, priority=_UNSET, **updates) -> dict[str
     return None
 
 
+def _lookup_write_archive_hints(
+    target_ids: list[str], hive_name: str | None, resolved_root: Path | None,
+) -> list[ArchiveHint]:
+    """Select hives and look up already eligible misses in a worker thread.
+
+    Args:
+        target_ids: Initially unresolved, eligible targets in input order.
+        hive_name: Validated registered hive, or None for the current write view.
+        resolved_root: Caller root, or None to use the request context.
+
+    Returns:
+        Shared lookup's wire-ready hints; non_bee_ids remains internal/unused.
+
+    Raises:
+        ValueError: Configuration selection fails. The shared lookup isolates
+            archive filesystem/read failures and returns only confirmed matches.
+    """
+    searched_hives = select_write_archive_hives(hive_name, resolved_root)
+    return lookup_archive_hints(target_ids, searched_hives).archive_hints
+
+
+async def _add_write_archive_hints(
+    result: dict[str, Any], target_ids: list[str], hive_name: str | None, resolved_root: Path | None,
+) -> dict[str, Any]:
+    """Add hints to a target-miss result after the caller's request-wide gates.
+
+    Args:
+        result: Existing answer to augment in place, without changing outcomes.
+        target_ids: Report Slot IDs absent before mutation, in original order.
+        hive_name: Validated registered hive, or None for current-view selection.
+        resolved_root: Original caller root, with request-context fallback.
+
+    Returns:
+        The same result, with archive_hints only when nonempty. Ineligible IDs
+        perform no selection or lookup; eligible IDs share one worker-thread
+        selection and lookup. Callers own any permitted message replacements.
+
+    Raises:
+        ValueError: Configuration selection fails in the worker thread.
+    """
+    eligible = [tid for tid in target_ids if classify_archive_id(tid) != "other"]
+    if eligible:
+        hints = await asyncio.to_thread(_lookup_write_archive_hints, eligible, hive_name, resolved_root)
+        if hints:
+            result["archive_hints"] = hints
+    return result
+
+
+async def _missing_write_target(
+    ticket_id: str, message: str, hive_name: str | None, resolved_root: Path | None,
+) -> dict[str, Any]:
+    """Return an initial ticket_not_found with optional archive hints.
+
+    Args:
+        ticket_id: Target that failed initial live resolution, before any read.
+        message: Existing command message, retained verbatim.
+        hive_name: Already validated registered hive, or None.
+        resolved_root: Original caller root, or None for request-context fallback.
+
+    Returns:
+        The original error shape, plus nonempty archive_hints when matched.
+
+    Raises:
+        ValueError: Archive search configuration cannot be selected.
+    """
+    result = {"status": "error", "error_type": "ticket_not_found", "message": message}
+    return await _add_write_archive_hints(result, [ticket_id], hive_name, resolved_root)
+
+
+def _find_live_write_hive(ticket_id: str) -> str | None:
+    """Resolve a strict target ID without constructing paths for other forms.
+
+    Args:
+        ticket_id: Target ID as supplied, including long-form IDs or bare GUIDs.
+
+    Returns:
+        Its live hive name, or None. Invalid IDs still load the current config
+        first, preserving configuration-error precedence over a target miss.
+
+    Raises:
+        ValueError: Configuration loading fails.
+        OSError: A live lookup cannot inspect the target's path.
+    """
+    if is_valid_ticket_id(ticket_id):
+        return find_hive_for_ticket(ticket_id)
+    load_bees_config()
+    return None
+
+
+def _live_or_unreadable_target(ticket_id: str, hive_path: Path) -> bool:
+    """Check a strict ID's initial presence without promoting I/O errors to misses.
+
+    Args:
+        ticket_id: A validated strict ticket ID.
+        hive_path: Registered hive root from the selected live view.
+
+    Returns:
+        True for an existing or uninspectable path, False for absence. OSError
+        is left to the command's existing operation path to report; a failed
+        presence probe must never cause an archive hint.
+    """
+    try:
+        return compute_ticket_path(ticket_id, hive_path).exists()
+    except OSError:
+        return True
+
+
+def _snapshot_live_targets(ticket_ids: list[str], hive_paths: list[Path]) -> set[str]:
+    """Snapshot requested live IDs before a batch changes any ticket.
+
+    Args:
+        ticket_ids: Original input IDs; only strict IDs enter path lookup.
+        hive_paths: Selected live view's hive roots, in search order.
+
+    Returns:
+        Present or uninspectable IDs to exclude from archive lookup, including
+        children that a later ancestor deletion removes. No subtree is walked.
+    """
+    return {
+        tid for tid in ticket_ids if is_valid_ticket_id(tid)
+        and any(_live_or_unreadable_target(tid, path) for path in hive_paths)
+    }
+
+
+def _update_batch_target(
+    ticket_id: str, hive_name: str, ticket_path: Path | None, hive_path: Path | None,
+    status: str | None, priority: Any, add_tags: list[str] | None, remove_tags: list[str] | None,
+) -> None:
+    """Read, validate and update one batch target within the per-ID error boundary.
+
+    Args:
+        ticket_id: Strict ticket ID to update.
+        hive_name: Resolved registered hive name.
+        ticket_path: Previously resolved live path, or None for a named hive.
+        hive_path: Named hive root, used only when ticket_path is None.
+        status: Replacement status, None to clear, or unchanged sentinel.
+        priority: Validated replacement priority, None to clear, or unchanged.
+        add_tags: Tags to add.
+        remove_tags: Tags to remove after additions.
+
+    Returns:
+        None after a successful write and cache eviction.
+
+    Raises:
+        ValueError: Named target is missing or status validation fails.
+        Exception: Read/write failures; the batch caller records them as failed.
+    """
+    if ticket_path is None:
+        if hive_path is None or not compute_ticket_path(ticket_id, hive_path).exists():
+            raise ValueError(f"Ticket does not exist: {ticket_id}")
+        ticket_path = get_ticket_path(ticket_id, ticket_type_from_prefix(ticket_id), hive_name)
+    ticket = read_ticket(ticket_id, file_path=ticket_path)
+    if status is not _UNSET and status is not None:
+        _validate_status_value(status, hive_name)
+    if status is not _UNSET:
+        ticket.status = status
+    if priority != _UNSET:
+        ticket.priority = priority
+    _apply_tag_ops(ticket, add_tags, remove_tags)
+    frontmatter_data = asdict(ticket)
+    frontmatter_data.pop("body", None)
+    write_ticket_file(
+        ticket_id=ticket_id, ticket_type=ticket.type, frontmatter_data=frontmatter_data,
+        body=ticket.body or "", hive_name=hive_name, file_path=ticket_path,
+    )
+    cache.evict(ticket_id)
+    logger.info(f"Successfully updated ticket: {ticket_id}")
+
+
 async def _update_ticket_batch(
     ticket_ids_raw: list[str],
     status: str | None | Literal["__UNSET__"],
@@ -689,8 +858,35 @@ async def _update_ticket_batch(
     down_dependencies: list[str] | None,
     hive_name: str | None,
     priority: Any = _UNSET,
+    resolved_root: Path | None = None,
 ) -> dict[str, Any]:
-    """Batch-update multiple tickets with status, priority, add_tags, and remove_tags."""
+    """Batch-update tickets after request-wide validation, preserving miss slots.
+
+    Args:
+        ticket_ids_raw: Target IDs; duplicate IDs are processed once.
+        status: Replacement status or the unchanged sentinel.
+        add_tags: Tags to add after reading each live ticket.
+        remove_tags: Tags to remove after additions.
+        title: Rejected when supplied for a nonempty batch.
+        body: Rejected when supplied for a nonempty batch.
+        reference_materials: Rejected when supplied for a nonempty batch.
+        tags: Rejected when supplied for a nonempty batch.
+        up_dependencies: Rejected when supplied for a nonempty batch.
+        down_dependencies: Rejected when supplied for a nonempty batch.
+        hive_name: Optional registered hive restricting live and archive search.
+        priority: Validated replacement priority, None to clear, or unchanged.
+        resolved_root: Caller root for archive selection, with context fallback.
+
+    Returns:
+        Existing updated/not_found/failed lists or request-wide error. Initially
+        absent Report Slot IDs can add nonempty archive_hints. Only hinted
+        named-hive failed reasons equal to 'malformed ticket ID' are replaced.
+        Live validation/read/write failures never cause archive lookup.
+
+    Raises:
+        ValueError: Configuration loading fails before per-ticket processing.
+        OSError: Initial no-hive live lookup fails; per-ticket errors stay failed.
+    """
     if not ticket_ids_raw:
         return {"status": "success", "updated": [], "not_found": [], "failed": []}
 
@@ -717,8 +913,10 @@ async def _update_ticket_batch(
     # Build path map once if hive_name not provided (avoids per-ticket walks)
     if not hive_name:
         path_map = build_ticket_path_map(valid_ids)
+        initially_live = set(path_map)
     else:
         path_map = None
+        initially_live = _snapshot_live_targets(ticket_ids, [Path(config.hives[hive_name].path)])
 
     for tid in ticket_ids:
         if tid not in valid_ids:
@@ -731,6 +929,7 @@ async def _update_ticket_batch(
         # Resolve hive for this ticket
         if hive_name:
             resolved_hive = hive_name
+            ticket_path = None
         else:
             if tid not in path_map:
                 not_found.append(tid)
@@ -738,56 +937,57 @@ async def _update_ticket_batch(
             resolved_hive, ticket_path = path_map[tid]
 
         try:
-            # Read existing ticket (use cached path when available)
-            if hive_name:
-                ticket_type = ticket_type_from_prefix(tid)
-                _batch_hp = Path(config.hives[resolved_hive].path)
-                if not compute_ticket_path(tid, _batch_hp).exists():
-                    failed.append({"id": tid, "reason": f"Ticket does not exist: {tid}"})
-                    continue
-                ticket_path = get_ticket_path(tid, ticket_type, resolved_hive)
-
-            ticket = read_ticket(tid, file_path=ticket_path)
-
-            # Validate status against configured status_values
-            if status is not _UNSET and status is not None:
-                try:
-                    _validate_status_value(status, resolved_hive)
-                except ValueError as e:
-                    failed.append({"id": tid, "reason": str(e)})
-                    continue
-
-            # Apply status
-            if status is not _UNSET:
-                ticket.status = status  # type: ignore[assignment]
-
-            # Apply priority (already validated; None clears it)
-            if priority != _UNSET:
-                ticket.priority = priority
-
-            # Apply add_tags / remove_tags
-            _apply_tag_ops(ticket, add_tags, remove_tags)
-
-            # Write updated ticket
-            frontmatter_data = asdict(ticket)
-            frontmatter_data.pop("body", None)
-            write_ticket_file(
-                ticket_id=tid,
-                ticket_type=ticket.type,
-                frontmatter_data=frontmatter_data,
-                body=ticket.body or "",
-                hive_name=resolved_hive,
-                file_path=ticket_path,
+            _update_batch_target(
+                tid, resolved_hive, ticket_path, Path(config.hives[hive_name].path) if hive_name else None,
+                status, priority, add_tags, remove_tags,
             )
-            cache.evict(tid)
-            logger.info(f"Successfully updated ticket: {tid}")
             updated.append(tid)
 
         except Exception as e:
             logger.error(f"Failed to update ticket {tid}: {e}")
             failed.append({"id": tid, "reason": str(e)})
 
-    return {"status": "success", "updated": updated, "not_found": not_found, "failed": failed}
+    result = {"status": "success", "updated": updated, "not_found": not_found, "failed": failed}
+    report_ids = set(not_found) | {failure["id"] for failure in failed}
+    unresolved = [tid for tid in ticket_ids if tid in report_ids and tid not in initially_live]
+    await _add_write_archive_hints(result, unresolved, hive_name, resolved_root)
+    messages = {hint["id"]: hint["message"] for hint in result.get("archive_hints", [])}
+    for failure in failed:
+        if failure["id"] in messages and failure["reason"] == "malformed ticket ID":
+            failure["reason"] = messages[failure["id"]]
+    return result
+
+
+def _update_reference_materials_error(reference_materials: list[dict], hive_name: str) -> dict[str, Any] | None:
+    """Preserve the live update's resolver allowlist validation at shallow nesting.
+
+    Args:
+        reference_materials: Supplied non-null reference entries.
+        hive_name: Resolved live hive, whose allowlist applies.
+
+    Returns:
+        The existing resolver_not_allowed error for the first disallowed dict
+        entry, otherwise None; non-dict entries retain their previous treatment.
+
+    Raises:
+        ValueError: Current configuration cannot be loaded.
+    """
+    config = load_bees_config()
+    if not config or hive_name not in config.hives:
+        return None
+    allowed = config.hives[hive_name].allowed_resolvers
+    if allowed is None:
+        return None
+    for entry in reference_materials:
+        if not isinstance(entry, dict):
+            continue
+        resolver_name = entry.get("resolver", "default")
+        if resolver_name not in allowed:
+            return {
+                "status": "error", "error_type": "resolver_not_allowed",
+                "message": f"Resolver '{resolver_name}' is not in the allowed list for hive '{hive_name}': {allowed}",
+            }
+    return None
 
 
 async def _update_ticket_single(
@@ -809,8 +1009,31 @@ async def _update_ticket_single(
 ) -> dict[str, Any]:
     """Update a single ticket with any combination of fields.
 
-    ``unescape_body`` expands literal ``\\n`` / ``\\t`` sequences in ``body``
-    when True (inline body); pass False to store a file-sourced body verbatim.
+    Args:
+        ticket_id: Target ID as supplied; only strict IDs enter live lookup.
+        title: Replacement title, or the unchanged sentinel.
+        body: Replacement body, or the unchanged sentinel.
+        up_dependencies: Replacement blocking dependencies, or unchanged.
+        down_dependencies: Replacement dependent IDs, or unchanged.
+        tags: Replacement tags, or unchanged.
+        add_tags: Tags to add after replacement.
+        remove_tags: Tags to remove after additions.
+        status: Replacement status, or unchanged.
+        reference_materials: Replacement references, or unchanged.
+        hive_name: Optional registered hive restricting the search.
+        resolved_root: Caller root for archive selection, with context fallback.
+        unescape_body: Expand literal ``\\n`` / ``\\t`` when True; False stores
+            file-sourced text verbatim.
+        priority: Validated replacement priority, None to clear, or unchanged.
+
+    Returns:
+        Existing updated/not_found/failed success shape or structured error.
+        Only initial ticket_not_found errors can gain nonempty archive_hints;
+        their message is unchanged. A later live read failure gets no lookup.
+
+    Raises:
+        ValueError: Configuration or uncaught field/dependency validation fails.
+        OSError: Live path discovery or a ticket write fails outside read handling.
     """
     # Resolve hive and validate ticket existence with a single config load.
     ticket_type = ticket_type_from_prefix(ticket_id)
@@ -819,26 +1042,22 @@ async def _update_ticket_single(
         if not _upd_config or hive_name not in _upd_config.hives:
             return hive_not_found_error(f"Hive '{hive_name}' not found in configuration")
         if not is_valid_ticket_id(ticket_id):
-            return {
-                "status": "error",
-                "error_type": "ticket_not_found",
-                "message": f"Ticket not found in any configured hive: {ticket_id}",
-            }
+            return await _missing_write_target(
+                ticket_id, f"Ticket not found in any configured hive: {ticket_id}", hive_name, resolved_root,
+            )
         resolved_hive = hive_name
         _upd_hp = Path(_upd_config.hives[resolved_hive].path)
         if not compute_ticket_path(ticket_id, _upd_hp).exists():
             error_msg = f"Ticket does not exist: {ticket_id}"
             logger.error(error_msg)
-            return {"status": "error", "error_type": "ticket_not_found", "message": error_msg}
+            return await _missing_write_target(ticket_id, error_msg, hive_name, resolved_root)
     else:
         # find_hive_for_ticket already verifies existence via compute_ticket_path
-        resolved_hive = find_hive_for_ticket(ticket_id)
+        resolved_hive = _find_live_write_hive(ticket_id)
         if not resolved_hive:
-            return {
-                "status": "error",
-                "error_type": "ticket_not_found",
-                "message": f"Ticket not found in any configured hive: {ticket_id}",
-            }
+            return await _missing_write_target(
+                ticket_id, f"Ticket not found in any configured hive: {ticket_id}", hive_name, resolved_root,
+            )
 
     # Read existing ticket
     ticket_path = get_ticket_path(ticket_id, ticket_type, resolved_hive)
@@ -915,22 +1134,8 @@ async def _update_ticket_single(
         ticket.priority = priority
 
     if reference_materials is not _UNSET and reference_materials is not None:
-        _rm_config = load_bees_config()
-        if _rm_config and resolved_hive in _rm_config.hives:
-            hive_allowed = _rm_config.hives[resolved_hive].allowed_resolvers
-            if hive_allowed is not None:
-                for entry in reference_materials:
-                    if isinstance(entry, dict):
-                        resolver_name = entry.get("resolver", "default")
-                        if resolver_name not in hive_allowed:
-                            return {
-                                "status": "error",
-                                "error_type": "resolver_not_allowed",
-                                "message": (
-                                    f"Resolver '{resolver_name}' is not in the allowed list for "
-                                    f"hive '{resolved_hive}': {hive_allowed}"
-                                ),
-                            }
+        if error := _update_reference_materials_error(reference_materials, resolved_hive):
+            return error
 
     if reference_materials is not _UNSET:
         ticket.reference_materials = reference_materials
@@ -1013,7 +1218,7 @@ async def _append_ticket_body(
     ticket_id: str,
     chunk: str,
     hive_name: str | None = None,
-    resolved_root: Path | None = None,  # noqa: ARG001 - accepted for adapter symmetry with _update_ticket_single
+    resolved_root: Path | None = None,
     *,
     unescape_chunk: bool = True,
 ) -> dict[str, Any]:
@@ -1032,6 +1237,13 @@ async def _append_ticket_body(
     Never creates a new ticket, never modifies any field other than ``body``,
     and never touches bidirectional relationships.
 
+    Args:
+        ticket_id: Target ID; only strict IDs enter live path lookup.
+        chunk: Text to append exactly after optional escape expansion.
+        hive_name: Optional registered hive restricting live and archive search.
+        resolved_root: Caller root for archive selection, with context fallback.
+        unescape_chunk: Expand inline escapes when True; False stores verbatim.
+
     Return shape:
       - Success: ``{"status": "success", "appended": [ticket_id],
         "not_found": [], "failed": []}``
@@ -1046,6 +1258,14 @@ async def _append_ticket_body(
         ``_update_ticket_single``, which lets write exceptions propagate.
         See SR-7.5: a single failing chunk in a long append loop must
         return a structured error rather than crash the caller.
+
+      Initial target misses may also carry nonempty ``archive_hints`` while
+      retaining their message, even for an empty chunk. Later live read/write
+      failures never trigger archive lookup.
+
+    Raises:
+        ValueError: Configuration loading/selection fails.
+        OSError: Initial live path discovery fails outside read/write handling.
     """
     ticket_type = ticket_type_from_prefix(ticket_id)
 
@@ -1055,29 +1275,21 @@ async def _append_ticket_body(
         if not _app_config or hive_name not in _app_config.hives:
             return hive_not_found_error(f"Hive '{hive_name}' not found in configuration")
         if not is_valid_ticket_id(ticket_id):
-            return {
-                "status": "error",
-                "error_type": "ticket_not_found",
-                "message": f"Ticket not found in any configured hive: {ticket_id}",
-            }
+            return await _missing_write_target(
+                ticket_id, f"Ticket not found in any configured hive: {ticket_id}", hive_name, resolved_root,
+            )
         resolved_hive = hive_name
         _app_hp = Path(_app_config.hives[resolved_hive].path)
         if not compute_ticket_path(ticket_id, _app_hp).exists():
             error_msg = f"Ticket does not exist: {ticket_id}"
             logger.error(error_msg)
-            return {
-                "status": "error",
-                "error_type": "ticket_not_found",
-                "message": error_msg,
-            }
+            return await _missing_write_target(ticket_id, error_msg, hive_name, resolved_root)
     else:
-        resolved_hive = find_hive_for_ticket(ticket_id)
+        resolved_hive = _find_live_write_hive(ticket_id)
         if not resolved_hive:
-            return {
-                "status": "error",
-                "error_type": "ticket_not_found",
-                "message": f"Ticket not found in any configured hive: {ticket_id}",
-            }
+            return await _missing_write_target(
+                ticket_id, f"Ticket not found in any configured hive: {ticket_id}", hive_name, resolved_root,
+            )
 
     # SR-2.5: Empty-chunk is a success no-op. Skip the read, the write, and
     # the cache eviction entirely so the file on disk (including its mtime)
@@ -1181,7 +1393,7 @@ async def _update_ticket(
     **Batch update** (``ticket_ids`` is a ``list[str]``):
         Updates multiple tickets applying status, priority, add_tags, and remove_tags to each.
         Non-batchable fields (``title``, ``body``, ``reference_materials``, ``tags``,
-        ``up_dependencies``, ``down_dependencies``) raise ``ValueError`` if set.
+        ``up_dependencies``, ``down_dependencies``) return ``invalid_field`` if set.
         Returns ``{"status": "success", "updated": [...], "not_found": [...], "failed": [...]}``.
         An empty list returns success immediately with all arrays empty.
 
@@ -1206,10 +1418,15 @@ async def _update_ticket(
             stored verbatim. Only meaningful in single mode (batch mode rejects ``body``).
 
     Returns:
-        dict: ``{"status": "success", "updated": [...], "not_found": [...], "failed": [...]}``
+        dict: ``{"status": "success", "updated": [...], "not_found": [...], "failed": [...]}``,
+        or the existing single/request-wide error shape. Initially unresolved
+        targets may add nonempty ``archive_hints``. Only a hinted batch's
+        named-hive ``malformed ticket ID`` failed reason is replaced; request-wide
+        failures and live-ticket validation/read/write errors get no lookup.
 
     Raises:
-        ValueError: If non-batchable fields used in batch mode, or validation fails
+        ValueError: Configuration loading or uncaught single-ticket validation fails.
+        OSError: Uncaught live lookup or single-ticket write failure.
 
     Note:
         When updating dependencies, the change is automatically reflected
@@ -1237,6 +1454,7 @@ async def _update_ticket(
             up_dependencies=up_dependencies,
             down_dependencies=down_dependencies,
             hive_name=hive_name,
+            resolved_root=resolved_root,
         )
     return await _update_ticket_single(
         ticket_id=ticket_ids,
@@ -1462,6 +1680,85 @@ def _delete_one_core(
     return root_ticket_type
 
 
+def _validate_single_delete_id(ticket_id: str) -> None:
+    """Keep single-delete miss errors without building paths from non-ticket IDs.
+
+    Args:
+        ticket_id: Target ID as supplied, before live path lookup.
+
+    Returns:
+        None for a strict ticket ID.
+
+    Raises:
+        ValueError: The existing deterministic-path error for dotless or
+            nonnumeric prefixes, or 'Ticket does not exist' for other misses.
+    """
+    if is_valid_ticket_id(ticket_id):
+        return
+    if "." not in ticket_id:
+        raise ValueError(f"Malformed ticket ID (no dot separator): {ticket_id!r}")
+    prefix = ticket_id.partition(".")[0]
+    if prefix != "b":
+        int(prefix[1:])  # Preserve compute_ticket_path's malformed-prefix error.
+    raise ValueError(f"Ticket does not exist: {ticket_id}")
+
+
+async def _delete_ticket_single(
+    ticket_id: str, hive_name: str | None, resolved_root: Path | None,
+) -> dict[str, Any]:
+    """Delete one string target after the entry point's schema check.
+
+    Args:
+        ticket_id: Single target ID as supplied.
+        hive_name: Optional registered hive restricting live and archive search.
+        resolved_root: Original caller root, with request-context fallback.
+
+    Returns:
+        Existing single success, hive_not_found, ticket_not_found or delete_failed
+        answer. Only an initial miss may add nonempty archive_hints; only a hinted
+        named-hive bare GUID replaces its malformed delete_failed message.
+
+    Raises:
+        ValueError: Configuration loading fails outside delete error handling.
+        OSError: Uncaught initial live lookup or deletion failure.
+    """
+    if hive_name:
+        resolved_hive = hive_name
+        config = load_bees_config()
+        if not config or resolved_hive not in config.hives:
+            error = hive_not_found_error(f"Hive '{resolved_hive}' not found in configuration")
+            logger.error(error["message"])
+            return error
+    else:
+        resolved_hive = _find_live_write_hive(ticket_id)
+        if not resolved_hive:
+            error_msg = f"Ticket not found in any configured hive: {ticket_id}"
+            logger.error(error_msg)
+            return await _missing_write_target(ticket_id, error_msg, hive_name, resolved_root)
+        config = load_bees_config()
+
+    hive_path = Path(config.hives[resolved_hive].path) if config else None
+    delete_with_dependencies = load_global_config().get("delete_with_dependencies", False)
+    initially_live = (
+        _snapshot_live_targets([ticket_id], [hive_path] if hive_path else []) if hive_name else {ticket_id}
+    )
+    try:
+        _validate_single_delete_id(ticket_id)
+        root_ticket_type = _delete_one_core(ticket_id, resolved_hive, hive_path, delete_with_dependencies)
+    except ValueError as e:
+        result = {"status": "error", "error_type": "delete_failed", "message": str(e)}
+        if ticket_id not in initially_live:
+            await _add_write_archive_hints(result, [ticket_id], hive_name, resolved_root)
+        if classify_archive_id(ticket_id) == "guid" and result.get("archive_hints"):
+            result["message"] = result["archive_hints"][0]["message"]
+        return result
+
+    return {
+        "status": "success", "ticket_id": ticket_id, "ticket_type": root_ticket_type,
+        "message": f"Successfully deleted ticket {ticket_id}",
+    }
+
+
 @queen_write_scope(hive_param="hive_name", ticket_param="ticket_ids", batch_result_key="deleted")
 async def _delete_ticket(
     ticket_ids: str | list[str],
@@ -1498,10 +1795,16 @@ async def _delete_ticket(
             dict with ``status``, ``ticket_id``, ``ticket_type``, and ``message`` keys.
         Bulk mode (list input):
             dict with ``status``, ``deleted``, ``not_found``, and ``failed`` keys.
+        Initial target misses may add nonempty ``archive_hints``. Bulk hints
+        apply only to not_found IDs absent before any deletion, in original
+        input order; a child removed by an ancestor never gets a hint. Single
+        errors keep their types/messages except the hinted named-hive bare-GUID
+        malformed message, which becomes the shared archive message.
 
     Raises:
-        ValueError: If a ticket doesn't exist, the hive is invalid, or a
-            read/delete error occurs.
+        ValueError: Configuration loading or uncaught parent-cleanup error.
+        OSError: Uncaught live lookup, single deletion or parent-cleanup failure.
+            Missing targets and caught operation failures retain structured errors.
 
     Note:
         When a ticket is deleted:
@@ -1516,39 +1819,7 @@ async def _delete_ticket(
         return schema_error
     # ── Routing: str → single-delete, list → bulk-delete ────
     if isinstance(ticket_ids, str):
-        ticket_id = ticket_ids
-
-        # Resolve hive_name: use provided value or scan all hives
-        if hive_name:
-            resolved_hive = hive_name
-            config = load_bees_config()
-            if not config or resolved_hive not in config.hives:
-                error = hive_not_found_error(f"Hive '{resolved_hive}' not found in configuration")
-                logger.error(error["message"])
-                return error
-        else:
-            resolved_hive = find_hive_for_ticket(ticket_id)
-            if not resolved_hive:
-                error_msg = f"Ticket not found in any configured hive: {ticket_id}"
-                logger.error(error_msg)
-                return {"status": "error", "error_type": "ticket_not_found", "message": error_msg}
-            config = load_bees_config()
-
-        hive_path = Path(config.hives[resolved_hive].path) if config else None
-        delete_with_dependencies = load_global_config().get("delete_with_dependencies", False)
-        try:
-            root_ticket_type = _delete_one_core(
-                ticket_id, resolved_hive, hive_path, delete_with_dependencies
-            )
-        except ValueError as e:
-            return {"status": "error", "error_type": "delete_failed", "message": str(e)}
-
-        return {
-            "status": "success",
-            "ticket_id": ticket_id,
-            "ticket_type": root_ticket_type,
-            "message": f"Successfully deleted ticket {ticket_id}",
-        }
+        return await _delete_ticket_single(ticket_ids, hive_name, resolved_root)
 
     # ── Bulk-delete path (ticket_ids is list[str]) ───────────────
     if not ticket_ids:
@@ -1565,6 +1836,9 @@ async def _delete_ticket(
     # children encountered afterwards land in not_found rather than failed.
     sorted_ids = sorted(ticket_ids, key=_bulk_tier_sort_key)
     delete_with_dependencies = load_global_config().get("delete_with_dependencies", False)
+    hives = config.hives if config else {}
+    hive_paths = [Path(hives[hive_name].path)] if hive_name else [Path(hive.path) for hive in hives.values()]
+    initially_live = _snapshot_live_targets(ticket_ids, hive_paths)
 
     deleted: list[str] = []
     not_found: list[str] = []
@@ -1636,7 +1910,10 @@ async def _delete_ticket(
         cache.evict(pid)
         logger.info(f"Batch removed {child_ids} from parent {pid} children array")
 
-    return {"status": "success", "deleted": deleted, "not_found": not_found, "failed": failed}
+    result = {"status": "success", "deleted": deleted, "not_found": not_found, "failed": failed}
+    unresolved = set(not_found) - initially_live
+    archive_targets = [tid for tid in ticket_ids if tid in unresolved]
+    return await _add_write_archive_hints(result, archive_targets, hive_name, resolved_root)
 
 
 def _apply_show_ticket_archive_hints(result: dict[str, Any], archive_hints: list[ArchiveHint]) -> None:

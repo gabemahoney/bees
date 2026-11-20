@@ -1,14 +1,14 @@
 """show-ticket archive wiring through the CLI and actual MCP tool function.
 
 Covers transport parity, existing report slots/live payloads, selected scopes,
-explicit unresolved targets and the asynchronous lookup budget. Matching and
-cache isolation belong to test_archive_hints.py; Undertaker runs in Docker CI.
+explicit unresolved targets and the asynchronous lookup budget.
+Builders/assertions come from tests.archive_helpers. Matching and cache isolation
+belong to test_archive_hints.py; Undertaker runs in Docker CI.
 """
 
 import asyncio
 import json
 import threading
-from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -19,42 +19,9 @@ from src.config import load_bees_config
 from src.constants import GUID_LENGTH
 from src.mcp_server import show_ticket
 from src.repo_context import get_repo_root
+from tests.archive_helpers import assert_hint, cemetery_snapshot, write_archive, write_live
 from tests.conftest import write_multi_scope_config, write_queen_repos_config
-from tests.helpers import break_config_with_trailing_comma, tree_snapshot, write_ticket_file
-
-
-def write_archive(hive, ticket_id, guid, parent=None):
-    """Build a renamed archive file, optionally inside an archived bee directory."""
-    tier = ticket_id.split(".")[0]
-    directory = hive / "cemetery"
-    if parent:
-        directory /= parent
-    path = write_ticket_file(
-        directory, ticket_id, guid=guid, type="bee" if tier == "b" else tier,
-        title="ARCHIVE_TITLE_SENTINEL", body="ARCHIVE_BODY_SENTINEL",
-        tags=["ARCHIVE_TAG_SENTINEL"],
-    )
-    long_id = f"{tier}.{guid}"
-    path = path.rename(path.with_name(f"{long_id}.md"))
-    return path.parent.rename(path.parent.with_name(long_id)) / path.name
-
-
-def write_live(hive, ticket_id="b.xyz"):
-    return write_ticket_file(
-        hive, ticket_id, title="Live title", body="Live body", priority=2,
-        guid=ticket_id[2:].ljust(GUID_LENGTH, "s"),
-    )
-
-
-def cemetery_snapshot(hives):
-    """Include file locations, bytes and nanosecond mtimes, including hidden files."""
-    snapshots = {}
-    for hive in hives:
-        root = hive / "cemetery"
-        tree = tree_snapshot(root)
-        mtimes = {name: (root / name).stat().st_mtime_ns for name, data in tree.items() if data is not None}
-        snapshots[str(root)] = (tree, mtimes)
-    return snapshots
+from tests.helpers import break_config_with_trailing_comma, write_ticket_file
 
 
 @pytest.fixture
@@ -86,20 +53,6 @@ def show_both(cli_runner):
             assert marker not in json.dumps(cli)
         return cli
     return run
-
-
-def assert_hint(hint, target, matches):
-    assert set(hint) == {"id", "message", "matches"}
-    assert hint["id"] == target
-    assert hint["matches"] == [{"hive": name, "path": str(path)} for name, path in matches]
-    message = hint["message"].lower()
-    assert target in hint["message"]
-    assert "archived" in message and "open" in message and "directly" in message
-    assert "does not read" in message
-    for match in hint["matches"]:
-        assert set(match) == {"hive", "path"}
-        assert match["hive"] in hint["message"] and match["path"] in hint["message"]
-        assert Path(match["path"]).is_absolute() and Path(match["path"]).is_file()
 
 
 def assert_live(ticket, ticket_id="b.xyz"):

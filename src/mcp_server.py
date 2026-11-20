@@ -393,7 +393,9 @@ async def update_ticket(
     """Update one or more existing tickets.
 
     Supports single update (ticket_ids as str) or batch update (ticket_ids as list[str]).
-    Batch mode only allows status, priority, add_tags, and remove_tags — other fields raise ValueError.
+    Batch mode only allows status, priority, add_tags, and remove_tags — other fields return invalid_field.
+
+    An archived ticket's ID gets an `archive_hints` entry with its hive and file path.
 
     For bodies longer than 10000 characters, update the ticket with a short
     stub body and then loop `append_ticket_body` to add the rest in chunks
@@ -487,8 +489,10 @@ async def append_ticket_body(
     is preserved exactly as submitted from a single caller: chunks are
     concatenated to the end of the current body in the order you invoke
     this tool, with no separator, no newline, and no framing injected by
-    the server. Empty ``chunk`` is a valid no-op success and is therefore
-    safe inside idempotent retry loops.
+    the server. Empty ``chunk`` is a valid no-op success for an existing live
+    ticket; archived targets remain missing.
+
+    An archived ticket's ID gets an `archive_hints` entry with its hive and file path.
 
     Workflow: call `create_ticket` (or `update_ticket`) first, then loop
     `append_ticket_body` to add the rest. Only the `body` field is touched;
@@ -544,6 +548,8 @@ async def delete_ticket(
 
     Dependency cleanup is controlled by the global config key
     ``delete_with_dependencies`` (boolean, default False).
+
+    An archived ticket's ID gets an `archive_hints` entry with its hive and file path.
 
     Args:
         ticket_ids: Ticket ID to delete, or list of IDs for bulk delete.

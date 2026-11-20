@@ -1037,7 +1037,8 @@ def build_parser():
         help="Update an existing ticket",
         description=(
             "Update an existing ticket's fields. Only provided flags are changed; omitted flags\n"
-            "are left as-is. Pass null to JSON fields to clear them (e.g. --tags null)."
+            "are left as-is. Pass null to JSON fields to clear them (e.g. --tags null).\n"
+            "An archived ticket's ID gets an archive_hints entry with its hive and file path."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -1062,7 +1063,10 @@ def build_parser():
     p_delete = subparsers.add_parser(
         "delete-ticket",
         help="Delete one or more tickets",
-        description="Delete one or more tickets. Deletion cascades — all child tickets are deleted too.",
+        description=(
+            "Delete one or more tickets. Deletion cascades — all child tickets are deleted too. "
+            "An archived ticket's ID gets an archive_hints entry with its hive and file path."
+        ),
     )
     p_delete.add_argument("--ids", required=True, nargs="+", metavar="ID", help="One or more ticket IDs (e.g. b.amx t1.nha)")  # noqa: E501
     p_delete.add_argument("--hive", default=None, help="Hive name for faster lookup (optional)")
@@ -1078,7 +1082,9 @@ def build_parser():
             "full body would exceed 10000 characters on create-ticket / update-ticket:\n"
             "create the ticket with the first 10000-character chunk, then call\n"
             "append-ticket-body repeatedly with subsequent chunks of up to 10000 characters\n"
-            "each. Empty chunks are accepted as no-ops."
+            "each. Empty chunks are accepted as no-ops for existing live tickets; archived\n"
+            "targets remain missing. An archived ticket's ID gets an archive_hints entry\n"
+            "with its hive and file path."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

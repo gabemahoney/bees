@@ -591,8 +591,19 @@ Parameters:
 
 **Priority behavior**: unchanged when `priority` is not passed; an integer sets it; null clears it (the key is removed from the file). A value that is not an integer or null is rejected with `invalid_priority` before any write or relationship sync. In batch mode an invalid value rejects the whole call and no ticket is written.
 
-Returns (single): `{status: "success", ticket_id}`
-Returns (batch): `{status: "success", updated: [...]}`
+Returns (single and batch success): `{status: "success", updated: [...], not_found: [...], failed: [...]}`. The CLI uses single mode for one ID and batch mode for two or more; MCP uses single mode for a string and batch mode for a list, even a one-item list.
+
+An initially unresolved target that matches an archived bee or child adds optional top-level `archive_hints`, including on an error response. Its fields follow §8.2: one entry per distinct matched input `id` in first-input order, a `message` directing the caller to open the files, and `matches` giving every registered `hive` name and absolute file `path`, in hive search order then path order. Original ticket IDs, Long-Form IDs and bare GUIDs are supported, including skipped archive renames. No match means no `archive_hints` key.
+
+| Update shape | Archived target's existing result | Message |
+|---|---|---|
+| Single, with or without `hive` | `status: error`, `error_type: ticket_not_found` | Original message retained |
+| Batch, without `hive` | ID in `not_found` | Unchanged |
+| Batch, with `hive` | Entry in `failed` | Ticket-ID misses keep `Ticket does not exist: <id>`; only a hinted Long-Form ID or bare GUID's `malformed ticket ID` reason becomes its hint's `message` |
+
+For update-ticket, delete-ticket (§8.4) and append-ticket-body (Appendix E), a named hive restricts archive search to that hive. Otherwise search uses the configuration view in which the command runs. A write queen in its original view also searches accessible foreign hives used by its by-ID lookup, skipping missing or unreadable foreign hives; an active owning-scope view stays narrowed to the owner's merged inherited hives. A queen batch split across scopes combines hints from every group, including error groups, in distinct original target-ID order; one group's answer passes through unchanged.
+
+Only explicit targets absent before any mutation get hints. Relationship IDs, live or reused-live IDs, and live targets whose later operation fails get none; an all-live call performs no archive scan. Unmatched IDs and whole-call failures such as invalid update priority or an unregistered hive retain their answers without hints. Apart from the specified message replacements, hints preserve statuses, CLI exits and all other result entries: update single errors exit 1, while a completed batch retains `status: success` and exits 0 even with missing or failed entries. Archived contents are never returned and archive files remain unchanged; open the reported files directly.
 
 Errors: `ticket_not_found`, `invalid_title` (empty), `invalid_dependency`, `circular_dependency`, `invalid_status`, `invalid_priority`
 
@@ -608,9 +619,19 @@ Behavior:
    - `true`: removes all dependency backlinks in surviving tickets before deletion
 4. **Nested hive guard**: a ticket whose directory holds another hive (a directory with its own `.hive/`, or a registered hive root), or lies inside one, is not deleted and nothing is changed, dependencies included. Single delete returns `delete_failed`; bulk delete lists it in `failed`
 
-Returns: `{status: "success", deleted: [...], not_found: [...], failed: [...]}`
+Returns (CLI, even one ID; MCP list): `{status: "success", deleted: [...], not_found: [...], failed: [...]}`. MCP string success instead returns `status`, `ticket_id`, `ticket_type` and `message`.
 
 Bulk delete is resilient: IDs not found go to `not_found`, errors go to `failed`, remaining IDs continue processing.
+
+Initially unresolved archived bees and children, by ticket ID, Long-Form ID or bare GUID, add optional top-level `archive_hints` with the shape, ordering, searched hives and exclusions in §8.3. Every matching location is reported; the key is absent when none match. No archived contents are returned and no archive files are changed; open the reported files directly.
+
+| Delete shape | Archived target's existing result | Message |
+|---|---|---|
+| CLI or MCP list, with or without `hive` | ID in `not_found` | Unchanged |
+| MCP string, without `hive` | `status: error`, `error_type: ticket_not_found` | Original message retained |
+| MCP string, with `hive` | `status: error`, `error_type: delete_failed` | Ticket-ID and Long-Form-ID misses keep `Ticket does not exist: <id>`; only a hinted bare GUID's `Malformed ticket ID (no dot separator): '<id>'` message becomes its hint's `message` |
+
+The optional hint can therefore accompany an error without changing its error type. Bulk responses retain `status: success` (CLI exit 0), and other entries and outcomes are unchanged. A live child removed earlier with its ancestor stays in `not_found` without a hint, even if an archive has the same ID. Live deletion failures, relationship IDs and whole-call failures receive no hint.
 
 ---
 
@@ -1388,8 +1409,9 @@ The MCP server needs to know which repository the caller is working in, so it ca
 |----------|---------------|-------|
 | `health_check` | — | Returns the server status (`healthy` or `stopped`), `server_running`, `ready`, `name`, and `version` (the installed `bees-md` package version, or `unknown` if its metadata is unavailable) |
 | `create_ticket` | `create-ticket` | |
-| `update_ticket` | `update-ticket` | Optional string fields use a sentinel value to distinguish "not provided" from "set to null" |
-| `delete_ticket` | `delete-ticket` | Accepts single ID or list |
+| `update_ticket` | `update-ticket` | Optional string fields use a sentinel value to distinguish "not provided" from "set to null"; optional `archive_hints` preserves single/batch outcomes (§8.3) |
+| `append_ticket_body` | `append-ticket-body` | Appends to a live ticket's body; missing targets keep `ticket_not_found`, with optional `archive_hints` (Appendix E) |
+| `delete_ticket` | `delete-ticket` | Accepts single ID or list; optional `archive_hints` preserves their distinct outcomes (§8.4) |
 | `show_ticket` | `show-ticket` | Returns `{tickets, not_found, errors}` with optional `archive_hints` for matching archived input IDs (§8.2) |
 | `get_types` | `get-types` | |
 | `set_types` | `set-types` | |
@@ -1668,6 +1690,8 @@ Update one or more existing tickets.
 
 Supports single update (ticket_ids as str) or batch update (ticket_ids as list[str]). Batch mode only allows status, priority, add_tags, and remove_tags — other fields are rejected.
 
+An archived ticket's ID gets an `archive_hints` entry with its hive and file path. The optional top-level list is absent when no target matches an archive. Single misses keep `ticket_not_found`; batch misses stay in `not_found` without `hive`, or `failed` with it. Only a hinted named-hive batch's `malformed ticket ID` reason becomes its hint's message (§8.3); other outcomes and messages remain unchanged.
+
 Args:
 - `ticket_ids`: Ticket ID to update, or list of IDs for batch update.
 - `title`: New title (single mode only).
@@ -1683,12 +1707,29 @@ Args:
 - `reference_materials`: New reference materials data (single mode only). Only supported on bee tickets.
 - `hive`: Optional hive name for faster lookup.
 
+### `append_ticket_body`
+Append a chunk of text to the end of an existing ticket's body.
+
+Call `create_ticket` or `update_ticket` first, then loop `append_ticket_body` to build a longer body. Inline chunks are capped at 10000 Unicode codepoints; file-sourced chunks have no size cap. Exactly one of `chunk` or `chunk_file` must be provided. MCP does not support stdin (`"-"`) for `chunk_file`. Inline chunks expand literal \n and \t; file content is appended verbatim. Chunks follow call order from a single caller, with no separator, newline or framing added. Only the body changes; every frontmatter field is preserved.
+
+An empty chunk is a success no-op for an existing live ticket, leaving its file bytes and modification time unchanged. Success returns `status: success`, `appended: [ticket_id]`, and empty `not_found` and `failed` lists. Missing targets, including archived ones with an empty chunk, keep `status: error`, `error_type: ticket_not_found` and their original message (CLI exit 1); live success exits 0. Other error types include `hive_not_found`, `read_error` and `write_error`.
+
+An archived ticket's ID gets an `archive_hints` entry with its hive and file path. This optional top-level list may accompany `ticket_not_found`; it follows §8.3's fields, ordering, ID forms, hive scope and exclusions, and is omitted when no archive matches. Archive contents are never returned and files remain unchanged; open the reported files directly.
+
+Args:
+- `ticket_id`: The ticket whose body is being appended to.
+- `chunk`: Text to append, possibly empty; at most 10000 characters. Literal \n and \t sequences expand to a newline and tab. Mutually exclusive with chunk_file.
+- `chunk_file`: Path to a UTF-8 file whose contents are appended verbatim, without escape processing or a size cap. Mutually exclusive with chunk.
+- `hive`: Optional hive name for faster lookup.
+
 ### `delete_ticket`
 Delete one or more tickets and their child subtrees.
 
 Supports single delete (ticket_ids as str) or bulk delete (ticket_ids as list[str]). Deletion cascades — all child tickets are deleted along with the root.
 
 Dependency cleanup is controlled by the global config key `delete_with_dependencies` (boolean, default False).
+
+An archived ticket's ID gets an `archive_hints` entry with its hive and file path. The optional top-level list is absent when no target matches an archive. List misses stay in `not_found`; string misses keep `ticket_not_found` without `hive` or `delete_failed` with it. Only a hinted named-hive string bare GUID's malformed-ID message becomes its hint's message (§8.4). A live child removed with its ancestor gets no hint.
 
 Args:
 - `ticket_ids`: Ticket ID to delete, or list of IDs for bulk delete.
@@ -1959,24 +2000,41 @@ commands:
 ### `bees append-ticket-body`
 
 ```
-usage: bees append-ticket-body --ticket-id ID (--chunk TEXT | --chunk-file PATH)
-                               [--hive NAME]
+usage: bees append-ticket-body [-h] --ticket-id ID
+                               (--chunk TEXT | --chunk-file PATH)
+                               [--hive NAME] [--test-config [TEST_CONFIG]]
+                               [--config CONFIG]
 
-Append a chunk to an existing ticket's body. Each call concatenates --chunk onto
-the end of the existing body with no separator. Use this whenever the full body
-would exceed 10000 characters on create-ticket / update-ticket: create the ticket
-with the first 10000-character chunk, then call append-ticket-body repeatedly
-with subsequent chunks of up to 10000 characters each. Empty chunks are accepted
-as no-ops.
+Append a chunk to an existing ticket's body. Each call concatenates --chunk
+onto the end of the existing body with no separator. Use this whenever the
+full body would exceed 10000 characters on create-ticket / update-ticket:
+create the ticket with the first 10000-character chunk, then call
+append-ticket-body repeatedly with subsequent chunks of up to 10000 characters
+each. Empty chunks are accepted as no-ops for existing live tickets; archived
+targets remain missing. An archived ticket's ID gets an archive_hints entry
+with its hive and file path.
 
-  --ticket-id ID        ID of the existing ticket whose body will be appended to
-                        (e.g. b.amx, t1.nha).
+options:
+  -h, --help            show this help message and exit
+  --ticket-id ID        ID of the existing ticket whose body will be appended
+                        to (e.g. b.amx, t1.nha).
   --chunk TEXT          Text to append to the ticket body (required: one of
-                        --chunk or --chunk-file). Must be 10000 characters or
-                        fewer; pass an empty string for a no-op.
+                        --chunk or --chunk-file). Literal \n and \t sequences
+                        are expanded to a newline and tab. Must be 10000
+                        characters or fewer; pass an empty string for a no-op.
+                        To write bodies larger than 10000 characters, call
+                        this subcommand repeatedly with successive chunks.
+                        Alternative: pass --chunk-file PATH when shell
+                        substitution is awkward.
   --chunk-file PATH     Read the chunk text from a UTF-8 file (use '-' for
-                        stdin); same 10000-character per-chunk cap as --chunk.
+                        stdin). Appended verbatim: escape sequences such as \n
+                        are not interpreted. No size cap — use this to append
+                        content larger than 10000 characters in a single call.
+                        Alternative to --chunk for harnesses where shell
+                        substitution / quoting is awkward.
   --hive NAME           Hive name for O(1) ticket lookup (optional).
+  --test-config [TEST_CONFIG]
+  --config CONFIG
 ```
 
 Note: `--chunk` and `--chunk-file` are mutually exclusive (exactly one is required); pass `--chunk-file -` to read the chunk from stdin.
@@ -2042,16 +2100,20 @@ options:
 ### `bees update-ticket`
 
 ```
-usage: bees update-ticket --ids ID [ID ...] [--title TITLE]
+usage: bees update-ticket [-h] --ids ID [ID ...] [--title TITLE]
                           [--body BODY | --body-file PATH] [--status STATUS]
-                          [--priority INT|null]
-                          [--tags JSON] [--up-deps JSON] [--down-deps JSON]
-                          [--reference-materials JSON] [--add-tags JSON] [--remove-tags JSON]
-                          [--hive HIVE]
+                          [--priority INT|null] [--tags JSON] [--up-deps JSON]
+                          [--down-deps JSON] [--reference-materials JSON]
+                          [--add-tags JSON] [--remove-tags JSON] [--hive HIVE]
+                          [--parent PARENT] [--test-config [TEST_CONFIG]]
+                          [--config CONFIG]
 
-Update an existing ticket's fields. Only provided flags are changed; omitted
-flags are left as-is. Pass null to JSON fields to clear them (e.g. --tags null).
+Update an existing ticket's fields. Only provided flags are changed; omitted flags
+are left as-is. Pass null to JSON fields to clear them (e.g. --tags null).
+An archived ticket's ID gets an archive_hints entry with its hive and file path.
 
+options:
+  -h, --help            show this help message and exit
   --ids ID [ID ...]     One or more ticket IDs to update
   --title TITLE         New title
   --body BODY           New body (markdown). Literal \n and \t sequences are
@@ -2067,16 +2129,26 @@ flags are left as-is. Pass null to JSON fields to clear them (e.g. --tags null).
                         interpreted. No size cap — use this to write bodies
                         larger than 10000 characters without chunking.
   --status STATUS       New status
-  --priority INT|null   New integer priority; may be zero or negative (e.g. --priority -3
-                        or --priority=-3). 'null' clears the priority; omitted leaves it
-                        unchanged. Applies to every ID when several are given with --ids.
-  --tags JSON           Full replacement tag list as JSON array (null to clear)
-  --up-deps JSON        Full replacement list of blocking ticket IDs (null to clear)
-  --down-deps JSON      Full replacement list of dependent ticket IDs (null to clear)
-  --reference-materials JSON  JSON list of reference material dicts. Bee tickets only. (null to clear)
+  --priority INT|null   New integer priority; may be zero or negative (e.g.
+                        --priority -3 or --priority=-3). 'null' clears the
+                        priority; omitted leaves it unchanged. Applies to
+                        every ID when several are given with --ids.
+  --tags JSON           Full replacement tag list as JSON array (null to
+                        clear)
+  --up-deps JSON        Full replacement list of ticket IDs that must be
+                        resolved BEFORE this one (null to clear)
+  --down-deps JSON      Full replacement list of ticket IDs this ticket must
+                        be resolved BEFORE (null to clear)
+  --reference-materials JSON
+                        JSON list of reference material dicts tracking
+                        external resources. Bee tickets only. (null to clear)
   --add-tags JSON       JSON array of tags to add
   --remove-tags JSON    JSON array of tags to remove
   --hive HIVE           Hive name for faster lookup (optional)
+  --parent PARENT       Not supported: parent is immutable after ticket
+                        creation
+  --test-config [TEST_CONFIG]
+  --config CONFIG
 ```
 
 Note: `--body` and `--body-file` are mutually exclusive; pass `--body-file -` to read the body from stdin.
@@ -2084,12 +2156,19 @@ Note: `--body` and `--body-file` are mutually exclusive; pass `--body-file -` to
 ### `bees delete-ticket`
 
 ```
-usage: bees delete-ticket --ids ID [ID ...] [--hive HIVE]
+usage: bees delete-ticket [-h] --ids ID [ID ...] [--hive HIVE]
+                          [--test-config [TEST_CONFIG]] [--config CONFIG]
 
-Delete one or more tickets. Deletion cascades — all child tickets are deleted too.
+Delete one or more tickets. Deletion cascades — all child tickets are deleted
+too. An archived ticket's ID gets an archive_hints entry with its hive and
+file path.
 
-  --ids ID [ID ...]     One or more ticket IDs
+options:
+  -h, --help            show this help message and exit
+  --ids ID [ID ...]     One or more ticket IDs (e.g. b.amx t1.nha)
   --hive HIVE           Hive name for faster lookup (optional)
+  --test-config [TEST_CONFIG]
+  --config CONFIG
 ```
 
 ### `bees get-types`
