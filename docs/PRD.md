@@ -82,7 +82,7 @@ A scope is a path pattern in the config that maps a repository root (or set of r
 
 ### 2.4 Cemetery
 
-A special directory within each hive (`{hive_root}/cemetery/`) where archived tickets are stored. Cemetery contents are excluded from ALL normal operations — iteration, queries, linting, indexing.
+A special directory within each hive (`{hive_root}/cemetery/`) where archived tickets are stored. Cemetery contents are excluded from ordinary ticket reads and modifications, iteration, queries, linting and indexing. The exception is `show-ticket` (MCP `show_ticket`): a matching archived input ID gets an `archive_hints` entry naming its hive and file path, without returning archived contents. Open the reported file directly.
 
 ---
 
@@ -550,13 +550,19 @@ Returns:
 }
 ```
 
-- Invalid ID format → goes to `errors` as `{"id": "<ID as given>", "reason": "Invalid ticket ID format", "error_type": "invalid_ticket_id"}`; never passed to ticket path lookup
+- Invalid ID format → goes to `errors` as `{"id": "<ID as given>", "reason": "Invalid ticket ID format", "error_type": "invalid_ticket_id"}`; never passed to live ticket path lookup. A matching archived Long-Form ID or bare GUID stays in `errors`, but its `error_type` becomes `archived_ticket` and its `reason` becomes its archive hint's `message`
 - Per-ID errors do not fail the call or prevent other IDs from being reported. Even when every ID is invalid, return `status: success` with empty `tickets` and `not_found` arrays and one `errors` entry per invalid ID (CLI exit 0)
-- Valid ID but no ticket → goes to `not_found`
+- Valid ticket ID but no live ticket → goes to `not_found`, including a matching archived ticket ID
 - Found ticket → fully populated in `tickets` array
 - Found ticket whose file cannot be read or parsed (bad YAML, no `schema_version`, no closing `---`) → goes to `errors` as `{"id", "reason": "Failed to read ticket <id>: ..."}` and is left out of `tickets`; the call still succeeds and the other IDs are reported as usual
 - Reference materials are resolved per-entry using named resolvers (each entry augmented with a `resolved` key)
 - `priority` is always returned for every found ticket: the stored integer, or `null` when the ticket has no priority. A stored value that is not a valid integer (e.g. `"2"`, `true`, `1.5`, hand-edited into the file) is returned as read, not coerced or hidden; the linter flags it
+
+`archive_hints` is an optional top-level list, present only when at least one unresolved input ID matches an archived ticket. Each entry has `id` (the input as given), `message` (the archive locations and instruction to open the files directly), and `matches` (a list of objects with registered `hive` name and absolute file `path`). There is one entry per distinct matched input ID, ordered by first input occurrence; repeated IDs keep their existing response entries. Every matching location is listed, in hive search order and then path order, including multiple files in one hive or matches across hives.
+
+Archived bees and child tickets can match by their original ticket ID, Long-Form ID (tier prefix plus a dot and the 32-character GUID), or bare GUID, including files whose archive rename was skipped. Search uses the same hive collection as live lookup: the caller's matching scopes, or all scopes for a queen caller. Only explicit unresolved input IDs get hints, never IDs mentioned in relationships or references. A live match takes precedence, including a reused ID or a live path whose subsequent read fails; all-live calls do not scan cemeteries.
+
+An archived ticket ID remains in `not_found`; a hinted Long-Form ID or bare GUID remains in `errors` with `archived_ticket` and the same message as its hint. Hints do not change `status: success`, CLI exit 0, or other IDs' results. Unmatched and malformed IDs retain their normal responses; request-wide failures return no hints. No archived frontmatter or body is returned, and archive files remain unchanged. Open the reported files directly to read them.
 
 ### 8.3 Update Ticket
 
@@ -1080,7 +1086,7 @@ Per-hive configuration in `undertaker_schedule`, inside the hive's entry under `
 
 ### 16.3 Archived Ticket Exclusion
 
-Cemetery contents are excluded from all normal operations via positive-match traversal (the filesystem scanner only enters directories matching ticket ID patterns).
+Cemetery contents are excluded from ordinary ticket reads and modifications, queries, linting, indexing and live path resolution via positive-match traversal (the live filesystem scanner only enters directories matching ticket ID patterns). The exception is `show-ticket` (MCP `show_ticket`), which can locate an unresolved archived input ID and return `archive_hints` with its hive and absolute file path (§8.2). It leaves the archived file unchanged and returns no archived frontmatter or body; open the file directly.
 
 ---
 
@@ -1384,7 +1390,7 @@ The MCP server needs to know which repository the caller is working in, so it ca
 | `create_ticket` | `create-ticket` | |
 | `update_ticket` | `update-ticket` | Optional string fields use a sentinel value to distinguish "not provided" from "set to null" |
 | `delete_ticket` | `delete-ticket` | Accepts single ID or list |
-| `show_ticket` | `show-ticket` | Returns `{tickets, not_found, errors}` |
+| `show_ticket` | `show-ticket` | Returns `{tickets, not_found, errors}` with optional `archive_hints` for matching archived input IDs (§8.2) |
 | `get_types` | `get-types` | |
 | `set_types` | `set-types` | |
 | `get_status_values` | `get-status-values` | |
@@ -1468,7 +1474,8 @@ Installs hook entries:
 |------------|------|
 | `ticket_not_found` | Ticket ID doesn't exist |
 | `invalid_ticket_type` | Type not configured for hive |
-| `invalid_ticket_id` | ID format doesn't match regex or path traversal attempt |
+| `invalid_ticket_id` | ID format doesn't match regex or path traversal attempt; show-ticket uses `archived_ticket` instead for a matching archived Long-Form ID or bare GUID |
+| `archived_ticket` | show-ticket's `errors` entry for a hinted archived Long-Form ID or bare GUID; `reason` is its archive hint's `message` (§8.2) |
 | `invalid_title` | Empty or whitespace-only title |
 | `invalid_dependency` | Dependency ticket doesn't exist |
 | `circular_dependency` | Adding dep would create a cycle |
@@ -1689,6 +1696,10 @@ Args:
 
 ### `show_ticket`
 Retrieve one or more tickets by ID.
+
+Every ticket entry includes `priority`: the integer, or null when unset. Invalid-format IDs go to `errors` with `id`, `reason` and `error_type: invalid_ticket_id`, except matching archived Long-Form IDs and bare GUIDs, which stay in `errors` with `error_type: archived_ticket` and the hint message as `reason`; other IDs are still reported. Even an all-invalid call returns `status: success`.
+
+An archived ticket's ID gets an `archive_hints` entry with its hive and file path. The list is absent when no input ID matches an archive; hinted ticket IDs remain in `not_found` (§8.2).
 
 Args:
 - `ticket_ids`: List of ticket IDs to retrieve (e.g., ["b.amx", "b.xyz"]).
@@ -2011,9 +2022,21 @@ Note: `--body` and `--body-file` are mutually exclusive; pass `--body-file -` to
 ### `bees show-ticket`
 
 ```
-usage: bees show-ticket --ids ID [ID ...]
+usage: bees show-ticket [-h] --ids ID [ID ...] [--test-config [TEST_CONFIG]]
+                        [--config CONFIG]
 
+Retrieve one or more tickets. Invalid-format IDs go to errors with id, reason
+and error_type: invalid_ticket_id, except matching archived Long-Form IDs and
+bare GUIDs, which stay in errors with error_type: archived_ticket and the hint
+message as reason; other IDs are still reported. Even an all-invalid call
+returns status: success and exits 0. An archived ticket's ID gets an
+archive_hints entry with its hive and file path.
+
+options:
+  -h, --help            show this help message and exit
   --ids ID [ID ...]     One or more ticket IDs (e.g. b.amx t1.nha)
+  --test-config [TEST_CONFIG]
+  --config CONFIG
 ```
 
 ### `bees update-ticket`

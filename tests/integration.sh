@@ -2139,6 +2139,31 @@ test_undertaker_cemetery_guid_naming() {
     pass_test "Cemetery GUID naming"
 }
 
+test_undertaker_show_archive_hint() {
+    capture_cmd bees show-ticket --ids "$ARCH1"
+    if [ "$CMD_EXIT" -ne 0 ]; then
+        fail_test "Archived ticket hint" "exit $CMD_EXIT: $CMD_OUT"
+    fi
+    assert_no_traceback "$CMD_OUT" "Archived ticket hint"
+    local expected_path="$REPO/tickets/archive_hive/cemetery/b.$ARCH1_GUID/b.$ARCH1_GUID.md"
+    if [ ! -f "$expected_path" ]; then
+        fail_test "Archived ticket hint" "Archived file does not exist: $expected_path"
+    fi
+    local valid
+    valid=$(check_json "$CMD_OUT" "
+        d.get('status') == 'success'
+        and d.get('tickets') == []
+        and d.get('not_found') == ['$ARCH1']
+        and d.get('errors') == []
+        and len(d.get('archive_hints', [])) == 1
+        and d['archive_hints'][0]['id'] == '$ARCH1'
+        and d['archive_hints'][0]['matches'] == [{'hive': 'archive_hive', 'path': '$expected_path'}]
+        and all(term in d['archive_hints'][0]['message']
+                for term in ['$ARCH1', 'archive_hive', '$expected_path', 'archived', 'open', 'directly'])
+    ")
+    assert_eq "$valid" "True" "Archived ticket hint" "Unexpected show-ticket answer: $CMD_OUT"
+}
+
 test_undertaker_excluded_from_queries() {
     capture_cmd bees execute-freeform-query \
         --query-yaml 'stages:
@@ -2188,6 +2213,7 @@ test_undertaker_named_query() {
 run_setup_test test_undertaker_setup
 run_setup_test test_undertaker_yaml_query
 run_test test_undertaker_cemetery_guid_naming
+run_test test_undertaker_show_archive_hint
 run_test test_undertaker_excluded_from_queries
 run_test test_undertaker_named_query
 

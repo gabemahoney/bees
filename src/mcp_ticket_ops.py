@@ -13,6 +13,7 @@ bidirectional relationship sync. Delete operations use a two-phase bottom-up alg
 do not modify relationship fields in surviving tickets.
 """
 
+import asyncio
 import logging
 import os
 import re
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from . import cache
+from .archive_hints import ArchiveHint, lookup_archive_hints
 from .config import (
     _parse_child_tiers_data,
     _serialize_child_tiers,
@@ -38,6 +40,7 @@ from .config import (
     save_global_config,
 )
 from .id_utils import (
+    classify_archive_id,
     is_ticket_id,
     is_valid_ticket_id,
     normalize_hive_name,
@@ -1636,6 +1639,18 @@ async def _delete_ticket(
     return {"status": "success", "deleted": deleted, "not_found": not_found, "failed": failed}
 
 
+def _apply_show_ticket_archive_hints(result: dict[str, Any], archive_hints: list[ArchiveHint]) -> None:
+    """Attach non-empty hints and update invalid-ID errors without moving entries."""
+    if not archive_hints:
+        return
+    result["archive_hints"] = archive_hints
+    hints_by_id = {hint["id"]: hint for hint in archive_hints}
+    for error in result["errors"]:
+        if error.get("error_type") == "invalid_ticket_id" and error["id"] in hints_by_id:
+            error["reason"] = hints_by_id[error["id"]]["message"]
+            error["error_type"] = "archived_ticket"
+
+
 async def _show_ticket(
     ticket_ids: list[str], resolved_root: Path | None = None
 ) -> dict[str, Any]:
@@ -1674,13 +1689,21 @@ async def _show_ticket(
                 "errors": [{"id": "b.xxx", "reason": "reference resolver timed out: ..."}]
             }
 
+        `archive_hints` is added at the top level only when non-empty. Its entries
+        come from `src/archive_hints.py`: {"id": <ID as given>, "message": <string>,
+        "matches": [{"hive": <registered hive name>, "path": <absolute file path>}]}.
+        Archived ticket-ID misses stay in `not_found`.
+
         `not_found` contains IDs of tickets that could not be located.
-        `errors` contains invalid-format IDs as {"id": <ID as given>,
+        `errors` contains unmatched invalid-format IDs as {"id": <ID as given>,
         "reason": "Invalid ticket ID format", "error_type": "invalid_ticket_id"}.
-        These IDs never enter ticket path lookup. Other entries contain only `id`
-        and `reason`: tickets whose file could not be read or parsed (left out of
-        `tickets`), or that failed during reference resolution. Per-ID errors do
-        not fail the call, even when every ID is invalid. Blank IDs go to `not_found`.
+        A hinted Long-Form ID or bare GUID stays in `errors` with `error_type`
+        `archived_ticket` and the hint's `message` as `reason`. These IDs never
+        enter live ticket path lookup. Other entries contain only `id` and
+        `reason`: tickets whose file could not be read or parsed (left out of
+        `tickets`), or that failed during reference resolution. Per-ID errors
+        do not fail the call, even when every ID is invalid. Blank IDs go to
+        `not_found`.
 
     Example:
         >>> _show_ticket(['b.Amx', 'b.Xyz'])
@@ -1721,6 +1744,9 @@ async def _show_ticket(
 
     # Single walk across all hives to resolve paths for every ticket
     hive_collection = _build_queen_hive_collection(resolved_root)
+    if hive_collection is None:
+        config = load_bees_config()
+        hive_collection = list(config.hives.items()) if config and config.hives else []
     path_map = build_ticket_path_map(set(valid_ids), hive_collection=hive_collection)
 
     for ticket_id in valid_ids:
@@ -1774,7 +1800,22 @@ async def _show_ticket(
             logger.error(error_msg)
             errors.append({"id": ticket_id, "reason": error_msg})
 
-    return {"status": "success", "tickets": tickets, "not_found": not_found, "errors": errors}
+    result = {"status": "success", "tickets": tickets, "not_found": not_found, "errors": errors}
+    unresolved_ids = set(not_found)
+    unresolved_ids.update(
+        error["id"] for error in errors if error.get("error_type") == "invalid_ticket_id"
+    )
+    archive_targets = [
+        ticket_id for ticket_id in ticket_ids
+        if ticket_id not in path_map
+        and ticket_id in unresolved_ids
+        and classify_archive_id(ticket_id) != "other"
+    ]
+    if archive_targets:
+        searched_hives = [(name, hive_config.path) for name, hive_config in hive_collection]
+        archive_result = await asyncio.to_thread(lookup_archive_hints, archive_targets, searched_hives)
+        _apply_show_ticket_archive_hints(result, archive_result.archive_hints)
+    return result
 
 
 async def _get_types(

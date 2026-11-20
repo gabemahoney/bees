@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `show-ticket` (MCP `show_ticket`) now adds `archive_hints` for archived ticket IDs,
+  Long-Form IDs and bare GUIDs, naming their hives and file paths for direct file access.
 - Added `docker/Dockerfile.unit` and instructions for running the full unit suite offline through a job scheduler (b.gd4).
 - PRD Appendix F now matches the CLI's `--body` and `--body-file` help for `create-ticket` and `update-ticket` (b.chx).
 - The tree now passes the ruff lint check with no diagnostics (b.6i5).
@@ -13,7 +15,8 @@
   `not_found` without `--hive` or `failed` with `--hive` (b.zgg).
 - The `--body` help for `create-ticket` and `update-ticket` now names `append-ticket-body`'s `--ticket-id` and `--chunk`/`--chunk-file` flags.
 - `show-ticket` (MCP `show_ticket`) now reports each invalid-format ID in `errors`
-  with `id`, `reason: "Invalid ticket ID format"` and `error_type: "invalid_ticket_id"`,
+  with `id`, `reason: "Invalid ticket ID format"` and `error_type: "invalid_ticket_id"`
+  (matching archived Long-Form IDs and bare GUIDs use `archived_ticket` and the hint message instead),
   while still returning valid tickets in the same call. A call containing only
   invalid IDs now returns `status: success` and CLI exit 0 instead of exit 1;
   callers should inspect `errors` for per-ID failures.

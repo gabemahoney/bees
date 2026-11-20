@@ -1022,8 +1022,10 @@ def build_parser():
         help="Retrieve one or more tickets",
         description=(
             "Retrieve one or more tickets. Invalid-format IDs go to errors with id, reason and "
-            "error_type: invalid_ticket_id; other IDs are still reported. Even an all-invalid "
-            "call returns status: success and exits 0."
+            "error_type: invalid_ticket_id, except matching archived Long-Form IDs and bare GUIDs, "
+            "which stay in errors with error_type: archived_ticket and the hint message as reason; "
+            "other IDs are still reported. Even an all-invalid call returns status: success and "
+            "exits 0. An archived ticket's ID gets an archive_hints entry with its hive and file path."
         ),
     )
     p_show.add_argument("--ids", required=True, nargs="+", metavar="ID", help="One or more ticket IDs (e.g. b.amx t1.nha)")  # noqa: E501

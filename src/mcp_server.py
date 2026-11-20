@@ -575,8 +575,11 @@ async def show_ticket(
 
     Every ticket entry includes `priority`: the integer, or null when unset.
     Invalid-format IDs go to `errors` with `id`, `reason` and
-    `error_type: invalid_ticket_id`; other IDs are still reported. Even an
-    all-invalid call returns `status: success`.
+    `error_type: invalid_ticket_id`, except matching archived Long-Form IDs and
+    bare GUIDs, which stay in `errors` with `error_type: archived_ticket` and the
+    hint message as `reason`; other IDs are still reported. Even an all-invalid
+    call returns `status: success`.
+    An archived ticket's ID gets an `archive_hints` entry with its hive and file path.
 
     Args:
         ticket_ids: List of ticket IDs to retrieve (e.g., ["b.amx", "b.xyz"]).

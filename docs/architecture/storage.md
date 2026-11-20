@@ -35,7 +35,7 @@ hive_root/
 - `child_tiers`: (optional) Per-hive tier configuration override
 - `status_values`: (optional) Per-hive status values override — can be a list (override active), `null` (explicit override — use no labels), or absent (inherit from scope/global)
 
-**`/cemetery`**: Archive directory for retired tickets managed by the undertaker. Archived tickets keep their directory layout under `{tier}.{guid}` names (see [Location and File Naming](#location-and-file-naming)). Excluded from all active operations (queries, linting, indexing, path resolution). Not auto-created during colonization.
+**`/cemetery`**: Archive directory for retired tickets managed by the undertaker. Archived tickets keep their directory layout under `{tier}.{guid}` names (see [Location and File Naming](#location-and-file-naming)). Excluded from ordinary ticket reads and modifications, queries, linting, indexing and live path resolution; `show-ticket` can report an archived ID's hive and file path as a hint. Not auto-created during colonization.
 
 **`evicted/`**: Reserved directory for completed/archived tickets (not auto-created during colonization)
 
@@ -79,7 +79,7 @@ Configuration fields are optional. Only fields with hive-level overrides are pre
 
 ### Purpose
 
-The cemetery is an archive for tickets that have been retired by the undertaker. When a ticket reaches the end of its lifecycle, it is moved to the cemetery rather than deleted, preserving a historical record while removing the ticket from all active operations.
+The cemetery is an archive for tickets that have been retired by the undertaker. When a ticket reaches the end of its lifecycle, it is moved to the cemetery rather than deleted, preserving a historical record outside ordinary ticket operations. The `show-ticket` archive hint can locate its file without returning its contents.
 
 ### Location and File Naming
 
@@ -94,7 +94,9 @@ Bee IDs are checked for uniqueness only against the live hive (see [Uniqueness](
 
 ### Exclusion from Active Operations
 
-The cemetery is excluded from all active operations: queries, linting, indexing, and path resolution. Strict traversal excludes it without a blocklist, as a natural consequence of the positive-match approach described in the Directory Traversal section below. The linter's deep traversal, which also enters non-ticket directories, skips `cemetery/` by name.
+The cemetery is excluded from ordinary ticket reads and modifications, queries, linting, indexing and live path resolution. Strict traversal excludes it without a blocklist, as a natural consequence of the positive-match approach described in the Directory Traversal section below. The linter's deep traversal, which also enters non-ticket directories, skips `cemetery/` by name.
+
+The exception is `show-ticket` (MCP `show_ticket`): after live lookup, it can add `archive_hints` for an unresolved input ticket ID, Long-Form ID or bare GUID. Hints give the registered hive names and absolute archived file paths in the same searched hives; they return no archived frontmatter or body and leave archive files unchanged. Callers open the reported files directly.
 
 ## Ticket ID System
 

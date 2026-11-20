@@ -576,6 +576,10 @@ def replay(tmp_path_factory):
         # BODY FILE creates its tickets in TICKET CRUD's hive, ID CHARSET AND HIERARCHICAL IDS in ERROR HANDLING's
         pytest.param("test_body_file_update", ["test_crud_setup", "test_body_file_create"], id="body_file_update"),
         pytest.param("test_id_3level_bidir", ["test_error_setup"], id="id_3level_bidir"),
+        pytest.param(
+            "test_undertaker_show_archive_hint", ["test_undertaker_setup", "test_undertaker_yaml_query"],
+            id="undertaker_archive_hint",
+        ),
     ],
 )
 def test_a_start_inside_a_section_runs_the_setup_tests_it_needs_first(replay, start, setup):

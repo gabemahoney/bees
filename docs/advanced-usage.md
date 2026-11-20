@@ -89,7 +89,7 @@ Three built-in resolvers are available immediately after installation: `file-pat
 
 ## Undertaker
 
-The undertaker archives completed bee tickets by moving them out of the active hive into a `/cemetery` directory, where they are excluded from all normal operations and queries. You can run it manually by telling your LLM to run the undertaker on a hive with a query that matches the tickets to archive.
+The undertaker archives completed bee tickets by moving them out of the active hive into a `/cemetery` directory, where they are excluded from normal operations and queries. The exception is `show-ticket`, which given an archived ID reports its hive and file path so you can open the file directly. You can run the undertaker manually by telling your LLM to run it on a hive with a query that matches the tickets to archive.
 
 When running bees as an HTTP server, the undertaker can also be scheduled to run automatically. Tell your LLM to configure an undertaker schedule on a hive with an interval and a query. See [Configuration](#configuration).
 
@@ -508,7 +508,9 @@ By default the clone lands in the source bee's own hive. Use `--hive <hive-name>
 
 ### Cemetery
 
-The undertaker archives bee tickets by moving them into a `/cemetery` directory inside the hive, renaming them by GUID for stable long-term identity. The cemetery is excluded from all normal ticket operations and queries — archived tickets are effectively read-only from bees' perspective.
+The undertaker archives bee tickets by moving them into a `/cemetery` directory inside the hive, renaming them by GUID for stable long-term identity. Archived tickets stay excluded from ordinary ticket reads, modifications, queries, linting and indexing. The exception is `show-ticket` (MCP `show_ticket`), which adds `archive_hints` for matching unresolved input IDs without returning archived contents or changing the files.
+
+For an archived bee or child ticket, pass its original ticket ID, its Long-Form ID (tier prefix plus a dot and its 32-character GUID), or its bare GUID. Lookup searches only the hives used for live tickets: the caller's matching scopes, or all scopes for a queen caller. Each hint names every matching location with its registered hive name and absolute file path, including multiple matches in one hive or across hives. Open the reported files directly; bees does not read or restore archived tickets through this command. A live ticket with the same ID takes precedence and gets no hint.
 
 An archived ticket keeps its ticket ID name when it could not be renamed (for example, one without a GUID), or when the run that archived its bee failed at a later bee's move: that run stops before renaming, so the bees it had already moved keep their ID names. A later bee can reuse such an ID. Archiving that bee fails with an error naming the existing cemetery entry, and the run archives nothing; rename or move that entry, then run the undertaker again.
 
