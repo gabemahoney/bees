@@ -1,11 +1,13 @@
 """Public clone archive hints: source report slots, destination views and selector consumption.
 
 Core cloning and failure details stay in test_clone_bee.py/test_cli_clone_bee.py.
-The reusable selector's edge cases and matching/cache rules stay in their own suites.
+Rejected-registration continuation is checked here through destination-free clone;
+other selector edge cases and matching/cache rules stay in their own suites.
 """
 
 import asyncio
 import json
+import logging
 import shutil
 import threading
 from types import SimpleNamespace
@@ -19,7 +21,7 @@ from src.constants import GUID_LENGTH
 from src.reader import read_ticket
 from src.repo_context import get_owning_scope, get_repo_root
 from tests import archive_helpers
-from tests.archive_helpers import assert_hint, write_archive, write_live
+from tests.archive_helpers import assert_hint, prepend_archive_registration, write_archive, write_live
 from tests.conftest import write_multi_scope_config, write_queen_repos_config
 from tests.helpers import break_config_with_trailing_comma, tree_snapshot
 
@@ -120,6 +122,36 @@ def test_bare_guid_bee_and_child_matches_propagate_child_suffix(clone_case, writ
                       "message": hint["message"] + " Only bee tickets (b. prefix) can be cloned."}
     assert "Only bee tickets" not in hint["message"]
     assert tree_snapshot(env.root) == before
+
+
+def test_destination_free_clone_continues_after_rejected_registration(
+    clone_case, write_both, mock_global_bees_dir, caplog,
+):
+    env = clone_case
+    alpha, beta = env.root / "owner_a/alpha", env.root / "owner_b/beta"
+    _, guid, local_path = env.specimens[0]
+    paths = [write_archive(hive, "b.abc", guid) for hive in (alpha, beta)]
+    config = load_global_config()
+    for hive in (alpha, beta):
+        config["scopes"][str(hive.parent)] = {"hives": {"shared": {"path": str(hive)}}}
+    save_global_config(config)
+    skipped = prepend_archive_registration(alpha.parent, undertaker_schedule={"interval_seconds": 0})
+    write_queen_repos_config(mock_global_bees_dir, [(str(env.root), True)])
+    before = tree_snapshot(env.root)
+
+    def check(result):
+        hint, = result["archive_hints"]
+        assert_hint(hint, guid, [(env.name, local_path), ("shared", paths[0]), ("shared", paths[1])])
+        assert result == {"status": "error", "error_type": "invalid_source_type", "archive_hints": [hint],
+                          "message": hint["message"]}
+        warning, = [record for record in caplog.records if record.levelno == logging.WARNING]
+        assert all(word in warning.message for word in (str(alpha.parent), "rejected", "interval_seconds"))
+        assert tree_snapshot(env.root) == before
+
+    write_both(
+        "clone_bee", guid, [*env.hives, alpha, beta, skipped], exit_code=1, root=env.root,
+        prepare=caplog.clear, check=check,
+    )
 
 
 @pytest.mark.parametrize("target,error_type", [

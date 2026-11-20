@@ -42,6 +42,17 @@ def write_live(hive, ticket_id="b.xyz", **fields):
         hive, ticket_id, **defaults,
     )
 
+def prepend_archive_registration(scope, **fields):
+    """Prepend a populated 'rejected' hive to a foreign scope, overriding registration fields."""
+    hive = Path(scope) / "rejected"
+    write_archive(hive, "b.abc", "abc".ljust(GUID_LENGTH, "x"))
+    config = load_global_config()
+    data = config["scopes"][str(scope)]
+    data["hives"] = {"rejected": {"path": str(hive), **fields}, **data["hives"]}
+    save_global_config(config)
+    return hive
+
+
 def cemetery_snapshot(hives):
     """Include file locations, bytes and nanosecond mtimes, including hidden files."""
     snapshots = {}

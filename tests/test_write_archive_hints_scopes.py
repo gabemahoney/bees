@@ -1,12 +1,13 @@
 """Shared write hint eligibility, async budgets, scope selection and queen merge.
 
-Uses actual CLI/MCP writes and scoped configs. Only otherwise unreachable
-multi-group hint combinations use a controlled group-result seam. Matching
-and ordinary queen routing matrices belong to their existing suites.
+Uses actual CLI/MCP writes and scoped configs, including unusable foreign
+registrations. Narrow seams cover selection failures and otherwise unreachable
+group results. Matching and ordinary queen routing matrices stay in their suites.
 """
 
 import asyncio
 import json
+import logging
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
-from src import mcp_ticket_ops, queen_write
+from src import mcp_clone_bee, mcp_ticket_ops, queen_write
 from src.config import load_bees_config, load_global_config, save_global_config
 from src.constants import GUID_LENGTH
 from src.reader import read_ticket
@@ -23,6 +24,7 @@ from tests import archive_helpers
 from tests.archive_helpers import (
     assert_hint,
     assert_no_archive_io,
+    prepend_archive_registration,
     write_archive,
     write_live,
 )
@@ -477,3 +479,212 @@ def test_single_group_response_passes_through_unchanged(queen_case, write_call, 
     monkeypatch.setattr(queen_write, "_call_in_scope", group_result)
     result = write_call("update_ticket", ["b.aaa"], env.hives, via="mcp", priority=7)
     assert result is response
+
+
+def assert_foreign_warning(caplog, scope, *cause, hive=None):
+    """Require a useful warning for this call's rejected registration or scope."""
+    warning, = [record for record in caplog.records if record.levelno == logging.WARNING]
+    assert str(scope) in warning.message
+    assert all(word in warning.message for word in cause)
+    if hive:
+        assert hive in warning.message
+
+
+@pytest.fixture
+def rejected_queen(queen_case):
+    """Existing queen layout with a parser-rejected hive before the first foreign match."""
+    env = queen_case
+    skipped = prepend_archive_registration(env.alpha.parent, undertaker_schedule={"interval_seconds": 0})
+    return env, [*env.hives, skipped]
+
+
+@pytest.mark.parametrize("operation,key,fields,cause", [
+    pytest.param("update_ticket", "updated", {"undertaker_schedule": {"interval_seconds": 0}},
+                 "interval_seconds", id="update_rejected_schedule"),
+    pytest.param("delete_ticket", "deleted", {"undertaker_schedule": {"interval_seconds": 0}},
+                 "interval_seconds", id="delete_rejected_schedule"),
+    pytest.param("update_ticket", "updated", {"path": None}, "path", id="update_null_path"),
+])
+def test_unusable_registration_preserves_mixed_write(
+    queen_case, write_both, caplog, operation, key, fields, cause,
+):
+    env = queen_case
+    skipped = prepend_archive_registration(env.alpha.parent, **fields)
+    guid, unowned = "abc".ljust(GUID_LENGTH, "x"), "zzz".ljust(GUID_LENGTH, "z")
+    misses = [guid, f"b.{guid}", unowned, f"b.{unowned}"]
+
+    def prepare():
+        caplog.clear()
+        write_live(env.local)
+
+    def check(result):
+        live = env.local / "b.xyz"
+        if operation == "update_ticket":
+            assert read_ticket("b.xyz", file_path=live / "b.xyz.md").priority == 7
+        else:
+            assert not live.exists()
+        assert_foreign_warning(caplog, env.alpha.parent, cause, hive="rejected")
+
+    result = write_both(
+        operation, [guid, "b.xyz", *misses[1:]], [*env.hives, skipped],
+        prepare=prepare, check=check, **({"priority": 7} if key == "updated" else {}),
+    )
+    hints = result["archive_hints"]
+    assert result == {
+        "status": "success", key: ["b.xyz"], "failed": [], "archive_hints": hints,
+        "not_found": misses if key == "updated" else [misses[1], misses[3], misses[0], misses[2]],
+    }
+    assert [hint["id"] for hint in hints] == [guid, f"b.{guid}"]
+    matches = list(zip(["local", "shared", "shared"], env.paths, strict=True))
+    for hint in hints:
+        assert_hint(hint, hint["id"], matches)
+
+
+@pytest.mark.parametrize("operation,target,kwargs,matched", [
+    pytest.param("update_ticket", "b." + "abc".ljust(GUID_LENGTH, "x"), {"priority": 7}, True,
+                 id="update_archived_long"),
+    pytest.param("append_ticket_body", "abc".ljust(GUID_LENGTH, "x"), {"chunk": " More"}, True,
+                 id="append_archived_guid"),
+    pytest.param("update_ticket", "zzz".ljust(GUID_LENGTH, "z"), {"priority": 7}, False,
+                 id="update_unowned_guid"),
+])
+def test_rejected_registration_preserves_single_miss(
+    rejected_queen, write_both, caplog, operation, target, kwargs, matched,
+):
+    env, hives = rejected_queen
+    before = tree_snapshot(env.root)
+    result = write_both(
+        operation, target, hives, exit_code=1, prepare=caplog.clear,
+        check=lambda result: assert_foreign_warning(caplog, env.alpha.parent, "interval_seconds", hive="rejected"),
+        **kwargs,
+    )
+    expected = {"status": "error", "error_type": "ticket_not_found",
+                "message": f"Ticket not found in any configured hive: {target}"}
+    if matched:
+        hint, = result["archive_hints"]
+        assert_hint(hint, target, list(zip(["local", "shared", "shared"], env.paths, strict=True)))
+        expected["archive_hints"] = [hint]
+    assert result == expected
+    assert tree_snapshot(env.root) == before
+
+
+def test_rejected_registration_preserves_distinct_single_delete_shapes(rejected_queen, write_call, caplog):
+    env, hives = rejected_queen
+    target = "b." + "abc".ljust(GUID_LENGTH, "x")
+    before = tree_snapshot(env.root)
+    for via in ("cli", "mcp"):
+        caplog.clear()
+        result = write_call("delete_ticket", target, hives, via=via)
+        hint, = result["archive_hints"]
+        assert_hint(hint, target, list(zip(["local", "shared", "shared"], env.paths, strict=True)))
+        expected = ({"status": "success", "deleted": [], "not_found": [target], "failed": []} if via == "cli" else
+                    {"status": "error", "error_type": "ticket_not_found",
+                     "message": f"Ticket not found in any configured hive: {target}"})
+        assert result == {**expected, "archive_hints": [hint]}
+        assert_foreign_warning(caplog, env.alpha.parent, "interval_seconds", hive="rejected")
+        assert tree_snapshot(env.root) == before
+
+
+@pytest.mark.parametrize("kind,value,cause", [
+    pytest.param("path", 17, ("path", "string"), id="numeric_path"),
+    pytest.param("path", "", ("path", "non-empty"), id="empty_path"),
+    pytest.param("missing_path", None, ("path", "non-empty"), id="missing_path"),
+    pytest.param("scope", [], ("scope", "dict"), id="non_dict_scope"),
+    pytest.param("hives", [], ("hives", "dict"), id="non_dict_hives"),
+    pytest.param("scope", {}, (), id="valid_missing_hives"),
+    pytest.param("hives", {}, (), id="valid_empty_hives"),
+])
+def test_foreign_registration_shapes_preserve_later_hints(queen_case, write_call, caplog, kind, value, cause):
+    env = queen_case
+    skipped = prepend_archive_registration(env.alpha.parent)
+    config = load_global_config()
+    scope = str(env.alpha.parent)
+    entry = config["scopes"][scope]["hives"]["rejected"]
+    if kind == "scope":
+        config["scopes"][scope] = value
+    elif kind == "hives":
+        config["scopes"][scope]["hives"] = value
+    elif kind == "missing_path":
+        entry.pop("path")
+    else:
+        entry["path"] = value
+    save_global_config(config)
+    guid = "abc".ljust(GUID_LENGTH, "x")
+    hives = [*env.hives, skipped]
+    if kind == "missing_path" or (kind == "path" and value == ""):
+        # Path("") would otherwise search cwd under the foreign hive's name.
+        write_archive(env.root, "b.abc", guid)
+        hives.append(env.root)
+    caplog.clear()
+    result = write_call("update_ticket", guid, hives, via="mcp", priority=7)
+    hint, = result["archive_hints"]
+    matches = [("local", env.paths[0])]
+    if kind not in ("scope", "hives"):
+        matches.append(("shared", env.paths[1]))
+    matches.append(("shared", env.paths[2]))
+    assert_hint(hint, guid, matches)
+    assert result == {"status": "error", "error_type": "ticket_not_found", "archive_hints": [hint],
+                      "message": f"Ticket not found in any configured hive: {guid}"}
+    if cause:
+        assert_foreign_warning(caplog, scope, *cause, hive="rejected" if kind not in ("scope", "hives") else None)
+    else:
+        assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+
+
+@pytest.mark.parametrize("container", ["malformed", "missing", "empty"])
+def test_selector_preserves_local_hives_without_foreign_map(queen_case, monkeypatch, caplog, container):
+    env = queen_case
+    local_view, config = load_bees_config(), load_global_config()
+    if container == "missing":
+        config.pop("scopes")
+    else:
+        config["scopes"] = None if container == "malformed" else {}
+    # Ordinary routing loads valid scopes first; only the supplemental selector
+    # sees this later malformed/empty registry, with its local view already loaded.
+    monkeypatch.setattr(queen_write, "load_bees_config", lambda: local_view)
+    monkeypatch.setattr(queen_write, "load_global_config", lambda: config)
+    caplog.clear()
+    assert queen_write.select_write_archive_hives(resolved_root=env.root) == [("local", env.local)]
+    if container == "malformed":
+        assert_foreign_warning(caplog, env.root, "scopes", "dict")
+    else:
+        assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+
+
+@pytest.mark.parametrize("operation", ["update_ticket", "clone_bee"])
+def test_selection_failure_preserves_original_answer(queen_case, write_call, monkeypatch, caplog, operation):
+    env = queen_case
+    target = "b." + "abc".ljust(GUID_LENGTH, "x")
+    write_live(env.local)
+    before = tree_snapshot(env.root)
+
+    def fail_selection(*args, **kwargs):
+        raise OSError("archive selection unavailable")
+
+    consumer = mcp_ticket_ops if operation == "update_ticket" else mcp_clone_bee
+    monkeypatch.setattr(consumer, "select_write_archive_hives", fail_selection)
+    caplog.clear()
+    if operation == "update_ticket":
+        result = write_call(operation, ["b.xyz", target], env.hives, via="mcp", priority=7)
+        assert read_ticket("b.xyz", file_path=env.local / "b.xyz/b.xyz.md").priority == 7
+        assert result == {"status": "success", "updated": ["b.xyz"], "not_found": [target], "failed": []}
+    else:
+        result = write_call(operation, target, env.hives, via="mcp")
+        assert result == {"status": "error", "error_type": "invalid_source_type",
+                          "message": (f"'{target}' is not a valid bee ticket ID. "
+                                      "Only bee tickets (b. prefix) can be cloned.")}
+        assert tree_snapshot(env.root) == before
+    warning, = [record for record in caplog.records if record.levelno >= logging.WARNING]
+    assert warning.levelno == logging.WARNING
+    assert "archive" in warning.message.lower() and "select" in warning.message.lower()
+    assert "archive selection unavailable" in warning.message
+
+
+def test_rejected_registration_still_fails_required_live_routing(rejected_queen, write_call):
+    env, hives = rejected_queen
+    write_live(env.local)
+    before = tree_snapshot(env.root)
+    with pytest.raises(ValueError, match="interval_seconds"):
+        write_call("update_ticket", ["b.xyz", "b.zzz"], hives, via="mcp", priority=7)
+    assert read_ticket("b.xyz", file_path=env.local / "b.xyz/b.xyz.md").priority == 2
+    assert tree_snapshot(env.root) == before

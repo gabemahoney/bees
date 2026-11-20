@@ -688,12 +688,15 @@ def _lookup_write_archive_hints(
 
     Returns:
         Shared lookup's wire-ready hints; non_bee_ids remains internal/unused.
-
-    Raises:
-        ValueError: Configuration selection fails. The shared lookup isolates
-            archive filesystem/read failures and returns only confirmed matches.
+        Selection OSError/ValueError (including ConfigLoadError) logs one warning
+        and returns no hints. The shared lookup separately isolates archive
+        filesystem/read failures and returns only confirmed matches.
     """
-    searched_hives = select_write_archive_hives(hive_name, resolved_root)
+    try:
+        searched_hives = select_write_archive_hives(hive_name, resolved_root)
+    except (OSError, ValueError) as exc:
+        logger.warning("Archive search selection failed: %s", exc)
+        return []
     return lookup_archive_hints(target_ids, searched_hives).archive_hints
 
 
@@ -712,9 +715,8 @@ async def _add_write_archive_hints(
         The same result, with archive_hints only when nonempty. Ineligible IDs
         perform no selection or lookup; eligible IDs share one worker-thread
         selection and lookup. Callers own any permitted message replacements.
-
-    Raises:
-        ValueError: Configuration selection fails in the worker thread.
+        Expected selection failures warn and leave the original result intact,
+        as do archive lookup failures that produce no matches.
     """
     eligible = [tid for tid in target_ids if classify_archive_id(tid) != "other"]
     if eligible:
@@ -737,9 +739,8 @@ async def _missing_write_target(
 
     Returns:
         The original error shape, plus nonempty archive_hints when matched.
-
-    Raises:
-        ValueError: Archive search configuration cannot be selected.
+        Expected archive selection failures warn and retain the original error;
+        an unusable foreign registration does not prevent other matches.
     """
     result = {"status": "error", "error_type": "ticket_not_found", "message": message}
     return await _add_write_archive_hints(result, [ticket_id], hive_name, resolved_root)
@@ -1261,10 +1262,13 @@ async def _append_ticket_body(
 
       Initial target misses may also carry nonempty ``archive_hints`` while
       retaining their message, even for an empty chunk. Later live read/write
-      failures never trigger archive lookup.
+      failures never trigger archive lookup. Unusable foreign registrations
+      warn and are skipped; other archive selection OSError/ValueError failures
+      warn and leave the original miss unchanged.
 
     Raises:
-        ValueError: Configuration loading/selection fails.
+        ValueError: Configuration loading or live routing fails before archive
+            selection; supplemental archive selection failures are isolated.
         OSError: Initial live path discovery fails outside read/write handling.
     """
     ticket_type = ticket_type_from_prefix(ticket_id)

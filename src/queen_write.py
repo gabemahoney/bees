@@ -162,8 +162,61 @@ def _find_foreign_tickets(ticket_ids: set[str], scope: str, name: str, hive) -> 
         return set()
 
 
+def _foreign_archive_hive_path(scope: str, name: str, entry: Any) -> Path | None:
+    """Validate one archive-only registration before probing its directory.
+
+    Args:
+        scope: Foreign registry scope, used in warnings.
+        name: Registered hive name, used in warnings.
+        entry: Raw hive entry; unrelated scope settings are not parsed.
+
+    Returns:
+        Its available directory, or None with a warning for a parser ValueError,
+        a path other than a non-empty string, or a missing/unreadable directory.
+        Other non-empty strings retain the existing path interpretation.
+    """
+    try:
+        hive = _parse_hives_data({name: entry})[name]
+    except ValueError as exc:
+        logger.warning("Skipping foreign archive hive %r in scope %r: %s", name, scope, exc)
+        return None
+    if not isinstance(hive.path, str) or not hive.path:
+        logger.warning(
+            "Skipping foreign archive hive %r in scope %r: path must be a non-empty string", name, scope,
+        )
+        return None
+    return _foreign_hive_path(scope, name, hive)
+
+
+def _foreign_archive_scope_hives(scope: str, data: Any) -> list[tuple[str, Path]]:
+    """Collect usable archive registrations from one foreign scope in order.
+
+    Args:
+        scope: Foreign scope name, used in warnings.
+        data: Raw scope entry; only its hives map is inspected.
+
+    Returns:
+        Registered names and paths, skipping unusable entries with warnings.
+        Non-dict scope data or hives maps warn and return no pairs; a missing
+        or empty hives map is valid and returns no pairs without a warning.
+    """
+    if not isinstance(data, dict):
+        logger.warning("Skipping foreign archive scope %r: scope data must be a dict", scope)
+        return []
+    entries = data.get("hives", {})
+    if not isinstance(entries, dict):
+        logger.warning("Skipping foreign archive scope %r: hives must be a dict", scope)
+        return []
+    hives = []
+    for name, entry in entries.items():
+        path = _foreign_archive_hive_path(scope, name, entry)
+        if path is not None:
+            hives.append((name, path))
+    return hives
+
+
 def _foreign_archive_hives(root: Path, global_config: dict) -> list[tuple[str, Path]]:
-    """List available foreign registrations in scope/hive registry order.
+    """List usable foreign archive registrations in scope/hive registry order.
 
     Args:
         root: Original caller root; scopes matching it are excluded.
@@ -171,20 +224,20 @@ def _foreign_archive_hives(root: Path, global_config: dict) -> list[tuple[str, P
             parsed, not their unrelated scope settings.
 
     Returns:
-        Registered names and paths; missing/unreadable directories are skipped.
-
-    Raises:
-        ValueError: A foreign hive entry cannot be parsed, as in live routing.
+        Registered names and paths. Malformed scopes/maps, rejected entries,
+        invalid paths and missing/unreadable directories warn and are skipped,
+        allowing later registrations to contribute. A non-dict scopes container
+        warns and returns no foreign pairs; missing/empty maps are valid.
     """
+    scopes = global_config.get("scopes", {})
+    if not isinstance(scopes, dict):
+        logger.warning("Skipping foreign archive registrations for caller %s: scopes must be a dict", root)
+        return []
     hives = []
-    for scope, data in global_config.get("scopes", {}).items():
+    for scope, data in scopes.items():
         if match_scope_pattern(root, scope):
             continue
-        for name, entry in data.get("hives", {}).items():
-            hive = _parse_hives_data({name: entry})[name]
-            path = _foreign_hive_path(scope, name, hive)
-            if path is not None:
-                hives.append((name, path))
+        hives.extend(_foreign_archive_scope_hives(scope, data))
     return hives
 
 
@@ -206,10 +259,14 @@ def select_write_archive_hives(
         Ordered (registered name, Path) pairs from load_bees_config(), plus
         available foreign registrations for a write queen outside an owning
         scope. Repeated pairs are omitted; same names at different paths remain.
+        Unusable foreign scope/maps, entries and paths warn and are skipped;
+        local pairs and other usable foreign registrations are retained.
 
     Raises:
         ValueError: Configuration cannot be loaded/parsed or the named hive
-            is not registered. Foreign availability OSError failures are logged.
+            is not registered. Command-facing archive helpers isolate this.
+        OSError: Configuration selection fails outside the isolated foreign
+            availability probes; command-facing archive helpers isolate this.
     """
     config = load_bees_config()
     hives = config.hives if config else {}
