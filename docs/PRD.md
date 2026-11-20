@@ -1983,14 +1983,18 @@ usage: bees create-ticket --ticket-type TYPE --title TITLE --hive HIVE
                         or friendly name. Run get-types to see configured tiers.
   --title TITLE         Ticket title
   --hive HIVE           Hive to create the ticket in
-  --body BODY           Ticket body (markdown). Capped at 10000 characters; for
-                        larger bodies, create the ticket with the first
-                        10000-character chunk and use 'bees append-ticket-body'
-                        with --ticket-id and --chunk or --chunk-file to write
-                        the rest in chunks of up to 10000 characters each.
-  --body-file PATH      Read body from a UTF-8 file (use '-' for stdin); same
-                        10000 character cap as --body, with oversized input
-                        pointed at 'bees append-ticket-body'.
+  --body BODY           Ticket body (markdown). Literal \n and \t sequences
+                        are expanded to a newline and tab. Capped at 10000
+                        characters; for larger bodies, create the ticket with
+                        the first 10000-character chunk and use 'bees append-
+                        ticket-body' with --ticket-id and --chunk or --chunk-
+                        file to write the rest in chunks of up to 10000
+                        characters each. Alternative: pass --body-file PATH
+                        when shell substitution is awkward.
+  --body-file PATH      Read body from a UTF-8 file (use '-' for stdin).
+                        Stored verbatim: escape sequences such as \n are not
+                        interpreted. No size cap — use this to write bodies
+                        larger than 10000 characters without chunking.
   --parent ID           Parent ticket ID. Required for child-tier tickets.
   --children JSON       JSON array of child IDs to link
   --up-deps JSON        JSON array of ticket IDs that must be resolved BEFORE this one
@@ -2027,14 +2031,18 @@ flags are left as-is. Pass null to JSON fields to clear them (e.g. --tags null).
 
   --ids ID [ID ...]     One or more ticket IDs to update
   --title TITLE         New title
-  --body BODY           New body (markdown). Capped at 10000 characters; for
-                        larger bodies, set the body to the first 10000-character
-                        chunk and use 'bees append-ticket-body' with --ticket-id
-                        and --chunk or --chunk-file to write the rest in chunks
-                        of up to 10000 characters each.
-  --body-file PATH      Read new body from a UTF-8 file (use '-' for stdin);
-                        same 10000 character cap as --body, with oversized input
-                        pointed at 'bees append-ticket-body'.
+  --body BODY           New body (markdown). Literal \n and \t sequences are
+                        expanded to a newline and tab. Capped at 10000
+                        characters; for larger bodies, set the body to the
+                        first 10000-character chunk and use 'bees append-
+                        ticket-body' with --ticket-id and --chunk or --chunk-
+                        file to write the rest in chunks of up to 10000
+                        characters each. Alternative: pass --body-file PATH
+                        when shell substitution is awkward.
+  --body-file PATH      Read new body from a UTF-8 file (use '-' for stdin).
+                        Stored verbatim: escape sequences such as \n are not
+                        interpreted. No size cap — use this to write bodies
+                        larger than 10000 characters without chunking.
   --status STATUS       New status
   --priority INT|null   New integer priority; may be zero or negative (e.g. --priority -3
                         or --priority=-3). 'null' clears the priority; omitted leaves it
