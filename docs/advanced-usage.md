@@ -295,6 +295,10 @@ Say you have a repo with three hives: a **bugs** hive where simple bug reports d
 
 ### Status Values
 
+When the hive has `status_values` configured (including inherited values),
+`create-ticket` requires `--status` with one of those values. If it is omitted,
+the `status_required` error names `--status` and lists the allowed values.
+
 Lock down allowed status values per-scope or per-hive:
 
 ```json

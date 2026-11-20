@@ -498,11 +498,14 @@ async def _create_ticket(
             _validate_status_value(status, normalized_hive, config)
         except ValueError as e:
             return {"status": "error", "error_type": "invalid_status", "message": str(e)}
-    elif resolve_status_values_for_hive(normalized_hive, config) is not None:
+    elif (status_values := resolve_status_values_for_hive(normalized_hive, config)) is not None:
         return {
             "status": "error",
             "error_type": "status_required",
-            "message": "status is required when status_values are configured for this hive",
+            "message": (
+                "status is required when status_values are configured for this hive (pass --status). "
+                f"Must be one of: {', '.join(status_values)}"
+            ),
         }
 
     # Validate allowed_resolvers when reference_materials is provided

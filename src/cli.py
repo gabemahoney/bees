@@ -1011,7 +1011,7 @@ def build_parser():
     p_create.add_argument("--up-deps", default=None, dest="up_deps", metavar="JSON", help="JSON array of ticket IDs that must be resolved BEFORE this one.")  # noqa: E501
     p_create.add_argument("--down-deps", default=None, dest="down_deps", metavar="JSON", help="JSON array of ticket IDs this ticket must be resolved BEFORE.")  # noqa: E501
     p_create.add_argument("--tags", default=None, metavar="JSON", help='JSON array of tag strings e.g. \'["bug","urgent"]\'')  # noqa: E501
-    p_create.add_argument("--status", default=None, help="Ticket status. Freeform unless the hive has status_values configured, in which case must be one of the allowed values.")  # noqa: E501
+    p_create.add_argument("--status", default=None, help="Ticket status. Required when the hive has status_values configured; must be one of the allowed values. Freeform otherwise.")  # noqa: E501
     p_create.add_argument("--reference-materials", default=None, dest="reference_materials", metavar="JSON", help="JSON list of reference material dicts. Tracks external resources related to the ticket. Only supported on bee (top-level) tickets.")  # noqa: E501
     p_create.add_argument("--priority", default=None, metavar="INT", help="Integer priority; may be zero or negative (e.g. --priority -3 or --priority=-3). Omit, or pass null, for no priority.")  # noqa: E501
     p_create.set_defaults(func=handle_create_ticket)

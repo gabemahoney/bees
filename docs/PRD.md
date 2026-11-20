@@ -747,7 +747,7 @@ Unset behavior:
 
 - If no `status_values` configured anywhere in the fallback chain: any string accepted
 - If configured: tickets must use one of the allowed values
-- When `status_values` are configured and a ticket is created without `--status`: error (`"status is required"`)
+- When `status_values` are configured, `create-ticket` requires `--status` with one of the allowed values, as its help explains. Omitting it returns `status_required`: `"status is required when status_values are configured for this hive (pass --status). Must be one of: <comma-separated allowed values>"`.
 - When no `status_values` configured and ticket created without `--status`: status is null
 
 ### 11.2 Resolution
@@ -2087,7 +2087,9 @@ usage: bees create-ticket --ticket-type TYPE --title TITLE --hive HIVE
   --up-deps JSON        JSON array of ticket IDs that must be resolved BEFORE this one
   --down-deps JSON      JSON array of ticket IDs this ticket must be resolved BEFORE
   --tags JSON           JSON array of tag strings e.g. '["bug","urgent"]'
-  --status STATUS       Ticket status
+  --status STATUS       Ticket status. Required when the hive has status_values
+                        configured; must be one of the allowed values.
+                        Freeform otherwise.
   --reference-materials JSON  JSON list of reference material dicts. Only supported on bee tickets.
   --priority INT        Integer priority; may be zero or negative (e.g. --priority -3
                         or --priority=-3). Omit, or pass null, for no priority.

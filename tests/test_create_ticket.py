@@ -1924,6 +1924,8 @@ class TestCreateTicketStatusValidation:
         assert result["status"] == "error"
         assert result["error_type"] == "status_required"
         assert "status is required" in result["message"]
+        assert "--status" in result["message"]
+        assert "Must be one of: larva, pupa, worker, finished" in result["message"]
 
     async def test_freeform_any_status_accepted(self, isolated_bees_env):
         """Without status_values configured, any status string accepted."""
@@ -1955,3 +1957,15 @@ class TestCreateTicketStatusValidation:
         assert result["status"] == "error"
         assert result["error_type"] == "status_required"
         assert "status is required" in result["message"]
+        assert "--status" in result["message"]
+        assert "Must be one of: larva, pupa, worker, finished" in result["message"]
+
+    def test_create_ticket_help_documents_required_status(self, cli_runner):
+        """The status option explains its conditional requirement and allowed values."""
+        stdout, exit_code = cli_runner(["create-ticket", "-h"])
+
+        assert exit_code == 0
+        status_help = stdout.split("\n  --status STATUS", 1)[1].split("\n  --", 1)[0]
+        status_help = " ".join(status_help.split()).lower()
+        assert "required when the hive has status_values configured" in status_help
+        assert "must be one of the allowed values" in status_help
