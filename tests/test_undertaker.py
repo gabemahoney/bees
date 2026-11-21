@@ -133,6 +133,7 @@ class TestUndertaker:
         )
 
         assert result["status"] == "error"
+        assert result["error_type"] == "conflicting_params"
         assert "not both" in result["message"]
 
         # Ticket should still exist
@@ -147,7 +148,65 @@ class TestUndertaker:
         result = await _undertaker(hive_name="test_hive")
 
         assert result["status"] == "error"
+        assert result["error_type"] == "invalid_query"
         assert "Provide either" in result["message"]
+
+    @pytest.mark.parametrize("hive_state", ["unknown", "empty", "out_of_scope"])
+    async def test_missing_hive_error_type(self, isolated_bees_env, hive_state):
+        """Regression b.b8w: missing and invisible hives have a typed MCP error."""
+        helper = isolated_bees_env
+        if hive_state != "empty":
+            helper.create_hive("test_hive")
+        helper.write_config()
+        root = helper.base_path / "outside" if hive_state == "out_of_scope" else helper.base_path
+        root.mkdir(exist_ok=True)
+
+        result = await _undertaker(
+            hive_name="nosuchhive", query_yaml="{stages: [[type=bee]]}", resolved_root=root,
+        )
+
+        assert result["status"] == "error"
+        assert result["error_type"] == "hive_not_found"
+        if hive_state == "out_of_scope":
+            assert str(root) in result["message"]
+            assert result["message"].count("No scope in ~/.bees/config.json matches") == 1
+        elif hive_state == "empty":
+            assert result["message"] == "No hives configured"
+
+    @pytest.mark.parametrize("query_yaml", ["[", "{stages: []}"])
+    async def test_invalid_query_error_type(self, isolated_bees_env, query_yaml):
+        """Malformed YAML and invalid pipeline structures return parse_error."""
+        helper = isolated_bees_env
+        helper.create_hive("test_hive")
+        helper.write_config()
+
+        result = await _undertaker(hive_name="test_hive", query_yaml=query_yaml)
+
+        assert result["status"] == "error"
+        assert result["error_type"] == "parse_error"
+
+    @pytest.mark.parametrize(
+        "target,kwargs,error_type",
+        [
+            pytest.param("PipelineEvaluator.execute_query", {"side_effect": RuntimeError("failed")},
+                         "execution_error", id="query_execution"),
+            pytest.param("find_ticket_file", {"return_value": None}, "ticket_not_found", id="missing_bee"),
+            pytest.param("shutil.move", {"side_effect": OSError("failed")}, "execution_error", id="move"),
+        ],
+    )
+    async def test_operational_error_type(self, isolated_bees_env, target, kwargs, error_type):
+        """Failures executing a query or archiving its result remain typed."""
+        helper = isolated_bees_env
+        hive_dir = helper.create_hive("test_hive")
+        helper.write_config()
+        helper.create_ticket(hive_dir, "b.abc", "bee", "Stay Here")
+
+        with patch(f"src.mcp_undertaker.{target}", **kwargs):
+            result = await _undertaker(hive_name="test_hive", query_yaml="{stages: [[type=bee]]}")
+
+        assert result["status"] == "error"
+        assert result["error_type"] == error_type
+        assert (hive_dir / "b.abc" / "b.abc.md").exists()
 
     async def test_named_query_not_found_returns_distinct_error(self, isolated_bees_env):
         """query_name that resolves to not_found returns query_not_found error_type."""
@@ -423,6 +482,7 @@ class TestUndertaker:
         )
 
         assert result["status"] == "error"
+        assert result["error_type"] == "execution_error"
         assert f"rooted at {hive_dir / nested_root}" in result["message"]
         assert tree_snapshot(hive_dir) == tree_before
 
@@ -453,6 +513,7 @@ class TestUndertaker:
         )
 
         assert result["status"] == "error"
+        assert result["error_type"] == "execution_error"
         assert f"{target} already exists" in result["message"]
         assert tree_snapshot(hive_dir) == tree_before
 
@@ -480,6 +541,7 @@ class TestUndertaker:
             )
 
         assert result["status"] == "error"
+        assert result["error_type"] == "execution_error"
         assert f"{target} already exists" in result["message"]
         assert (hive_dir / "b.abc" / "b.abc.md").exists()
         assert not (target / "b.abc").exists()

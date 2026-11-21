@@ -1083,11 +1083,12 @@ Cemetery layout: each archived ticket keeps its place in its bee's directory tre
 Returns: `{status, archived_count, archived_guids, skipped}`
 
 Errors:
-- Both `query_yaml` and `query_name` → error
-- Neither → error
-- `query_not_found`, `query_out_of_scope`
-- Phase 1 refusal (bee directory not found, a move that would carry or enter another hive, or a cemetery target that already exists) → error naming the bee and the other hive's root or the existing target; nothing moved
-- Phase 1 move failure (including a cemetery target that appeared after the check) → error naming the bee; bees moved earlier in the run stay moved
+- Both `query_yaml` and `query_name` → `conflicting_params` from the core; the CLI rejects both options as a usage error (exit 2). Neither query input → `invalid_query` JSON from the core (CLI exit 1).
+- Unknown hive or no visible hives → `hive_not_found`.
+- Named query missing → `query_not_found`; named query outside the current scope → `query_out_of_scope`.
+- Query parsing or validation failure → `parse_error`; query execution failure → `execution_error`. Nothing moved.
+- Phase 1 preflight refusal: bee directory not found → `ticket_not_found`; a move that would carry or enter another hive, or a cemetery target that already exists → `execution_error`. The error names the bee and the cause; nothing moved.
+- Phase 1 move failure (including a cemetery target that appeared after the check) → `execution_error` naming the bee; bees moved earlier in the run stay moved. Phase 2 does not run.
 
 ### 16.2 Scheduled Archival (HTTP Mode Only)
 
@@ -1549,8 +1550,9 @@ Installs hook entries:
 | `query_name_conflict` | Name already exists (includes `conflict_level`, `conflict_location`) |
 | `invalid_scope` | Scope not `global`, `repo_scope`, or `repo` |
 | `scope_not_found` | No matching scope for repo |
-| `invalid_query` | Empty query name |
+| `invalid_query` | Empty query name, or undertaker called without either `query_yaml` or `query_name` |
 | `parse_error` | Invalid YAML, query structure, or `report` list (§12.7) |
+| `execution_error` | Query execution failure; undertaker also uses it for refused or failed archive moves (§16.1). Preflight refusal moves nothing; a failure during the moves leaves earlier moves in place |
 
 ### 25.4 Config Operations
 
@@ -1559,7 +1561,7 @@ Installs hook entries:
 | `missing_hive_name` | Hive scope without hive name |
 | `missing_status_values` | No values and not unset |
 | `missing_child_tiers` | No tiers and not unset |
-| `conflicting_params` | Both value and unset=true |
+| `conflicting_params` | Mutually exclusive inputs supplied together: both value and unset=true, or both undertaker `query_yaml` and `query_name` |
 | `invalid_status_values` | Empty string in values list |
 | `invalid_child_tiers` | Invalid format |
 | `no_matching_scope` | No scope matches repo; includes `generate_index` without a named hive (also when no config file exists), with a message naming the caller's directory |

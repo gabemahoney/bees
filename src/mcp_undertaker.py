@@ -68,6 +68,7 @@ import yaml
 
 from .config import (
     BeesConfig,
+    hive_not_found_error,
     load_bees_config,
     load_global_config,
     no_hives_visible_message,
@@ -104,11 +105,13 @@ def _undertaker_core(
     if query_yaml and query_name:
         return {
             "status": "error",
+            "error_type": "conflicting_params",
             "message": "Provide either query_yaml or query_name, not both.",
         }
     if not query_yaml and not query_name:
         return {
             "status": "error",
+            "error_type": "invalid_query",
             "message": "Provide either query_yaml or query_name.",
         }
 
@@ -116,14 +119,15 @@ def _undertaker_core(
     normalized_hive = normalize_hive_name(hive_name)
     config = load_bees_config()
     if not config or not config.hives:
-        return {"status": "error", "message": no_hives_visible_message(get_repo_root(), load_global_config())}
+        return {
+            "status": "error",
+            "error_type": "hive_not_found",
+            "message": no_hives_visible_message(get_repo_root(), load_global_config()),
+        }
 
     if normalized_hive not in config.hives:
         available = sorted(config.hives.keys())
-        return {
-            "status": "error",
-            "message": f"Hive not found: {hive_name}. Available: {', '.join(available)}",
-        }
+        return hive_not_found_error(f"Hive not found: {hive_name}. Available: {', '.join(available)}")
 
     hive_path = Path(config.hives[normalized_hive].path)
 
@@ -155,14 +159,14 @@ def _undertaker_core(
             parsed = parser.parse_and_validate(query_data)
             stages = parsed.stages
     except Exception as e:
-        return {"status": "error", "message": f"Query error: {e}"}
+        return {"status": "error", "error_type": "parse_error", "message": f"Query error: {e}"}
 
     try:
         evaluator = PipelineEvaluator()
         result_ids = evaluator.execute_query(stages)
         result_ids = {tid for tid in result_ids if evaluator.tickets.get(tid, {}).get("hive") == normalized_hive}
     except Exception as e:
-        return {"status": "error", "message": f"Query execution failed: {e}"}
+        return {"status": "error", "error_type": "execution_error", "message": f"Query execution failed: {e}"}
 
     if not result_ids:
         return {
@@ -198,6 +202,7 @@ def _undertaker_core(
         if not ticket_file:
             return {
                 "status": "error",
+                "error_type": "ticket_not_found",
                 "message": f"Phase 1 failed: directory for bee '{bee_id}' not found in hive.",
             }
 
@@ -209,6 +214,7 @@ def _undertaker_core(
         if reason is not None:
             return {
                 "status": "error",
+                "error_type": "execution_error",
                 "message": f"Phase 1 failed: not archiving bee '{bee_id}': {reason}. No bees were moved.",
             }
         bee_dirs.append((bee_id, bee_dir))
@@ -227,6 +233,7 @@ def _undertaker_core(
         if dest.exists() or dest.is_symlink():
             return {
                 "status": "error",
+                "error_type": "execution_error",
                 "message": f"Phase 1 failed: could not move '{bee_id}': {dest} already exists in the cemetery",
             }
         try:
@@ -235,6 +242,7 @@ def _undertaker_core(
         except Exception as e:
             return {
                 "status": "error",
+                "error_type": "execution_error",
                 "message": f"Phase 1 failed: could not move '{bee_id}': {e}",
             }
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Undertaker errors now include `error_type`, including `hive_not_found` for unknown or invisible hives (b.b8w).
 - Undertaker cemetery reads no longer cache archived tickets when an archive rename is skipped (b.eir).
 - Corrected frontmatter docs: the linter flags only six deny-listed keys; ticket rewrites drop all unknown and deny-listed keys (b.oji).
 - `sanitize-hive` no longer slows quadratically on clean hives: directory enforcement walks the hive once instead of once per ticket (b.dpy).

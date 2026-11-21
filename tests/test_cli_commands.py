@@ -857,6 +857,64 @@ class TestUtilityCommands:
 
         assert exit_code == 2
 
+    def test_undertaker_without_query_returns_invalid_query(self, cli_runner, isolated_bees_env):
+        """Omitting both query options reaches the core and returns an error JSON."""
+        isolated_bees_env.create_hive("test")
+        isolated_bees_env.write_config()
+
+        stdout, exit_code = cli_runner(["undertaker", "--hive", "test"])
+
+        assert exit_code == 1
+        result = json.loads(stdout)
+        assert result["status"] == "error"
+        assert result["error_type"] == "invalid_query"
+
+    @pytest.mark.parametrize("hive_state", ["unknown", "empty", "out_of_scope", "matching_empty_scope"])
+    def test_undertaker_missing_hive_error_type(self, cli_runner, isolated_bees_env, monkeypatch, hive_state):
+        """Regression b.b8w: the CLI emits hive_not_found JSON and exits 1."""
+        helper = isolated_bees_env
+        if hive_state != "empty":
+            hive_dir = helper.create_hive("test")
+            helper.create_ticket(hive_dir, "b.abc", "bee", "Stay Here")
+        helper.write_config()
+        if hive_state == "out_of_scope":
+            outside = helper.base_path / "outside"
+            outside.mkdir()
+            monkeypatch.chdir(outside)
+        elif hive_state == "matching_empty_scope":
+            write_multi_scope_config(helper.global_bees_dir, {
+                str(helper.base_path): {"hives": {}},
+                str(helper.base_path / "elsewhere"): {"hives": helper.hives},
+            })
+        before = tree_snapshot(helper.base_path)
+
+        stdout, exit_code = cli_runner([
+            "undertaker", "--hive", "nosuchhive", "--query-yaml",
+            "{stages: [[type=bee, status=nomatch]]}",
+        ])
+
+        assert exit_code == 1
+        result = json.loads(stdout)
+        assert result["status"] == "error"
+        assert result["error_type"] == "hive_not_found"
+        if hive_state == "out_of_scope":
+            assert result["message"].count("No scope in ~/.bees/config.json matches") == 1
+        elif hive_state == "empty":
+            assert result["message"] == "No hives configured"
+        elif hive_state == "matching_empty_scope":
+            assert result["message"] == f"No hives in the scopes matching '{helper.base_path}'"
+        assert tree_snapshot(helper.base_path) == before
+
+    def test_undertaker_invalid_query_error_type(self, cli_runner, isolated_bees_env):
+        """The CLI preserves a parse_error from the undertaker core."""
+        isolated_bees_env.create_hive("test")
+        isolated_bees_env.write_config()
+
+        stdout, exit_code = cli_runner(["undertaker", "--hive", "test", "--query-yaml", "["])
+
+        assert exit_code == 1
+        assert json.loads(stdout)["error_type"] == "parse_error"
+
     def test_undertaker_with_query_name(self, cli_runner, isolated_bees_env):
         isolated_bees_env.create_hive("test", "Test")
         isolated_bees_env.write_config()
