@@ -13,6 +13,7 @@ from src.id_utils import is_ticket_id
 from src.mcp_id_utils import parse_ticket_id, parse_type_from_ticket_id
 from src.parser import parse_frontmatter as real_parse_frontmatter
 from src.paths import (
+    _registered_hive_roots_inside,
     build_ticket_path_map,
     compute_ticket_directory,
     ensure_ticket_directory_exists,
@@ -949,7 +950,9 @@ class TestNestedHivePruning:
     b.aaa/t1.aaa.bc/ (named like a ticket dir, holds b.nnn) and Sub/ (holds b.sss).
     """
 
-    @pytest.fixture(params=["marker", "registered", "registered_other_scope"])
+    @pytest.fixture(params=[
+        "marker", "registered", "registered_other_scope", "alias", "alias_other_scope", "parent_alias",
+    ])
     def outer_hive(self, request, tmp_path, mock_global_bees_dir):
         """Hive outer/ with nested hives marked by .hive/ or registered (here or in another scope)."""
         outer = tmp_path / "outer"
@@ -963,11 +966,21 @@ class TestNestedHivePruning:
             "nested_id": {"path": str(id_named), "display_name": "Nested Id"},
             "nested_plain": {"path": str(plain), "display_name": "Nested Plain"},
         }
+        if request.param in {"alias", "alias_other_scope", "parent_alias"}:
+            for name, entry in nested.items():
+                root = Path(entry["path"])
+                alias = tmp_path / name
+                if request.param == "parent_alias":
+                    alias.symlink_to(root.parent, target_is_directory=True)
+                    entry["path"] = str(alias / root.name)
+                else:
+                    alias.symlink_to(root, target_is_directory=True)
+                    entry["path"] = str(alias)
         if request.param == "marker":
             for root in (id_named, plain):
                 (root / ".hive").mkdir()
             write_scoped_config(mock_global_bees_dir, tmp_path, {"hives": hives, "child_tiers": {}})
-        elif request.param == "registered":
+        elif request.param in {"registered", "alias", "parent_alias"}:
             write_scoped_config(mock_global_bees_dir, tmp_path, {"hives": {**hives, **nested}, "child_tiers": {}})
         else:
             write_multi_scope_config(
@@ -1071,7 +1084,7 @@ class TestNestedHivePruning:
         with pytest.raises(ConfigLoadError):
             walk(hive)
 
-    @pytest.mark.parametrize("outer_hive", ["marker"], indirect=True)
+    @pytest.mark.parametrize("outer_hive", ["marker", "alias", "alias_other_scope", "parent_alias"], indirect=True)
     @pytest.mark.parametrize(
         "src,dest,operation,expected",
         [
@@ -1123,13 +1136,34 @@ class TestNestedHivePruning:
             expected = expected.format(src=src_path, dest=dest_path, o=outer)
         assert hive_crossing_reason(outer, src_path, dest_path, operation=operation) == expected
 
-    @pytest.mark.parametrize("outer_hive", ["registered"], indirect=True)
+    @pytest.mark.parametrize("outer_hive", ["registered", "alias", "alias_other_scope", "parent_alias"], indirect=True)
     def test_registered_nested_hive_skipped_through_symlinked_root(self, outer_hive, tmp_path):
         """A registered nested hive is skipped also when the outer hive is walked through a symlink."""
         outer, _, _ = outer_hive
         link = tmp_path / "link"
         link.symlink_to(outer)
         assert {p.parent.name for p in iter_ticket_files_deep(link)} == {"b.aaa", "b.mmm"}
+
+    @pytest.mark.parametrize("outer_hive", ["alias", "alias_other_scope", "parent_alias"], indirect=True)
+    @pytest.mark.parametrize("spelling", ["absolute", "relative", "symlink"])
+    def test_registered_roots_keep_walk_spelling(self, outer_hive, tmp_path, monkeypatch, spelling):
+        """Resolved registrations are returned in the spelling used by walkers and guards."""
+        outer, id_named, plain = outer_hive
+        monkeypatch.chdir(tmp_path)
+        top = str(outer)
+        if spelling == "relative":
+            top = outer.name
+        elif spelling == "symlink":
+            link = tmp_path / "link"
+            link.symlink_to(outer, target_is_directory=True)
+            top = str(link)
+        expected = {os.path.join(top, str(p.relative_to(outer))) for p in (id_named, plain)}
+        assert _registered_hive_roots_inside(top) == expected
+        assert {d for d, _, _ in walk_hive(top)}.isdisjoint(expected)
+        assert find_nested_hive_root(top) in {Path(p) for p in expected}
+        assert find_enclosing_hive_root(Path(top), Path(top) / "Sub" / "b.sss") == Path(top) / "Sub"
+        # A walk starting at a registered root still visits that root's own tickets.
+        assert _registered_hive_roots_inside(str(plain)) == frozenset()
 
 
 REAL_CASE = {

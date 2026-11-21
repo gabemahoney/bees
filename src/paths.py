@@ -38,11 +38,20 @@ def _relpath_inside(path: str, base: str) -> str | None:
     return rel
 
 
+def _registered_root_paths_inside(hive_path: str, top: str, bases: set[str]) -> Iterator[str]:
+    """Yield one registration's contained roots in the walk root's spelling."""
+    for registered_root in {os.path.abspath(hive_path), os.path.realpath(hive_path)}:
+        for base in bases:
+            rel = _relpath_inside(registered_root, base)
+            if rel is not None:
+                yield os.path.join(top, rel)
+
+
 def _registered_hive_roots_inside(top: str) -> frozenset[str]:
     """Return the roots of registered hives strictly inside top, spelled as os.walk(top) spells them.
 
     Hive roots come from every scope of the global config, loaded once per call.
-    top is matched both as given and with symlinks resolved.
+    Both top and each registration are matched as given and with symlinks resolved.
     """
     from .config import ConfigLoadError, load_global_config
 
@@ -65,10 +74,7 @@ def _registered_hive_roots_inside(top: str) -> frozenset[str]:
             hive_path = hive_data.get("path") if isinstance(hive_data, dict) else None
             if not isinstance(hive_path, str) or not hive_path:
                 continue
-            for base in bases:
-                rel = _relpath_inside(os.path.abspath(hive_path), base)
-                if rel is not None:
-                    inside.add(os.path.join(top, rel))
+            inside.update(_registered_root_paths_inside(hive_path, top, bases))
     return frozenset(inside)
 
 

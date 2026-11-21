@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Hive walks and mutation guards now recognize markerless nested hives registered through symlinks, protecting their tickets from enclosing-hive scans and deletes (b.zxb).
 - Correct stale move-bee, caching, storage and validation documentation; simplify README and PyPI README setup, moving alternate client, upgrade and uninstall steps to `docs/advanced-usage.md`; replace architecture code/config examples with prose (b.65v).
 - Split ticket creation tests by feature area, preserving all existing test cases (b.uqx).
 - Undertaker errors now include `error_type`, including `hive_not_found` for unknown or invisible hives (b.b8w).

@@ -488,6 +488,38 @@ def test_registration_resolution_classification_preserves_ordinary_hives(
         assert str(cemetery) in uncertain[0].message
 
 
+def test_unresolvable_alias_owner_of_ordinary_cemetery_keeps_hint(
+    archives, tmp_path, mock_global_bees_dir, caplog,
+):
+    """PM-H3-1 / SR-2.2a: an unresolved owner does not suppress ordinary archives."""
+    if os.geteuid() == 0:
+        pytest.skip("Root bypasses directory search permissions")
+    name, hive = archives[0]
+    path = write_archive(hive, "b.abc", "abc".ljust(GUID_LENGTH, "x"))
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    registration = locked / "alias"
+    registration.symlink_to(hive / "cemetery", target_is_directory=True)
+    write_multi_scope_config(mock_global_bees_dir, {
+        **load_global_config()["scopes"],
+        "/elsewhere/**": {"hives": {"inaccessible": {"path": str(registration)}}},
+    })
+    assert lookup_archive_hints(["b.abc"], archives).archive_hints == []
+    before = cemetery_snapshot([hive])
+    mode = stat.S_IMODE(locked.stat().st_mode)
+    try:
+        locked.chmod(0)
+        with pytest.raises(PermissionError):
+            registration.resolve(strict=True)
+        result = lookup_archive_hints(["b.abc"], archives)
+        assert result.archive_hints[0]["matches"] == [{"hive": name, "path": str(path)}]
+        assert "ownership snapshot is incomplete" in caplog.text
+        assert cemetery_snapshot([hive]) == before
+    finally:
+        locked.chmod(mode)
+    assert lookup_archive_hints(["b.abc"], archives).archive_hints == []
+
+
 @pytest.mark.parametrize("owner,link_kind", [
     pytest.param("external", "cemetery", id="external_foreign_cemetery"),
     pytest.param("external", "file", id="external_foreign_file"),
