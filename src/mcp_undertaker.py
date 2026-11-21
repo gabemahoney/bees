@@ -278,7 +278,7 @@ def _undertaker_core(
             # Read guid from frontmatter
             md_path = Path(dirpath) / md_name
             try:
-                ticket = read_ticket(ticket_id=dir_name, file_path=md_path)
+                ticket = read_ticket(ticket_id=dir_name, file_path=md_path, use_cache=False)
                 guid = ticket.guid
             except Exception as e:
                 logger.warning("undertaker: could not read ticket %s: %s", dir_name, e)

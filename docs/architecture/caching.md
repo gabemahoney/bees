@@ -65,6 +65,8 @@ The cache has no size-based eviction policy. Entries remain until explicitly evi
 
 **Uncached cemetery mode** (`use_cache=False`): Requires an explicit `file_path`; omitting it raises `ValueError`. It uses the same parsing, structural validation and field conversions as cached reads, but never consults, populates, replaces, evicts or otherwise changes the ticket cache, on success or failure. It also bypasses the cache's file-signature checks and performs no ID-only discovery.
 
+The undertaker uses this mode when reading GUIDs from cemetery files before renaming them. These reads leave no archived entry in the live ticket cache, including when a missing GUID or a rename failure skips the rename.
+
 `lookup_archive_hints()` in `src/archive_hints.py` uses this mode only when a short-named archive file needs its frontmatter `guid` confirmed against a Long-Form ID or bare GUID; name-only matches need no read. Since the cache is keyed by ticket ID, an archive read must neither replace a cached live ticket with the same ID nor seed later ID-only reads. With no live ticket or preexisting cache entry, an ID-only read of the archived ID after GUID confirmation still raises `FileNotFoundError`. The Archive Lookup retains no state between calls, so the next call sees archive changes without a cache reset.
 
 ## Bulk Read Path Caching

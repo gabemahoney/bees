@@ -11,6 +11,7 @@ SCOPE - Tests that belong here:
 - Non-bee filtering: t1/t2 tickets in results are skipped
 - Parameter validation: both params error, neither params error
 - Cemetery directory auto-creation and pre-existence
+- Skipped archive renames leave no cemetery ticket in the live read cache
 - Phase 1 refusal, before anything moves, of a move that would carry or enter another hive
 - Phase 1 refusal of a move onto an existing cemetery target, at the check or at the move (no nesting)
 
@@ -31,9 +32,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from src import cache
 from src.config import BeesConfig, HiveConfig
 from src.constants import ID_CHARSET
 from src.mcp_undertaker import UndertakerScheduler, _undertaker
+from src.reader import get_ticket_type, read_ticket
 from tests.helpers import break_config_with_trailing_comma, tree_snapshot
 from tests.test_constants import INVALID_PRIORITY_TERMS
 
@@ -320,6 +323,35 @@ class TestUndertaker:
         assert "t1.orp.ha" not in result["cascaded"]
         # Orphan ticket should still exist
         assert (hive_dir / "t1.orp.ha" / "t1.orp.ha.md").exists()
+
+    @pytest.mark.parametrize("rename_skip", ["blocked_destination", "no_guid"])
+    async def test_skipped_archive_rename_does_not_cache_ticket(self, isolated_bees_env, rename_skip):
+        """Bug b.eir: a skipped rename must not expose an archived bee to ID-only reads."""
+        helper = isolated_bees_env
+        hive_dir = helper.create_hive("test_hive", "Test Hive")
+        helper.write_config(status_values=["finished"])
+
+        bee_guid = _make_guid("abc") if rename_skip == "blocked_destination" else ""
+        helper.create_ticket(hive_dir, "b.abc", "bee", "Finished Bee", guid=bee_guid, status="finished")
+        if rename_skip == "blocked_destination":
+            (hive_dir / "b.abc" / f"b.{bee_guid}.md").mkdir()
+
+        result = await _undertaker(
+            hive_name="test_hive",
+            query_yaml="stages:\n- ['status=finished']",
+        )
+
+        assert result["status"] == "success"
+        assert result["archived_count"] == 1
+        assert result["archived_guids"] == ([bee_guid] if bee_guid else [])
+        assert not (hive_dir / "b.abc").exists()
+        assert (hive_dir / "cemetery" / "b.abc" / "b.abc.md").is_file()
+
+        # Keep the same process and cache state left by the undertaker.
+        with pytest.raises(FileNotFoundError):
+            read_ticket("b.abc")
+        assert get_ticket_type("b.abc") is None
+        assert cache.get("b.abc") is None
 
     async def test_phase2_uses_read_ticket_not_direct_parse(self, isolated_bees_env):
         """Phase 2 calls read_ticket() with file_path into cemetery; _read_guid is gone."""
