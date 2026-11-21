@@ -3,6 +3,135 @@
 Tickets are stored as simple markdown files with yaml front-matter for metadata.
 Suggested usage is for LLMs to create tickets (to keep metadata integrity) while humans view and modify the markdown.
 
+## Client Setup
+
+Install MCP support before configuring a server:
+
+```bash
+pipx install 'bees-md[serve]'
+```
+
+### Claude Code
+
+For a server available in all your projects, register stdio at user scope:
+
+```bash
+claude mcp add --transport stdio --scope user bees -- bees serve --stdio
+```
+
+For shared project configuration, run this in the project root instead. Claude Code writes `.mcp.json`:
+
+```bash
+claude mcp add --transport stdio --scope project bees -- bees serve --stdio
+```
+
+To use HTTP, start Bees in a terminal and leave it running while clients use it:
+
+```bash
+bees serve --http --host 127.0.0.1 --port 8000
+```
+
+Register that endpoint in another terminal:
+
+```bash
+claude mcp add --transport http --scope user bees http://127.0.0.1:8000/mcp
+```
+
+Choose `--scope project` instead of `--scope user` for project-scoped HTTP registration. Check connections with `claude mcp list`. When switching transports for the same name, remove its existing registration first, using the scope where it was registered:
+
+```bash
+claude mcp remove bees --scope user
+```
+
+These scopes and commands follow the [Claude Code MCP reference](https://code.claude.com/docs/en/mcp).
+
+### OpenCode
+
+In OpenCode v2, add a server under `mcp.servers` in your project's `opencode.jsonc`, or in `~/.config/opencode/opencode.jsonc` for all projects. Merge the entry with existing configuration. For stdio:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "bees": {
+        "type": "local",
+        "command": ["bees", "serve", "--stdio"]
+      }
+    }
+  }
+}
+```
+
+For HTTP, start Bees with the HTTP command above and use this server entry instead:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "bees": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8000/mcp",
+        "oauth": false
+      }
+    }
+  }
+}
+```
+
+Bees does not configure HTTP authentication, so the example disables OAuth and binds the server to loopback. Check the connection with `opencode mcp list`. See OpenCode's [MCP configuration](https://opencode.ai/docs/mcp-servers/) and [configuration locations](https://opencode.ai/docs/config/) for the client schema.
+
+### CLI Hooks
+
+For Claude Code CLI use, install the Bees reference hooks:
+
+```bash
+bees setup claude cli
+```
+
+This adds `bees sting` to `SessionStart` and `PreCompact` in user settings. Use `--project` to install into the current project's `.claude/settings.local.json` instead. Remove the hooks from the same scope in which you installed them:
+
+```bash
+bees setup claude cli --remove
+bees setup claude cli --project --remove
+```
+
+## Upgrades and Server Recovery
+
+Stop running Bees servers before reinstalling, then restart them afterward. For a pipx installation, use a clean reinstall when upgrading:
+
+```bash
+pipx uninstall bees-md
+pipx install 'bees-md[serve]'
+```
+
+An in-place upgrade can leave `fastmcp` incompletely installed. If `bees serve` reports missing, incomplete or incompatible MCP dependencies, follow its clean-reinstall instructions. For a pip installation, use the Python interpreter from that installation's environment; for example, when it is `python3`:
+
+```bash
+python3 -m pip uninstall -y bees-md fastmcp fastmcp-slim mcp
+python3 -m pip install 'bees-md[serve]'
+```
+
+Removing the related MCP distributions clears incomplete files before reinstalling the serve extra.
+
+## Uninstall
+
+Stop any HTTP server you started, remove the CLI hooks from the scopes where they were installed, and remove each client registration. For a user-scoped Claude Code registration:
+
+```bash
+bees setup claude cli --remove
+claude mcp remove bees --scope user
+```
+
+Use `--project` for project hooks and `--scope project` for a project MCP registration. For OpenCode, remove the `bees` entry from the same configuration file where you added it. Then remove the package:
+
+```bash
+pipx uninstall bees-md
+```
+
+For a pip installation, uninstall `bees-md` with that environment's Python interpreter instead. Package removal leaves your ticket directories and Bees configuration in place.
+
 ## Hives
 
 Bees supports grouping tickets into hives which are simply folders where a group of related tickets are stored.

@@ -148,7 +148,7 @@ def _move_bee_core(
     """Synchronous core of the move_bee operation — runs inside an active repo_root_context.
 
     Args:
-        bee_ids: List of bee ticket IDs to move (e.g., ["b.Amx", "b.X4F"])
+        bee_ids: List of bee ticket IDs to move (e.g., ["b.amx", "b.x4f"])
         destination_hive: Friendly or normalized name of the destination hive
         force: When True, skip cross-hive compatibility checks and move regardless
             of status/tier mismatches between source and destination hive configurations.
@@ -354,20 +354,20 @@ async def _move_bee(
     Delegates mutations to _move_bee_core and searches archives once in a worker
     thread for eligible IDs recorded before any move, within the owning view.
 
-    Destination hive integrity is checked before executing the move.
-    Source hive corruption does NOT block the move.
+    Destination siblings are not linted before the move. Compatibility checks
+    inspect readable source-tree tickets and skip tickets that fail to load.
 
     Constraints:
         - Only bee tickets (b. prefix) can be moved; non-bee IDs are rejected
         - Source and destination hives must belong to the same scope
         - Cemetery is never a valid destination
         - Bee IDs are preserved unchanged — only the directory location changes
-        - Each bee is moved atomically and independently (per-bee atomic move)
+        - Each bee is moved independently; filesystem failures are recorded per bee
         - Cross-hive compatibility is checked before any moves are performed;
           if any bee fails, ALL moves are aborted (use force=True to bypass)
 
     Args:
-        bee_ids (list[str]): Bee ticket IDs to move (e.g., ["b.Amx", "b.X4F"]).
+        bee_ids (list[str]): Bee ticket IDs to move (e.g., ["b.amx", "b.x4f"]).
                              Empty list returns success immediately with no operations performed.
         destination_hive (str): Friendly or normalized name of the destination hive (e.g., "Back End" or "back_end").
         force (bool): When True, skip cross-hive compatibility checks and move regardless of
@@ -406,20 +406,17 @@ async def _move_bee(
                     ...
                 ]
             }
-        On corrupt destination hive:
-            {
-                'status': 'error',
-                'error_type': 'hive_corrupt',
-                'hive_name': str,    # Normalized name of the corrupt hive
-                'message': str,      # Human-readable error description
-                'errors': list[str], # Lint error messages from integrity check
-            }
+
+    Note:
+        Destination siblings are not linted; an unrelated corrupt ticket does
+        not block a move. Source-tree compatibility checks still apply unless
+        force=True.
 
     Example:
-        >>> await _move_bee(["b.Amx", "b.X4F"], "backlog")
+        >>> await _move_bee(["b.amx", "b.x4f"], "backlog")
         {
             'status': 'success',
-            'moved': ['b.Amx', 'b.X4F'],
+            'moved': ['b.amx', 'b.x4f'],
             'skipped': [],
             'not_found': [],
             'failed': []
@@ -431,7 +428,6 @@ async def _move_bee(
         - cemetery_destination: destination is the cemetery directory
         - compatibility_error: source tree has statuses or tier types incompatible with
           destination hive's configuration (only when force=False); all moves aborted
-        - hive_corrupt: destination hive fails integrity checks (source hive is not checked)
         - Malformed ID: bee_id fails ticket ID format validation → added to failed list
         - Non-bee ticket: bee_id does not start with 'b.' → added to failed list
         - Cross-scope move: source and destination in different scopes → added to failed list

@@ -69,14 +69,9 @@ Integration tests:
 
 ### Data Factories (helpers.py)
 
-```python
-from tests.helpers import make_ticket, write_ticket_file
+Use `make_ticket()` from `tests/helpers.py` to build tickets with sensible defaults, and its `write_ticket_file()` helper to write them with YAML frontmatter and the correct file naming.
 
-ticket = make_ticket(title="Test", status="open")  # sensible defaults
-write_ticket_file(hive_path, ticket)                # handles YAML frontmatter + file naming
-```
-
-Also available: `setup_child_tiers()`, `assert_ticket_id_format()`, `assert_relationship_bidirectional()`, `build_test_scenario()`.
+Use `setup_child_tiers()` when a test needs to configure tiers directly.
 
 `backdate(*paths)` sets each file's atime and mtime to one stamp a minute in the past and returns that stamp (ns). The ticket, global config, and identity caches re-read a file modified within the last 3 seconds on every lookup (see [caching.md](caching.md#freshness-check)), so a test that expects a cache hit right after writing a file must backdate the file first.
 
@@ -90,25 +85,12 @@ For CI script tests: `load_script()` imports a `docker/` script by path (`docker
 
 ### Parametrization
 
-When 3+ tests follow the same structure, parametrize:
-
-```python
-@pytest.mark.parametrize("field,value", [
-    pytest.param("title", "Test", id="with_title"),
-    pytest.param("body", "Body text", id="with_body"),
-    pytest.param("tags", ["test"], id="with_tags"),
-])
-def test_create_bee_with_optional_fields(field, value):
-    ...
-```
-
-Always use descriptive `id=` strings for clear failure messages.
+When three or more cases follow the same structure, use `pytest.mark.parametrize` for the varying fields and values. Give each case a descriptive ID with `pytest.param` so failures identify the scenario.
 
 ### Mock Patching
 
 **Golden Rule**: Patch where functions are **used**, not where defined.
-- ✅ `@patch('module_using_it.shutil.rmtree')`
-- ❌ `@patch('shutil.rmtree')`
+- Patch `shutil.rmtree` in the module that uses it, rather than patching only the original `shutil` binding.
 
 Minimize mocking: use real filesystem with `tmp_path`. If mocking > 3 things, write an integration test instead.
 
@@ -173,7 +155,7 @@ Shared invariants are initial-live precedence, one awaited lookup batch per core
 ### Test Execution
 
 ```bash
-poetry run pytest tests/ -v                              # all tests
+poetry run pytest tests/ -v                                   # all tests
 poetry run pytest tests/test_create_ticket_core.py -v         # specific file
 poetry run pytest tests/ --cov=src --cov-report=term-missing  # with coverage
 ```
@@ -400,15 +382,9 @@ So an OAuth token, from either place, wins over an API key, and a file wins over
 
 1. Get the Owner or Maintainer role on the `bees-md` project on test.pypi.org, which uploading needs: ask a project owner to add your account. TestPyPI accounts are separate from pypi.org accounts.
 2. On test.pypi.org, under Account settings → API tokens, add a token scoped to the `bees-md` project. Copy it (`pypi-…`): it is shown only once.
-3. Put it in `~/.pypirc` with an editor, in a `[testpypi]` section, then make the file private with `chmod 600 ~/.pypirc`:
+3. On macOS, you may store the token in a Keychain generic-password item with service name `TestPyPI Token`. Otherwise, put it in `~/.pypirc` with an editor: add a `[testpypi]` section, set `username` to `__token__` and `password` to the token, and make the file private with `chmod 600 ~/.pypirc`.
 
-   ```ini
-   [testpypi]
-   username = __token__
-   password = pypi-<your TestPyPI token>
-   ```
-
-`publish_test_pypi.sh` needs a `[testpypi]` section in `~/.pypirc`, and stops before building without one. It uploads with `twine upload --repository testpypi --non-interactive`, so twine reads the username and password from that section and never prompts. Twine knows the TestPyPI upload URL, so a `repository =` line is optional. If the file has a `[distutils]` section, its `index-servers` must list `testpypi`, or twine ignores the `[testpypi]` section.
+`publish_test_pypi.sh` first tries the macOS `security` command to read that Keychain item. When a nonempty token is available, it passes the TestPyPI upload URL, token username and password directly to twine. Otherwise it requires the `[testpypi]` section in `~/.pypirc` and selects that repository for twine. If neither source is available, it stops before building. Both paths upload non-interactively. For the file fallback, if a `[distutils]` section is present, its `index-servers` must include `testpypi` so twine recognizes the repository section.
 
 ### Hives and port
 

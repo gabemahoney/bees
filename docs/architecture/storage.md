@@ -53,19 +53,7 @@ The `.hive/identity.json` file serves as the authoritative marker that identifie
 - **Hive boundary**: A `.hive/` directory below another hive's root starts a nested hive, and walks of the enclosing hive stop there (see [Nested Hives](#nested-hives))
 - **Metadata storage**: Preserves display name and creation timestamp
 
-**Format**:
-```json
-{
-  "normalized_name": "backend",
-  "display_name": "Back End",
-  "created_at": "2026-02-01T12:00:00",
-  "version": "1.0.0",
-  "child_tiers": {"t1": ["Task", "Tasks"], "t2": ["Subtask", "Subtasks"]},
-  "status_values": ["open", "in_progress", "done"]
-}
-```
-
-Configuration fields are optional. Only fields with hive-level overrides are present.
+The marker stores the normalized and display names, creation timestamp and version. Optional child-tier overrides map each tier ID to its singular and plural display names. An optional status override lists the allowed labels; an explicit null selects no labels, while an absent field inherits configuration.
 
 **Creation**: Automatically created during hive colonization (`colonize_hive()`)
 
@@ -87,7 +75,7 @@ The cemetery lives at `{hive_root}/cemetery/`. The undertaker moves each archive
 
 ### Archive Name Collisions
 
-Bee IDs are checked for uniqueness only against the live hive (see [Uniqueness](#uniqueness)), so a new bee can reuse the ID of a bee archived under its plain ID name. Moving it to `cemetery/<bee directory name>` would nest it inside the earlier bee's directory, so the undertaker refuses any bee whose cemetery target already exists, as a directory, a file or a dangling symlink:
+Bee generation checks live candidate directories across the currently loaded hives and does not search cemeteries (see [Uniqueness](#uniqueness)), so a new bee can reuse the ID of a bee archived under its plain ID name. Moving it to `cemetery/<bee directory name>` would nest it inside the earlier bee's directory, so the undertaker refuses any bee whose cemetery target already exists, as a directory, a file or a dangling symlink:
 - Every bee is checked before the cemetery is created or anything moves; one existing target fails the whole run with nothing moved (`Phase 1 failed: not archiving bee '<id>': <target> already exists in the cemetery. No bees were moved.`)
 - The target is checked again just before each move, since another run can create it after the first check. That bee stays in the hive and the run fails; as for any phase 1 move failure, bees moved earlier in the run stay in the cemetery and keep their plain ID names, since phase 2 does not run
 - A bee archived under its GUID name leaves no collision: a bee reusing its ID is archived beside it under its own GUID
@@ -113,7 +101,7 @@ Provide type-prefixed ticket identifiers that encode parent hierarchy and avoid 
 - **Tier 1 (t1)**: `t1.xxx.yy` (3-char base + 2-char segment) — Examples: `t1.amx.12`, `t1.r8p.9c`
 - **Tier 2 (t2)**: `t2.xxx.yy.zz` (3-char base + two 2-char segments) — Examples: `t2.amx.12.49`, `t2.r8p.9c.zk`
 - **Tier N**: `t{N}.xxx(.yy){N}` — 3-char base + N period-separated 2-char segments
-- **Maximum depth**: T9 (21-char shortID)
+- **Depth**: Each additional tier adds a two-character segment; the ID validator has no T9 depth cap
 
 ### Character Set
 
@@ -132,9 +120,10 @@ Example chain:
 
 ### Uniqueness
 
-IDs are unique within the scope of their parent context:
-- **Bees**: Checked against all entries in the hive root directory
-- **Child tiers**: Checked against all entries in the parent ticket's directory only
+Creation and linting use different collision checks:
+- **Bees**: Generation checks candidate directories across all existing hive paths in the currently loaded configuration, even when a target hive is supplied. After repeated collisions, it gathers root entries from those hives into an exclusion set. This is a collision check, not an atomic reservation or a guarantee across invisible scopes.
+- **Child tiers**: Generation claims a new directory under the parent, retrying if the directory already exists.
+- **Linting**: Duplicate detection compares IDs case-insensitively within the scanned hive.
 
 ## Ticket Schema Versioning
 
@@ -145,42 +134,18 @@ Add schema versioning to ticket YAML frontmatter for future-proof ticket identif
 ### Version Field in Frontmatter
 
 - **Field name**: `schema_version`
-- **Current version**: `"1.0.0"` (corresponds to hierarchical storage schema)
+- **Current version**: `"0.1"` (from `src/constants.py`)
 - **Location**: YAML frontmatter
 - **Requirement**: Mandatory for all tickets
 - **Set at**: Ticket creation time (automatically by factory functions)
 
 ### Schema Version Constant
 
-Single source of truth: `SCHEMA_VERSION = "1.0.0"` in `src/constants.py`
+Single source of truth: `SCHEMA_VERSION` in `src/constants.py`
 
-### Example Ticket Frontmatter
+### Ticket Frontmatter
 
-**Bee Ticket:**
-```yaml
----
-id: b.amx
-type: bee
-title: Example Bee
-reference_materials: null
-schema_version: "1.0.0"
-status: open
-created_at: 2026-02-01T12:00:00
----
-```
-
-**Child Tier Ticket:**
-```yaml
----
-id: t1.amx.12
-type: t1
-title: Example Task
-parent: b.amx
-schema_version: "1.0.0"
-status: open
-created_at: 2026-02-01T12:00:00
----
-```
+Tickets carry their ID, type, title, schema version, status and creation timestamp in YAML frontmatter. Bees also carry `reference_materials`, which may be null. A child carries its parent's ID in `parent`; its type identifies the configured tier. The `Ticket` model in `src/models.py` defines the fields.
 
 **Unsupported Frontmatter Fields**: The linter reports `disallowed_field` only for `owner`, `description`, `created_by`, `updated_at`, `bees_version`, and `ticket_status`. Other unknown keys are not flagged. The reader's `_filter_ticket_fields()` keeps only Ticket model fields, so unknown and deny-listed keys are dropped whenever bees rewrites that ticket, including `update-ticket`, nonempty `append-ticket-body`, and `sanitize-hive` auto-fixes for other issues. Tickets not rewritten keep their keys on disk. See Disallowed Fields Detection in [validation.md](validation.md#validation-rules).
 
@@ -202,7 +167,7 @@ The `read_ticket()` function validates `schema_version` field presence in frontm
 
 ### Cache-Backed Reads
 
-All ticket parsing flows through `read_ticket()`, which by default uses an in-memory cache validated against each file's stat signature. Single-ticket reads and bulk operations like `list_tickets()` and `infer_ticket_type_from_id()` retain this default; Archive Lookup's GUID-confirmation reads explicitly use the uncached mode. See [caching.md](caching.md#read-through-behavior) for both read paths.
+Parsed `Ticket` objects are loaded through `read_ticket()`, which by default uses an in-memory cache validated against each file's stat signature. Single-ticket reads and bulk operations like `list_tickets()` and `infer_ticket_type_from_id()` retain this default; Archive Lookup's GUID-confirmation reads explicitly use the uncached mode. See [caching.md](caching.md#read-through-behavior) for both read paths and the pipeline exception: query evaluators parse frontmatter directly into dictionaries without using the ticket cache.
 
 ### Design Rationale
 
@@ -232,20 +197,16 @@ A new check in the fast serializer must keep this contract: when in doubt, raise
 
 ### Type Definition
 
-**Location**: `src/types.py`
-
-```python
-TicketType = Union[Literal["bee"], str]
-```
+**Location**: `src/types.py`. `TicketType` admits the literal bee type and strings for dynamically configured child tiers.
 
 ### Design Decision
 
-The type system uses `Union[Literal["bee"], str]` instead of a hardcoded literal to support dynamic tier types configured in `~/.bees/config.json` under `child_tiers`.
+Dynamic tier types come from the hive-resolved `child_tiers` configuration, with hive, scope, global and default fallback.
 
 **Rationale**:
 - **Extensibility**: Supports arbitrary tier hierarchies (t1, t2, t3...) without code changes
 - **Type Safety**: Preserves "bee" as explicit literal while allowing string-based tier types
-- **Configuration-Driven**: Valid types determined by `~/.bees/config.json` `child_tiers` field
+- **Configuration-Driven**: Valid types determined by the hive-resolved `child_tiers`
 
 ### Runtime Validation
 
@@ -260,16 +221,9 @@ The type system enforces validation at two levels:
 - Permissive — accepts any type value at instantiation
 - Allows corrupt tickets to load for linter inspection
 
-### Valid Type Examples
+### Valid Types by Configuration
 
-**Bees-only system** (`child_tiers: {}`):
-- `"bee"` only
-
-**Two-tier system** (`child_tiers: {"t1": ["Task", "Tasks"]}`):
-- `"bee"`, `"t1"`
-
-**Multi-tier system** (`child_tiers: {"t1": ..., "t2": ..., "t3": ...}`):
-- `"bee"`, `"t1"`, `"t2"`, `"t3"`
+A bees-only hive has an empty child-tier override and accepts only bees. A hive defining t1 accepts bees and t1 children; adding t2 and t3 permits those deeper tiers. Creation also accepts each configured tier's singular and plural display names.
 
 ## Hierarchical Storage Architecture
 
@@ -282,7 +236,7 @@ Bees uses hierarchical storage where each ticket is a directory containing its m
 - **Human-navigable structure**: Parent-child relationships visible from filesystem itself
 - **Natural organization**: Directory nesting mirrors ticket ownership hierarchy
 - **Source of truth principle**: Frontmatter is authoritative for relationships; filesystem structure is derived
-- **Auto-maintained structure**: Linter automatically enforces correct directory locations based on frontmatter
+- **Auto-maintained structure**: Linter, outside detect-only mode, enforces correct directory locations based on frontmatter
 - **Accidental move recovery**: File manager accidents are auto-corrected on next linter run
 
 ### Implementation
@@ -291,7 +245,7 @@ Bees uses hierarchical storage where each ticket is a directory containing its m
 
 Examples:
 ```
-# Hierarchical storage (schema_version 1.0.0)
+# Hierarchical storage
 backend/b.amx/b.amx.md
 backend/b.amx/t1.amx.1j/t1.amx.1j.md
 backend/b.amx/t1.amx.1j/t2.amx.1j.4p/t2.amx.1j.4p.md
@@ -461,7 +415,7 @@ A ticket's folder can hold arbitrary content, e.g. a test fixture with its own `
 
 ### Linter Enforcement
 
-The linter's `enforce_directory_structure()` method ensures filesystem matches frontmatter:
+Outside detect-only mode, the linter's `enforce_directory_structure()` method ensures filesystem matches frontmatter:
 - Reads `parent` field from ticket frontmatter (authoritative source)
 - Verifies ticket directory is located under parent's directory
 - If misplaced, automatically moves ticket directory (and all children) to correct location
@@ -494,21 +448,16 @@ Parent relationships cannot be changed after ticket creation. Once a ticket is c
 
 ### Implementation
 
-The `update_ticket()` function in `src/mcp_ticket_ops.py` rejects any attempt to modify `parent` or `children` fields:
-- Parent is set at creation time and becomes immutable
-- Children are managed indirectly through child ticket creation/deletion operations
-- Attempting to update `parent` or `children` via `update_ticket()` raises `ValueError`
-
-**Note**: `create_ticket()` manages parent/children relationships at creation time. `delete_ticket()` removes the ticket's directory subtree only — it does not edit relationship fields in surviving tickets. Only `update_ticket()` enforces immutability post-creation.
+The `update_ticket()` interface in `src/mcp_ticket_ops.py` does not expose parent or children parameters. Parent is set at creation; child creation and deletion maintain parent backlinks. Deleting a ticket removes its directory subtree and removes it from its surviving parent's children. External dependency cleanup is separately controlled by the global `delete_with_dependencies` setting.
 
 ## Hive Colonization
 
 ### Directory Creation
 
-When creating a new hive via `colonize_hive(name, path, child_tiers=None)`:
+When creating a new hive via `colonize_hive`, supply its name and path, with optional child-tier overrides:
 
 1. **Name Normalization**: Converts display name to normalized identifier
-2. **Path Validation**: Ensures path is absolute, exists, and within repository
+2. **Path Validation**: Requires an absolute path within the caller root; creates missing parent directories
 3. **Uniqueness Check**: Verifies normalized name doesn't exist in registry
 4. **child_tiers Validation**: Validates optional per-hive tier configuration if provided (Step 4.5)
 5. **Directory Structure**: Creates `/.hive` directory
@@ -524,55 +473,15 @@ The optional `child_tiers` parameter allows setting per-hive tier configuration 
 **Parameter Semantics**:
 - `None` (default): Hive inherits tier configuration from scope/global via fallback chain
 - `{}` (empty dict): Hive operates in bees-only mode (no child tiers)
-- Populated dict: Hive uses custom tier hierarchy (e.g., `{"t1": ["Task", "Tasks"]}`)
+- Populated dict: Hive uses its own tier hierarchy, mapping tier IDs to singular and plural display names
 
-**Config Storage Examples**:
-
-```json
-{
-  "scopes": {
-    "/path/to/repo": {
-      "hives": {
-        "backend": {
-          "path": "/path/to/repo/tickets/backend",
-          "display_name": "Back End",
-          "created_at": "2026-02-16T12:00:00",
-          "child_tiers": {
-            "t1": ["Task", "Tasks"],
-            "t2": ["Subtask", "Subtasks"]
-          }
-        },
-        "hub": {
-          "path": "/path/to/repo/tickets/hub",
-          "display_name": "Project Hub",
-          "created_at": "2026-02-16T12:00:00",
-          "child_tiers": {}
-        },
-        "frontend": {
-          "path": "/path/to/repo/tickets/frontend",
-          "display_name": "Frontend",
-          "created_at": "2026-02-16T12:00:00"
-        }
-      }
-    }
-  }
-}
-```
-
-**Explanation**:
-- `backend`: Custom tiers stored → stops fallback, uses own configuration
-- `hub`: Empty dict stored → bees-only mode, no child tiers allowed
-- `frontend`: No child_tiers key → inherits from scope/global config
-
-**Important**: After the v3→v4 migration, hive-level `child_tiers` and `status_values` are stored in `.hive/identity.json` (the source of truth for hive-level overrides). Scope-level and global-level values remain in `~/.bees/config.json` as fallback levels in the resolution chain.
+**Config storage**: Hive-level child-tier and status overrides live in `.hive/identity.json`. A custom hierarchy stops fallback; an empty child-tier override selects bees-only mode; an absent override inherits from scope or global configuration. Scope and global defaults remain in `~/.bees/config.json`, whose scope registrations locate the hives.
 
 For complete details on child_tiers resolution and fallback behavior, see `docs/architecture/configuration.md`.
 
-### Creation is Idempotent
+### Re-registering an Existing Hive
 
-Directory creation is safe to repeat — existing directories are not modified.
-
-If `.hive/identity.json` already exists when `colonize_hive` runs, the existing `created_at` value is preserved. Only `normalized_name`, `display_name`, and `version` are updated. This ensures `created_at` always reflects the original hive creation time, even if the hive is re-registered (e.g., after `abandon_hive` and `colonize_hive` on the same directory).
+An already registered name is rejected. Re-registering an existing marker after abandonment preserves its `created_at` value and rewrites identity metadata and resolved overrides; creating the marker directory leaves existing ticket directories in place.
 
 ## Storage Best Practices
 

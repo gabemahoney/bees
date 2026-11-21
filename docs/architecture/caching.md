@@ -2,7 +2,7 @@
 
 ## Overview
 
-Bees maintains a module-level in-memory cache of parsed ticket data, keyed by `ticket_id`. The cache is scoped to the MCP server process lifetime and is populated lazily by reads using the default `use_cache=True`. Its purpose is to avoid redundant file I/O and parse operations when ticket files have not changed since the last read. Explicit uncached cemetery reads leave it untouched.
+Bees maintains a module-level in-memory cache of parsed ticket data, keyed by `ticket_id`. The cache is scoped to the Python process lifetime and is populated lazily by reads using the default `use_cache=True`. Its purpose is to avoid redundant file I/O and parse operations when ticket files have not changed since the last read. Explicit uncached cemetery reads leave it untouched.
 
 Ticket-cache reads and population are internal to `read_ticket()` in `src/reader.py`. Other permitted operations follow [Cache Ownership](#cache-ownership).
 
@@ -44,7 +44,7 @@ The cache has no size-based eviction policy. Entries remain until explicitly evi
 
 ## Read-Through Behavior
 
-`read_ticket(ticket_id, file_path=None, *, use_cache=True)` is the single entry point for all ticket reads in the server. The keyword-only `use_cache` defaults to `True`, preserving the two cached flows below for ordinary live reads.
+`read_ticket()` is the entry point for parsed `Ticket` reads. Pipeline query loading instead builds its own dictionaries directly from frontmatter (see Bulk Read Path Caching). Its optional `file_path` selects an explicit file, and keyword-only `use_cache` controls caching. `use_cache` defaults to `True`, preserving the two cached flows below for ordinary live reads.
 
 **Path-provided mode** (`file_path` is given):
 
@@ -71,14 +71,14 @@ The undertaker uses this mode when reading GUIDs from cemetery files before rena
 
 ## Bulk Read Path Caching
 
-Ordinary bulk operations that iterate live ticket files use `read_ticket()` with the default `use_cache=True`. These callers pass an explicit `file_path` after discovery:
+Bulk operations that load `Ticket` objects use `read_ticket()` with the default `use_cache=True`. These callers pass an explicit `file_path` after discovery:
 
 - **`list_tickets()`** (`src/paths.py`): Discovers ticket files via `iter_ticket_files()`, then calls `read_ticket(ticket_id, file_path=path)` for each. Ticket parsing is cache-backed; only directory traversal touches the disk unconditionally.
-- **`PipelineEvaluator._load_tickets()`** (`src/pipeline.py`): Iterates all ticket files across all hives and calls `read_ticket(ticket_id, file_path=path)` for each. On repeated `PipelineEvaluator` instantiations within the same server process, unchanged tickets are served from the cache.
+**Pipeline exception:** `PipelineEvaluator._load_tickets()` (`src/pipeline.py`) discovers files with `iter_ticket_files()` and calls `parse_frontmatter()` directly, skipping parse failures and files without a truthy `schema_version`. It builds a read-only query dictionary once per evaluator and neither reads nor populates the ticket cache. A new evaluator reads the files again.
 
 `infer_ticket_type_from_id()` (`src/paths.py`) also uses the cache, but delegates to `get_ticket_type()`, which calls `read_ticket(ticket_id)` without a path. It follows the ID-only flow in [Read-Through Behavior](#read-through-behavior), using a cached path or checking computed paths in configured hives; it does not perform a directory search.
 
-File discovery itself (`iter_ticket_files()`, `find_ticket_file()`) still performs direct directory traversal — the cache operates at the parsed-ticket level, not the filesystem-scan level. Reads after discovery use the cache unless explicitly disabled for cemetery files as described above.
+File discovery itself (`iter_ticket_files()`, `find_ticket_file()`) still performs direct directory traversal — the cache operates at the parsed-ticket level, not the filesystem-scan level. Reads of `Ticket` objects after discovery use the cache unless explicitly disabled for cemetery files; pipeline loading follows the separate path above.
 
 ## Error Handling
 
@@ -108,6 +108,7 @@ Outside `write_ticket_file()`, these operations call `cache.evict(ticket_id)` di
 
 - **`_delete_ticket()`** (`src/mcp_ticket_ops.py`): Evicts each ticket after `shutil.rmtree()` removes its directory. Deletion is not a write operation and does not call `write_ticket_file()`.
 - **`enforce_directory_structure()`** (`src/linter.py`): `_move_ticket_dir()` evicts each ticket after relocating its directory (a refused move, or one that fails partway, evicts nothing). Moving is not a write operation.
+- **`_move_bee_core()`** (`src/mcp_move_bee.py`): Evicts the moved bee after `shutil.move()` succeeds. Cached children recover through ID-only stale-path detection on their next read.
 - **`read_ticket()`** (`src/reader.py`): In cached mode, evicts the cache entry on `FileNotFoundError` during `stat()` of a provided or cached path, with the different outcomes described in [Error Handling](#error-handling).
 
 ### Create Operations

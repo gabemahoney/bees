@@ -25,22 +25,22 @@ Bees implements a three-level validation strategy to separate concerns between t
 **Structural Validation** (`validate_structure()` in `src/validator.py`):
 - Used by Reader when loading tickets from disk
 - Checks only required fields exist: `id`, `type`, `title`
-- Validates fields are not empty and have basic correct types (id and title are strings)
+- Validates fields are not empty and have basic correct types (id, type and title are strings)
 - Does NOT validate business rules (valid ticket types, subtask parent requirements)
 - Allows Reader to load tickets with invalid types for later Linter inspection
 - Purpose: Ensure tickets can be parsed without enforcing config-dependent rules
 
 **Business Validation** (`validate_ticket_business()` in `src/validator.py`):
-- Used by Linter for strict validation
+- Available for strict dictionary validation; the linter performs its own checks on loaded `Ticket` objects
 - Validates ticket type against config `child_tiers`
 - Validates subtasks have parent field
 - Validates field types (lists are lists of strings, parent is string or None)
-- Enforces all business rules and config dependencies
+- Checks type, parent, field types and ID format
 - Purpose: Enforce referential integrity and config compliance
 
 **Validation Functions** (`src/validator.py`):
 - `validate_structure()` - Structural validation for Reader
-- `validate_ticket_business()` - Business validation orchestrator for Linter
+- `validate_ticket_business()` - Strict dictionary validation, also exposed through the legacy `validate_ticket` alias; the linter runs its own methods
 - `validate_ticket_type()` - Type validation against config
 - `validate_subtask_parent()` - Subtask parent requirement check
 - `validate_field_types()` - List and parent field type validation
@@ -53,20 +53,7 @@ Bees implements a three-level validation strategy to separate concerns between t
 - Supports future use case: config changes that make existing tickets temporarily invalid
 - Model/Reader remain permissive while Linter maintains strict integrity checks
 
-**Example Validation Flow**:
-```python
-# Corrupt ticket with invalid type
-ticket = Ticket(id="t1.amx.12", type="invalid_type", title="Test")
-# ✅ Model accepts any type - instantiation succeeds
-
-# Reader structural validation
-validate_structure(ticket_dict)
-# ✅ Passes - required fields present
-
-# Linter business validation
-validate_ticket_business(ticket, config)
-# ❌ Fails - "Invalid ticket type: 'invalid_type'"
-```
+**Validation flow:** A ticket with a nonempty but unconfigured type can instantiate as a `Ticket` and pass the reader's required-string checks. The linter then reports the unknown tier against the hive's resolved configuration. Structural acceptance does not imply business validity.
 
 ## Per-Hive Ticket Type Enforcement
 
@@ -81,14 +68,14 @@ Ticket operations validate ticket types against hive-resolved child_tiers config
 - Accepts friendly tier names in addition to canonical tier IDs — if child_tiers configures t1 = ["Task", "Tasks"], then `ticket_type="Task"` and `ticket_type="Tasks"` are both valid and resolve to `"t1"` internally
 
 **Bees-Only Hive Enforcement**:
-Before type validation, resolves child_tiers for the target hive. If the resolved child_tiers is an empty dict (`{}`), only bee (t0) tickets are allowed. Attempting to create any child tier raises a ValueError with a descriptive bees-only message.
+An empty hive-resolved child-tier configuration permits only bee (t0) tickets. Unconfigured child types return an `invalid_ticket_type` error during type validation. The subsequent bees-only guard also rejects non-bee types with a structured error.
 
 **Validation Flow**:
-1. Normalize hive_name to get normalized_hive
-2. Call `validate_ticket_type(ticket_type, normalized_hive)`
-3. Resolve child_tiers for hive
-4. Check bees-only restriction if child_tiers is `{}`
-5. Proceed with ticket creation if validation passes
+1. Normalize the hive name and verify it exists in the caller's configuration
+2. Validate the supplied type against the hive-resolved tiers and display names
+3. Resolve a friendly type name to its canonical tier ID
+4. Resolve child tiers and apply the bees-only guard
+5. Validate relationships and other fields before creating the ticket
 
 ### update_ticket Hive Resolution
 
@@ -104,41 +91,23 @@ Before type validation, resolves child_tiers for the target hive. If the resolve
 
 ### Error Messages
 
-**Bees-only rejection**:
-```
-Hive 'my_hive' is configured as bees-only. Only bee (t0) tickets can be created.
-```
-
-**Invalid type for hive**:
-```
-Invalid ticket type 't3' for hive 'my_hive'. Valid types: ['bee', 't1', 't2']
-```
-When child_tiers are configured, the valid types list also includes friendly names (singular and plural). For example, if t1 = ["Task", "Tasks"], the list becomes `['bee', 't1', 'Task', 'Tasks', 't2', ...]`.
-
-**Hive not found**:
-```
-Hive 'unknown_hive' not found in configuration
-```
+Invalid types, including unconfigured child types in a bees-only hive, are rejected with a message listing the hive's valid canonical types and configured singular and plural display names. An unknown or invisible hive returns `hive_not_found`; its message explains the caller's scope when no scope matches.
 
 ### Reference Materials Field Validation
 
 **CLI Input Validation** (`src/cli.py` — `create-ticket` and `update-ticket`):
 - The `--reference-materials` argument is validated at the CLI entry point before any core logic runs
 - Valid values: `null` (omitted/None) or a JSON array of dicts
-- If the parsed value is non-null and not a list of dicts, the command returns exit 1 with:
-  ```json
-  {"status": "error", "error_type": "invalid_argument", "message": "reference_materials must be a list of dicts or null"}
-  ```
+- If the parsed value is non-null and not a list of dicts, the command returns exit 1 with status `error`, error type `invalid_argument`, and the message "reference_materials must be a list of dicts or null"
 - This rejects malformed input before any ticket creation or mutation occurs
 
 **Bee Tickets (Linter Validation)**:
-- `reference_materials` field may be present in frontmatter for bee tickets
+- `reference_materials` must be present in frontmatter for bee tickets; absence is `missing_reference_materials_field`
 - `null` is a valid value for the `reference_materials` field
 - When present, must be a list of dicts, each with a `value` key and an optional `resolver` key
 
 **Child Tier Tickets**:
-- `reference_materials` field must NOT be present in child tier frontmatter (t1, t2, t3, etc.)
-- Child tiers do not inherit or store reference materials from their parent bees
+- The linter skips reference-material presence and content checks for child tiers; it does not enforce the bee-only convention on stored child files
 
 ### Priority Field Validation
 
@@ -179,7 +148,7 @@ The linter validates ticket structure and relationships through a two-phase scan
 - Validates hierarchical pattern: directory name must match file stem (`{ticket_id}/{ticket_id}.md`)
 - Skips hidden directories (`.hive/`), `evicted/`, `cemetery/`, `index.md` files, and any hive nested inside the hive (see [Nested Hives](#nested-hives))
 - Leaves out tickets in a foreign subtree (see [Foreign Ticket Subtrees](#foreign-ticket-subtrees)): it reads every ticket file first, since whether a subtree is foreign depends on the tickets found in it and above it, and records the subtrees in `foreign_subtrees`
-- Returns generator of `Ticket` objects with types validated against `~/.bees/config.json`
+- Yields structurally readable `Ticket` objects; the linter subsequently checks their types against the hive-resolved configuration
 - Handles filesystem errors gracefully, logging and skipping invalid files
 - `Linter` class orchestrates validation through `run()` method:
   - Loads all tickets via TicketScanner, remembering the file each was scanned from
@@ -205,13 +174,12 @@ The linter validates ticket structure and relationships through a two-phase scan
   - Checks that the containing directory name equals the ticket ID (e.g., `b.amx/` for ticket `b.amx`)
   - Checks that the filename stem equals the ticket ID (e.g., `b.amx.md` for ticket `b.amx`)
   - Error: `path_id_mismatch` - Ticket directory name or filename stem does not match the ticket ID
-- ID uniqueness check across all ticket types and hives (IDs are globally unique)
+- Case-insensitive ID uniqueness check within the scanned hive, across all ticket types
 - Title format validation: no newlines allowed
   - Rejects `\n` or `\r` characters in title field
   - Warning: `multiline_title` - Title contains newline characters
-- Schema version validation: must be valid semver format
-  - Must match pattern `x.y.z` where x, y, z are numeric (e.g., `1.0.0`)
-  - Error: `invalid_schema_version` - Schema version is missing or not in valid semver format
+- Schema version validation: accepts numeric `x.y` or `x.y.z` strings, including the current `0.1`
+  - Error: `invalid_schema_version` - Schema version is missing, not a string, or does not match either format
 - Created_at validation: should be present and in valid ISO 8601 format
   - Warning: `missing_date` - created_at field is null or missing
   - Warning: `invalid_date_format` - created_at is not valid ISO 8601 format
@@ -289,7 +257,7 @@ The linter validates ticket structure and relationships through a two-phase scan
 
 **Hive Validation**:
 - Validates ticket IDs match type-prefixed format (no hive prefix in IDs)
-- IDs are globally unique across all hives in repository
+- Duplicate-ID validation covers the scanned hive. Bee generation checks collisions across all existing hive paths in the currently loaded configuration; child generation claims a directory under its parent. Bee collision checks are not atomic reservations and do not cover invisible scopes
 - Dependencies can reference tickets in any hive (same-tier restriction still applies)
 - Integrates with `sanitize_hive` MCP tool for per-hive checks
 
@@ -333,7 +301,7 @@ The linter validates ticket structure and relationships through a two-phase scan
   - The target exists but is a symlink or not a directory
   - An entry of the ticket's directory has the same name as an entry the target keeps (the ticket's own directory sitting directly in the target does not count, since it leaves before its entries arrive)
 - A refused move touches nothing, and error `move_target_conflict` is reported naming the reason; it stays until the conflict is fixed by hand. A child whose parent sits misplaced inside the child's own directory is not such a conflict: the parent moves out first (see Parents first)
-- Triggered on every linter run (manual `sanitize_hive`, and the watcher loop when `start_watcher()` is running)
+- Triggered on linter runs outside detect-only mode (manual `sanitize_hive`, and the watcher loop when `start_watcher()` is running)
 
 **Directory Enforcement Rules**:
 - **Source of truth**: Frontmatter `parent` field is authoritative, not filesystem location
@@ -409,8 +377,8 @@ A ticket's folder can hold arbitrary content, e.g. a test fixture with a copy of
 ### Integration Points
 
 - Uses `src/reader.py` to load tickets with schema validation
-- Uses `Ticket` model from `src/models.py` with dynamic type validation against `~/.bees/config.json`
-- Reader's validator catches schema violations during load; linter focuses on cross-ticket validation
+- Uses the permissive `Ticket` model from `src/models.py`; the linter checks tier membership against hive-resolved configuration
+- Reader's validator checks required strings during load; the linter checks individual fields, hive-resolved tiers and cross-ticket relationships
 
 ## Watcher-Linter Integration Pipeline
 
@@ -513,14 +481,14 @@ Debounced normally → cycle repeats until stable
 
 The linter implements three categories of auto-fix rules that automatically repair data integrity issues.
 
-**1. Directory Structure Enforcement** (always enabled):
+**1. Directory Structure Enforcement** (outside detect-only mode):
 - Implemented via `enforce_directory_structure()` method
-- Runs on every linter invocation (not gated by `auto_fix` flag)
+- Runs unless `detect_only=True`; independent of the `auto_fix` flag
 - Ensures filesystem structure matches frontmatter `parent` field (source of truth)
 - Automatically moves misplaced ticket directories to correct location, parents before their children
 - Relocates entire directory subtrees (preserves all children) and never deletes anything: an existing target directory is merged into, and a move that would overwrite an entry of the target or nest the target inside the ticket's own directory is refused (`move_target_conflict`); a move that fails partway is reported as `directory_enforcement_failed` (see Directory Structure Enforcement under [Validation Rules](#validation-rules))
 - Never moves a ticket into or out of a nested hive, carries one along, or moves it into an existing target directory that holds one (`cross_hive_move_blocked`, see [Nested Hives](#nested-hives))
-- Triggered by manual `sanitize_hive` calls and any direct linter invocation
+- Triggered by manual `sanitize_hive` calls and direct linter invocations outside detect-only mode
 - Reported as fixes in `LinterReport` (type: `"move_directory"`)
 
 **2. Bidirectional Field Repair** (when `auto_fix=True`):
@@ -566,17 +534,8 @@ Bees implements defense-in-depth input validation to prevent path traversal atta
 
 ### Security Validation Architecture
 
-**write_ticket_file() Entry Point** (`src/writer.py:67-102`):
-```python
-def write_ticket_file(ticket_id: str, ticket_type: TicketType, ...):
-    # Validate ticket_id format before any filesystem operations
-    if not validate_id_format(ticket_id):
-        raise ValueError(f"Invalid ticket ID format: {ticket_id}")
-    
-    # Only after validation do we construct filesystem paths
-    target_path = get_ticket_path(ticket_id, ticket_type)
-    ...
-```
+**write_ticket_file() Entry Point** (`src/writer.py`):
+The writer validates the ticket ID before selecting a supplied file path, looking up an existing ticket with `get_ticket_path()`, or computing a new ticket directory with `compute_ticket_directory()`. An invalid ID raises `ValueError` before directory creation or writing. ID validation does not validate a separately supplied `file_path`; that path remains the caller's responsibility.
 
 **validate_id_format() Function** (`src/validator.py`):
 - Validates ticket ID format and length by delegating to `is_valid_ticket_id()` in `src/id_utils.py` (see [Schema Validation](#validation-rules) for the format)
@@ -599,7 +558,7 @@ def write_ticket_file(ticket_id: str, ticket_type: TicketType, ...):
 - Path traversal: `../../../etc/passwd` rejected before filesystem access
 - Directory escaping: `../../sensitive/data.md` blocked by format validation
 - Malformed paths: empty strings, special characters, uppercase rejected
-- Cross-hive attacks: IDs without proper hive prefix format rejected
+- ID format enforcement does not establish hive ownership: IDs contain no hive prefix, and hive-boundary checks are separate
 
 ### Error Handling
 
@@ -624,13 +583,13 @@ Index generation creates per-hive markdown indexes that provide isolated ticket 
 ### Implementation Flow
 
 ```
-generate_index(hive_name="backend")
+Generate an index for the selected hive
   ↓
-scan_tickets(hive_name="backend")
+Scan tickets for that hive
   ↓
 Filter tickets by hive membership (tickets in backend hive directory)
   ↓
-format_index_markdown(tickets)
+Format the tickets as index markdown
   ↓
 Write to {hive_path}/index.md
 ```
@@ -638,14 +597,14 @@ Write to {hive_path}/index.md
 ### Core Functions
 
 **generate_index()** (`src/index_generator.py`):
-- Signature: `generate_index(hive_name=None) -> str` (no status or type filters)
+- The Python generator takes an optional `hive_name` and returns markdown as a string; it has no status or type filters
 - With `hive_name` provided: requires the name in the caller's loaded configuration, raising `ValueError` before scanning or writing if absent; writes only to the registered `{hive_path}/index.md`
 - With `hive_name` omitted: iterates the caller's configured hives, generating separate index.md files; with no configured hives, returns empty-index markdown without writing
 - Returns markdown content as string
 
 **scan_tickets()** (`src/index_generator.py`):
 - Uses `list_tickets()` from `paths.py` which scans hive directories recursively
-- Validates `bees_version` field presence and filters by YAML `type` field
+- Reads through `list_tickets()` and `read_ticket()`, requiring `schema_version` presence, and groups recognized YAML `type` values
 - Validates hierarchical pattern: directory name matches file stem
 - Excludes `/evicted`, `.hive` and any hive nested inside the hive automatically
 - Groups tickets by type using YAML frontmatter `type` field
@@ -682,8 +641,8 @@ The `generate_index` MCP tool accepts an optional `hive` parameter, enabling per
 
 ### Use Cases
 
-- Regenerate index for specific hive: `generate_index(hive="backend")`
-- Regenerate all hive indexes: `generate_index()`
+- For one hive, supply its name in the MCP tool's `hive` parameter. The underlying Python generator calls this parameter `hive_name`.
+- To regenerate all hives visible in the caller's configuration, omit the hive selector.
 
 ## Corruption Detection
 
@@ -692,8 +651,8 @@ Corruption detection identifies database integrity issues through linter validat
 ### Error Categories
 
 **Critical Errors** (mark database as corrupt):
-- Malformed ticket IDs not matching type-prefixed pattern (`b.XXX`, `t1.XXXX`, etc.)
-- Duplicate ticket IDs across system (IDs are globally unique)
+- Malformed ticket IDs not matching the lowercase hierarchical format (e.g. `b.amx`, `t1.amx.12`)
+- Duplicate ticket IDs within the scanned hive (case-insensitive)
 - Bidirectional relationship inconsistencies (parent/children, dependencies)
 - Circular dependencies in blocking relationships or hierarchical structure
 - Misplaced ticket directories not matching parent relationships
@@ -731,9 +690,10 @@ Return LinterReport to caller
 ### Auto-Fix vs Manual Intervention
 
 **Auto-fixable Issues**:
-- Future capability using relationship sync functions
-- Bidirectional relationship repairs
-- ID normalization where safe
+- Directory placement and aged empty ticket directories
+- Child-to-parent and dependency relationship repairs
+- Missing GUID generation
+- Dangling references when explicitly enabled and the target is not known only in a foreign subtree
 
 **Requires Manual Intervention**:
 - Circular dependency resolution (requires understanding intended structure)

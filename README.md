@@ -11,7 +11,7 @@ Bees is a ticket system for LLMs that stores tickets on disk as markdown. It's d
 
 Use natural language to instruct your LLM to use Bees.
 Follow the installation instructions then ask your LLM to create a `hive` which is where your tickets will live.
-You are now ready to start using bees. See the [Advanced Usage](#advanced-usage) section for more advanced features.
+You are now ready to start using Bees.
 
 ## Features
 🐝 **Hives allow custom workflows**
@@ -31,7 +31,7 @@ You are now ready to start using bees. See the [Advanced Usage](#advanced-usage)
 - Return the ticket fields you choose (title, status, tags, ...) instead of bare IDs
 - Save named queries for reuse across sessions
 
-🐝 **Attach references to tickets in any format** 
+🐝 **Attach references to tickets in any format**
 - Store paths to source documents you want to make available to LLMs reading the ticket
 - Support for optional custom resolvers to transform references to actual content for calling LLMs
 
@@ -40,45 +40,18 @@ You are now ready to start using bees. See the [Advanced Usage](#advanced-usage)
 - Run manually or schedule automatic archival in HTTP server mode
 
 🐝 **Every operation is available via CLI and MCP server (stdio or HTTP)**
-- HTTP mode adds an in-memory stat cache for read performance at scale
 
-## Minimal Installation
+## Installation
+
+Install Bees with CLI and MCP support:
 
 ```bash
-# CLI only
-pipx install bees-md
-
-# CLI + MCP server (required for bees serve)
 pipx install 'bees-md[serve]'
-```
-
-Check the installed version:
-
-```bash
-bees --version
-```
-
-### Upgrade
-
-Reinstall instead of upgrading in place. An in-place upgrade (`pipx upgrade`, `pipx install --force`, `pip install -U`) can leave the MCP server's `fastmcp` package half-installed, and `bees serve` then cannot start.
-
-```bash
-pipx uninstall bees-md
-pipx install 'bees-md[serve]'
-```
-
-With pip instead of pipx:
-
-```bash
-python -m pip uninstall -y bees-md fastmcp fastmcp-slim mcp
-python -m pip install 'bees-md[serve]'
 ```
 
 ### CLI Context Injection
 
-The following script installs `bees sting` hooks into Claude Code's settings (`SessionStart` and `PreCompact`).
-On each session start, Claude Code will automatically receive the bees CLI reference so your LLM knows how to use bees without you documenting it in memory files.
-You can skip this and just tell your LLMs to use `bees -h` to learn how to use it.
+Install hooks so Claude Code receives the Bees CLI reference at session start and before compaction:
 
 ```bash
 bees setup claude cli
@@ -86,89 +59,8 @@ bees setup claude cli
 
 ### MCP Server
 
-You can run bees as a stdio or HTTP MCP server. 
-HTTP mode adds an in-memory stat cache for read performance at scale and supports an `undertaker` schedule that automatically archives tickets based on a query you define.
-
-<details>
-<summary>Claude Code + MCP</summary>
+Register Bees with Claude Code as a user-scoped stdio MCP server:
 
 ```bash
-# stdio (user scope)
 claude mcp add --transport stdio --scope user bees -- bees serve --stdio
-
-# stdio (project scope, writes to .mcp.json)
-claude mcp add --transport stdio --scope project bees -- bees serve --stdio
-
-# HTTP
-claude mcp add --transport http --scope user bees http://127.0.0.1:8000/mcp
-bees serve --http > /tmp/bees_server.log 2>&1 &
 ```
-
-Verify:
-
-```bash
-claude mcp list
-```
-
-</details>
-
-<details>
-<summary>OpenCode + MCP</summary>
-
-Add to `~/.opencode/opencode.json`:
-
-stdio:
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "bees": {
-      "type": "local",
-      "command": "bees",
-      "args": ["serve", "--stdio"]
-    }
-  }
-}
-```
-
-HTTP:
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "bees": {
-      "type": "remote",
-      "url": "http://127.0.0.1:8000/mcp",
-      "enabled": true,
-      "oauth": false
-    }
-  }
-}
-```
-
-Verify:
-
-```bash
-opencode mcp list
-```
-
-</details>
-
-### Uninstall
-
-```bash
-# Remove CLI hooks (if installed)
-bees setup claude cli --remove
-
-# Remove MCP server (if installed). Use this to switch from stdio to http, as well
-claude mcp remove bees
-
-# Remove the package
-pipx uninstall bees-md
-```
-
-## Advanced Usage
-
-See [docs/advanced-usage.md](docs/advanced-usage.md) for full documentation on hives, ticket hierarchy, tags, statuses, reference materials, queries, configuration, and more.
