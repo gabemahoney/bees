@@ -329,6 +329,7 @@ frontend/b.r8p/b.r8p.md
 
 **`list_tickets()`** (`src/paths.py`):
 - Delegates to `iter_ticket_files()` for selective traversal
+- Collects tickets across registered hives. Per-hive index generation scans that hive directly with `iter_ticket_files()`, preserving nested-hive ownership instead of filtering this combined list by path prefix.
 - Validates `schema_version` field presence in frontmatter
 - Performance: O(n) where n = ticket directories in hive tree
 

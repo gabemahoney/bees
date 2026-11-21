@@ -1,6 +1,8 @@
 """Tests for index generation: scan_tickets, format_index_markdown, generate_index."""
 
 
+import os
+
 import pytest
 
 from src.index_generator import (
@@ -10,11 +12,12 @@ from src.index_generator import (
     _topo_sort_nodes,
     format_index_markdown,
     generate_index,
+    is_index_stale,
     scan_tickets,
 )
 from src.repo_context import repo_root_context
 from tests.conftest import write_scoped_config
-from tests.helpers import make_ticket
+from tests.helpers import cli_success, make_ticket, write_ticket_file
 from tests.test_constants import (
     HIVE_BACKEND,
     MERMAID_TEST_TITLE,
@@ -130,6 +133,69 @@ def index_env(tmp_path, monkeypatch, mock_global_bees_dir):
     env = IndexEnv(tmp_path, mock_global_bees_dir)
     with repo_root_context(tmp_path):
         yield env
+
+
+@pytest.fixture(params=["plans", "b.aaa/inner", "b.aaa/b.nst"])
+def nested_index_env(index_env, request):
+    """Registered inner hive, including a ticket-shaped boundary directory."""
+    outer = index_env.add_hive("hivea")
+    own = write_ticket_file(outer, "b.aaa", title="Outer bee")
+    inner = outer / request.param
+    inner.mkdir(parents=True)
+    nested = write_ticket_file(inner, "b.bbb", title="Inner bee")
+    write_scoped_config(index_env.global_bees_dir, index_env.root, {
+        "hives": {"hivea": {"path": str(outer)}, "hiveb": {"path": str(inner)}},
+        "child_tiers": {},
+    })
+    return outer, inner, own, nested
+
+
+@pytest.mark.parametrize("marker", [True, False], ids=["marker_kept", "marker_removed"])
+class TestNestedHiveIndex:
+    """Regression b.e11: nested hive tickets belong only to their own index."""
+
+    @pytest.fixture(autouse=True)
+    def marker_state(self, nested_index_env, marker):
+        marker_path = nested_index_env[1] / ".hive"
+        marker_path.mkdir()
+        if not marker:
+            marker_path.rmdir()
+
+    def test_scan_tickets_owns_only_its_hive(self, nested_index_env, marker):
+        assert [ticket.id for ticket in scan_tickets("hivea")["bee"]] == ["b.aaa"]
+        assert [ticket.id for ticket in scan_tickets("hiveb")["bee"]] == ["b.bbb"]
+        assert sorted(ticket.id for ticket in scan_tickets()["bee"]) == ["b.aaa", "b.bbb"]
+
+    @pytest.mark.parametrize("named", [True, False], ids=["named_hive", "all_hives"])
+    def test_cli_generate_index_owns_only_its_hive(self, nested_index_env, marker, named, cli_runner):
+        outer, inner, own, nested = nested_index_env
+        args = ["--hive", "hivea"] if named else []
+        cli_success(cli_runner, "generate-index", *args)
+        markdown = (outer / "index.md").read_text()
+        assert f"({own.relative_to(outer)})" in markdown
+        assert "b.bbb" not in markdown
+        if named:
+            assert not (inner / "index.md").exists()
+        else:
+            inner_markdown = (inner / "index.md").read_text()
+            assert f"({nested.relative_to(inner)})" in inner_markdown
+            assert "b.aaa" not in inner_markdown
+
+    def test_staleness_uses_each_hives_own_tickets(self, nested_index_env, marker):
+        outer, inner, own, nested = nested_index_env
+        # Explicit stamps make the ownership check independent of clock resolution.
+        for path, stamp in [(own, 100), (outer / "index.md", 200),
+                            (inner / "index.md", 200), (nested, 300)]:
+            if not path.exists():
+                path.write_text("Index")
+            os.utime(path, (stamp, stamp))
+        assert is_index_stale("hivea") is False
+        assert is_index_stale("hiveb") is True
+        assert is_index_stale() is True
+        os.utime(inner / "index.md", (400, 400))
+        assert is_index_stale() is False
+        os.utime(own, (500, 500))
+        assert is_index_stale("hivea") is True
 
 
 class TestGetTierDisplayNames:

@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .models import Ticket
-from .paths import list_tickets
+from .paths import iter_ticket_files, list_tickets
 from .reader import read_ticket
 
 __all__ = ["scan_tickets", "format_index_markdown", "generate_index", "is_index_stale"]
@@ -198,35 +198,23 @@ def scan_tickets(
             for tier_id in tier_keys:
                 result[tier_id] = []
 
-    # Get all ticket files
-    all_ticket_paths = list_tickets()
-
-    # Config is required for hive resolution; list_tickets() already returns []
-    # when config is None, but guard explicitly so ticket_hive derivation is always safe.
     if not config:
         return result
+
+    if hive_name:
+        if hive_name not in config.hives:
+            return result
+        # Preserve hive ownership from its pruned walk: a nested hive's tickets
+        # share this path prefix but belong only to the nested hive.
+        all_ticket_paths = sorted(iter_ticket_files(Path(config.hives[hive_name].path)))
+    else:
+        all_ticket_paths = list_tickets()
 
     # Load each ticket and group by type
     for ticket_path in all_ticket_paths:
         try:
             ticket_id = ticket_path.stem
             ticket = read_ticket(ticket_id, file_path=ticket_path)
-
-            # Apply hive filter - check if ticket file is in the specified hive
-            if hive_name:
-                # With new ID format, hive is NOT part of ticket ID
-                # Instead, check if ticket_path is within the hive directory
-                if hive_name in config.hives:
-                    hive_path = Path(config.hives[hive_name].path)
-                    # Check if ticket file is in this hive's directory
-                    try:
-                        ticket_path.relative_to(hive_path)
-                    except ValueError:
-                        # ticket_path is not under hive_path, skip it
-                        continue
-                else:
-                    # Hive not in config, skip all tickets
-                    continue
 
             # Group ticket by type, skipping if type not in result dict
             if ticket.type in result:
@@ -632,8 +620,6 @@ def is_index_stale(hive_name: str | None = None) -> bool:
         index_mtime = index_path.stat().st_mtime
 
         # Check ticket files using selective traversal (only enters ticket-ID directories)
-        from .paths import iter_ticket_files
-
         for ticket_path in iter_ticket_files(hive_path):
             # Check if ticket file is newer than index
             if ticket_path.stat().st_mtime > index_mtime:
