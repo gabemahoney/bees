@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Clarify the engineering guide's pipeline bulk-load exception to `read_ticket()`: query evaluators parse frontmatter directly for performance without populating the ticket cache (b.cum).
 - Index generation now lists only each hive's own tickets, excluding tickets in registered nested hives (b.e11).
 - Hive walks and mutation guards now recognize markerless nested hives registered through symlinks, protecting their tickets from enclosing-hive scans and deletes (b.zxb).
 - Correct stale move-bee, caching, storage and validation documentation; simplify README and PyPI README setup, moving alternate client, upgrade and uninstall steps to `docs/advanced-usage.md`; replace architecture code/config examples with prose (b.65v).
