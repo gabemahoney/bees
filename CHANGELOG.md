@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Queries and undertaker now skip ticket files with malformed required fields or relationship shapes, allowing healthy tickets to load and query results to sort normally (b.3ki).
 - Clarify the engineering guide's pipeline bulk-load exception to `read_ticket()`: query evaluators parse frontmatter directly for performance without populating the ticket cache (b.cum).
 - Index generation now lists only each hive's own tickets, excluding tickets in registered nested hives (b.e11).
 - Hive walks and mutation guards now recognize markerless nested hives registered through symlinks, protecting their tickets from enclosing-hive scans and deletes (b.zxb).

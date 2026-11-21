@@ -74,7 +74,7 @@ The undertaker uses this mode when reading GUIDs from cemetery files before rena
 Bulk operations that load `Ticket` objects use `read_ticket()` with the default `use_cache=True`. These callers pass an explicit `file_path` after discovery:
 
 - **`list_tickets()`** (`src/paths.py`): Discovers ticket files via `iter_ticket_files()`, then calls `read_ticket(ticket_id, file_path=path)` for each. Ticket parsing is cache-backed; only directory traversal touches the disk unconditionally.
-**Pipeline exception:** `PipelineEvaluator._load_tickets()` (`src/pipeline.py`) discovers files with `iter_ticket_files()` and calls `parse_frontmatter()` directly, skipping parse failures and files without a truthy `schema_version`. It builds a read-only query dictionary once per evaluator and neither reads nor populates the ticket cache. A new evaluator reads the files again.
+**Pipeline exception:** `PipelineEvaluator._load_tickets()` (`src/pipeline.py`) discovers files with `iter_ticket_files()` and calls `parse_frontmatter()` directly, skipping parse failures and files without a truthy `schema_version`. It uses `validate_structure()` for required fields and checks parent and relationship-list shapes before indexing; structurally invalid files are skipped with a warning. It builds a read-only query dictionary once per evaluator and neither reads nor populates the ticket cache. A new evaluator reads the files again.
 
 `infer_ticket_type_from_id()` (`src/paths.py`) also uses the cache, but delegates to `get_ticket_type()`, which calls `read_ticket(ticket_id)` without a path. It follows the ID-only flow in [Read-Through Behavior](#read-through-behavior), using a cached path or checking computed paths in configured hives; it does not perform a directory search.
 

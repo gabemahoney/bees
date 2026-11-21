@@ -11,8 +11,62 @@ from typing import Any
 from src.graph_executor import GraphExecutor
 from src.query_parser import QueryParser
 from src.search_executor import SearchExecutor
+from src.validator import ValidationError, validate_structure
 
 logger = logging.getLogger(__name__)
+
+
+def _validate_ticket_structure(frontmatter: dict[str, Any]) -> None:
+    """Validate required fields and the relationship shapes used by query execution."""
+    validate_structure(frontmatter)
+    parent = frontmatter.get("parent")
+    if parent is not None and not isinstance(parent, str):
+        raise ValidationError("Field 'parent' must be a string or null")
+    for field in ("children", "up_dependencies", "down_dependencies"):
+        value = frontmatter.get(field, [])
+        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+            raise ValidationError(f"Field '{field}' must be a list of strings")
+
+
+def _load_ticket_data(md_file: Path, hive_name: str) -> dict[str, Any] | None:
+    """Parse and build one query dictionary without accessing the ticket cache.
+
+    Parse failures and files without a truthy schema_version are silently skipped.
+    Structurally invalid tickets are skipped with a warning before indexing;
+    business rules remain the linter's concern.
+    """
+    from src.parser import parse_frontmatter
+
+    try:
+        fm, _ = parse_frontmatter(md_file)
+    except Exception:
+        return None
+    if not fm.get("schema_version"):
+        return None
+
+    try:
+        _validate_ticket_structure(fm)
+    except ValidationError as e:
+        logger.warning(f"Skipping {md_file}: {e}")
+        return None
+
+    return {
+        "id": fm["id"],
+        "title": fm.get("title"),
+        "issue_type": fm.get("type") or "",  # 'type' field maps to 'issue_type'
+        "status": fm.get("status") or "",
+        "tags": fm.get("tags", []),
+        "parent": fm.get("parent"),
+        "children": fm.get("children", []),
+        "up_dependencies": fm.get("up_dependencies", []),
+        "down_dependencies": fm.get("down_dependencies", []),
+        "hive": hive_name,
+        "guid": fm.get("guid"),
+        "created_at": fm.get("created_at"),
+        "schema_version": fm.get("schema_version"),
+        # As read: None when absent, null or empty; invalid stored values pass through.
+        "priority": None if fm.get("priority") == "" else fm.get("priority"),
+    }
 
 
 class PipelineEvaluator:
@@ -64,26 +118,16 @@ class PipelineEvaluator:
         logger.info(f"Loaded {len(self.tickets)} tickets into memory from all hives")
 
     def _load_tickets(self) -> None:
-        """Load all tickets from markdown files with YAML frontmatter from all configured hives.
+        """Load configured hives, then build reverse relationships in a separate pass.
 
-        Scans hive directories recursively (hierarchical storage) for **/*.md files and parses
-        YAML frontmatter from each. Only processes files with schema_version field.
-        Excludes special directories (eggs/, evicted/, .hive/) and index.md files.
-        Only includes files matching {ticket_id}/{ticket_id}.md pattern.
-
-        NOTE: This method intentionally bypasses read_ticket() and the ticket cache
-        (see engineering best practices Section 8). The bypass is valid here because:
-        - The pipeline holds a read-only in-memory dict; it never writes ticket files.
-        - Tickets are loaded once at init and never re-read during a pipeline lifetime.
-        - No cache interaction occurs: we neither read from nor populate the ticket cache.
-        Files missing schema_version are skipped (not bees tickets). Parse failures
-        (corrupted files) are also silently skipped.
-
-        Raises:
-            FileNotFoundError: If hive directory not found
+        iter_ticket_files() respects hive boundaries and excludes special directories
+        and index files. Missing hives warn and skip. _load_ticket_data() handles
+        per-file parsing, structural validation and skips before indexing.
+        This bulk path intentionally bypasses read_ticket() and the ticket cache
+        (engineering best practices Section 8): query dictionaries are loaded once,
+        reused for this evaluator's lifetime, and never written back to ticket files.
+        Neither loading helper reads from nor populates the ticket cache.
         """
-        from src.parser import parse_frontmatter
-
         # Determine which hives to load from
         if self.hive_collection is not None:
             hive_items = self.hive_collection
@@ -114,36 +158,9 @@ class PipelineEvaluator:
             from src.paths import iter_ticket_files
 
             for md_file in iter_ticket_files(hive_path):
-                # Skip non-ticket files (no schema_version) and parse failures
-                try:
-                    fm, _ = parse_frontmatter(md_file)
-                except Exception:
-                    continue
-                if not fm.get("schema_version"):
-                    continue
-
-                ticket_id = fm.get("id")
-                if not ticket_id:
-                    logger.warning(f"Skipping {md_file}: no ID in frontmatter")
-                    continue
-
-                self.tickets[ticket_id] = {
-                    "id": ticket_id,
-                    "title": fm.get("title"),
-                    "issue_type": fm.get("type") or "",  # 'type' field maps to 'issue_type'
-                    "status": fm.get("status") or "",
-                    "tags": fm.get("tags", []),
-                    "parent": fm.get("parent"),
-                    "children": fm.get("children", []),
-                    "up_dependencies": fm.get("up_dependencies", []),
-                    "down_dependencies": fm.get("down_dependencies", []),
-                    "hive": hive_name,
-                    "guid": fm.get("guid"),
-                    "created_at": fm.get("created_at"),
-                    "schema_version": fm.get("schema_version"),
-                    # As read: None when absent, null or empty; invalid stored values pass through.
-                    "priority": None if fm.get("priority") == "" else fm.get("priority"),
-                }
+                ticket_data = _load_ticket_data(md_file, hive_name)
+                if ticket_data is not None:
+                    self.tickets[ticket_data["id"]] = ticket_data
 
         # Second pass: Build reverse relationships (children from parents, etc)
         self._build_reverse_relationships()
