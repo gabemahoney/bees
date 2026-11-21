@@ -21,12 +21,12 @@ SCOPE - Tests that DON'T belong here:
 - ID parsing -> test_paths.py
 - ID validation in linter -> test_linter.py
 - Hive operations -> test_colonize_hive.py, test_mcp_hive_*.py
-- Ticket creation using IDs -> test_create_ticket.py
+- Ticket creation using IDs -> test_create_ticket_core.py
 
 RELATED FILES:
 - test_paths.py: ID parsing functions
 - test_linter.py: Linter ID validation
-- test_create_ticket.py: Using ID generation
+- test_create_ticket_core.py: Using ID generation
 """
 
 import pytest

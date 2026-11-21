@@ -16,15 +16,15 @@ SCOPE - Tests that belong here:
 - Multi-ticket sync scenarios
 
 SCOPE - Tests that DON'T belong here:
-- Ticket CRUD operations -> test_mcp_server.py, test_create_ticket.py
-- Relationship validation at creation -> test_create_ticket.py
+- Ticket CRUD operations -> test_mcp_server.py, test_create_ticket_core.py
+- Relationship validation at creation -> test_create_ticket_relationships.py
 - Cycle detection -> test_linter_cycles.py
-- Dependency type matching -> test_create_ticket.py
+- Dependency type matching -> test_create_ticket_relationships.py
 - Cascade deletion -> test_delete_ticket.py
 
 RELATED FILES:
 - test_mcp_server.py: Update operations that trigger sync
-- test_create_ticket.py: Initial relationship setup
+- test_create_ticket_relationships.py: Initial relationship setup
 - test_linter.py: Bidirectional validation (verify sync worked)
 - test_delete_ticket.py: Cascade deletion and cleanup
 """

@@ -17,13 +17,13 @@ SCOPE - Tests that belong here:
 SCOPE - Tests that DON'T belong here:
 - Ticket reading -> test_reader.py
 - Ticket factories -> test_ticket_factory.py (factory object creation)
-- Ticket creation logic -> test_create_ticket.py
+- Ticket creation logic -> test_create_ticket_core.py
 - Path resolution -> test_paths.py
 
 RELATED FILES:
 - test_reader.py: Ticket file reading (inverse operation)
 - test_ticket_factory.py: Ticket object creation
-- test_create_ticket.py: End-to-end ticket creation
+- test_create_ticket_core.py: End-to-end ticket creation
 - test_paths.py: Path resolution for write operations
 """
 

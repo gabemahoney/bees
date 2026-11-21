@@ -368,7 +368,11 @@ def hive_tier_config():
 
 **New test for ticket creation?** Read file docstrings first:
 - Complete N-tier chain → `test_tier_hierarchy_validation.py`
-- Core validation/relationships/hive behavior → `test_create_ticket.py`
+- Core creation, child tickets, ID format and validation → `test_create_ticket_core.py`
+- Creation relationships and dependencies → `test_create_ticket_relationships.py`
+- Hive selection and validation → `test_create_ticket_hives.py`
+- Per-hive tier enforcement and updates → `test_create_ticket_tiers.py`
+- Creation status validation and CLI status help → `test_create_ticket_status.py`
 
 **New fixture?** Check conftest.py first to avoid duplication.
 

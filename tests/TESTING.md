@@ -160,7 +160,7 @@ The following fixtures were removed from conftest.py and migrated to parameteriz
 - `single_hive` -> `hive_tier_config`
 - `multi_hive` -> `multi_hive_config`
 - `hive_with_tickets` -> `ticket_hierarchy`
-- `temp_tickets_dir` -> local fixture in `test_create_ticket.py`
+- `temp_tickets_dir` -> local fixture in `test_create_ticket_hives.py`
 
 ---
 
@@ -980,4 +980,4 @@ The following fixtures remain for backward compatibility but should not be used 
 - **single_hive**: Removed. Use `hive_tier_config` instead
 - **multi_hive**: Removed. Use `multi_hive_config` instead
 - **hive_with_tickets**: Removed. Use `ticket_hierarchy` instead
-- **temp_tickets_dir**: Removed from conftest. Local fixture in `test_create_ticket.py`
+- **temp_tickets_dir**: Removed from conftest. Local fixture in `test_create_ticket_hives.py`

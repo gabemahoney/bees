@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Split ticket creation tests by feature area, preserving all existing test cases (b.uqx).
 - Undertaker errors now include `error_type`, including `hive_not_found` for unknown or invisible hives (b.b8w).
 - Undertaker cemetery reads no longer cache archived tickets when an archive rename is skipped (b.eir).
 - Corrected frontmatter docs: the linter flags only six deny-listed keys; ticket rewrites drop all unknown and deny-listed keys (b.oji).

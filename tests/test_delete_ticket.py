@@ -19,7 +19,7 @@ SCOPE - Tests that belong here:
 - Safety guards: hive root, a ticket directory that holds another hive or lies inside one
 
 SCOPE - Tests that DON'T belong here:
-- Ticket creation -> test_create_ticket.py
+- Ticket creation -> test_create_ticket_core.py
 - Ticket updates -> test_mcp_server.py
 - Relationship modification (non-delete) -> test_mcp_relationships.py
 - MCP server integration -> test_mcp_server.py (uses deletion logic)
@@ -27,7 +27,7 @@ SCOPE - Tests that DON'T belong here:
 RELATED FILES:
 - test_mcp_server.py: MCP integration for delete operations
 - test_mcp_relationships.py: Relationship management
-- test_create_ticket.py: Ticket creation (opposite operation)
+- test_create_ticket_core.py: Ticket creation (opposite operation)
 """
 
 import shutil
