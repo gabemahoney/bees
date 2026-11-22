@@ -5,7 +5,7 @@
 The relationship synchronization module (`src/mcp_relationships.py`) maintains bidirectional consistency for all ticket relationships. All create/update/delete operations use this module to ensure atomicity and data integrity.
 
 **Core Principle**: When a relationship is created or modified, both sides must be updated. For example:
-- Adding ticket B as child of A updates both A's `children` array and B's `parent` field
+- Creating ticket B with `parent` set to A updates both A's `children` array and B's `parent` field
 - Adding B as dependent on A updates both A's `down_dependencies` and B's `up_dependencies`
 
 This bidirectional sync prevents inconsistencies and ensures graph traversal works correctly in both directions.
@@ -27,8 +27,9 @@ Type validation uses `infer_ticket_type_from_id()` for lightweight checks withou
 
 Parent/child relationships are **immutable after ticket creation**:
 
-- Parent is set at ticket creation time via `create_ticket`
-- Children are managed only through `create_ticket` and `delete_ticket` operations
+- Parent is set at ticket creation time via `create_ticket(parent=...)`
+- Create children separately with `parent` set to the existing parent's ID; deleting a child removes it from that parent's `children`
+- Non-empty `children` on create is rejected with `invalid_children` before anything is written, over CLI (exit 1) and MCP. Null and empty lists remain accepted. Existing tickets cannot be adopted because their IDs encode their parent
 - `update_ticket` rejects any attempts to modify `parent` or `children` fields
 - To change parent relationships, delete and recreate the ticket
 
@@ -39,7 +40,7 @@ Parent/child relationships are **immutable after ticket creation**:
 Parent/child relationships are synchronized bidirectionally at creation:
 
 1. **Setting Parent at Creation**: Specifying `parent` in `create_ticket` automatically adds the new ticket to parent's `children` array
-2. **Adding Child at Creation**: Creating a child ticket with a parent automatically sets the child's `parent` field
+2. **Storing the Child's Parent**: The new child ticket's `parent` field and ID encode that same parent
 
 The bidirectional sync ensures both sides of the relationship are always consistent.
 

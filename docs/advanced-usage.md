@@ -214,7 +214,7 @@ Pass a JSON array of strings or `null` to `create-ticket --tags/--children/--up-
 
 Other CLI argument errors, including unknown flags or subcommands, missing required arguments, invalid choices and mutually exclusive options, use the same `usage_error` JSON format and exit 2. Invoking `bees` without a subcommand also returns this error ("a subcommand is required"). Outside `serve`, passing both `--config` and `--test-config` returns this error with message "Error: --config and --test-config are mutually exclusive.". For `serve`, that config conflict retains its stderr message and exit 1; omitting both transport flags prints usage and exits 2.
 
-`--add-tags null` and `--remove-tags null` leave tags alone; `create-ticket --children null` links no children. Empty arrays are valid too.
+`--add-tags null` and `--remove-tags null` leave tags alone. `create-ticket --children` accepts only `null` or `[]`; a non-empty list returns exit 1 with `error_type: invalid_children` before anything is written. Create children separately with `--parent` set to the existing parent's ID. MCP `create_ticket(children=...)` follows the same rule.
 
 ## Reference Materials
 

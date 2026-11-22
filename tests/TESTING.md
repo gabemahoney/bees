@@ -151,6 +151,10 @@ Move parity cases restore moved live directories in `prepare()` and check actual
 
 Filesystem and parsing operations remain real. Use narrow spies for lookup scan/read observations and deterministic injection at resolution, config loading, marker probing or enumeration for failure cases. For later file-link failures, arrange an actual own-child GUID read first and retain a healthy hive's shared-ID specimen. A narrow `Path.resolve` injection supplies older Python's `RuntimeError` loop form. Freshness setups change files, link targets or all-scope registrations and call again immediately, without sleeps, cache clears or state resets; no cost-instrumentation test is added for the ownership helper.
 
+### Creation Relationship Transports
+
+`test_create_ticket_relationships.py`'s local `create_via` fixture uses `isolated_bees_env` for a private two-tier hive and calls the real CLI entry or the in-memory FastMCP `create_ticket` tool. Its rejection tests snapshot the whole temporary environment, including the hive and config, to verify that non-empty `children` changes nothing; separate cases keep null and empty lists accepted.
+
 ### Integration Phase Replay
 
 `test_integration_phases.py`'s `replay` fixture runs a generated shell script containing the integration runner's helpers and calls, with each test replaced by a passing stub. It never runs real bees commands or `tests/integration.sh`. Named starts include `test_undertaker_show_archive_hint`, which replays only `test_undertaker_setup` and `test_undertaker_yaml_query` before that check. In Docker, the real check uses their archived bee and saved GUID to verify successful CLI output, the original ID still not found live, and the hint's registered hive, existing absolute file path and message. The matching plain-English case is under b.qi9's Phase 5 epic; generic range and routing checks validate the shifted script numbers against the worktree's plan.

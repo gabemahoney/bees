@@ -113,5 +113,5 @@ Outside `write_ticket_file()`, these operations call `cache.evict(ticket_id)` di
 
 ### Create Operations
 
-Creating a new ticket does not evict any cache entry for the new ticket itself — there is no prior cache entry to remove. `write_ticket_file()` calls `cache.evict()` internally, which is a no-op when no entry exists. Relationship sync during creation (wiring up parent, children, and dependencies) calls `write_ticket_file()` for each related ticket; the writer handles their evictions.
+Creating a new ticket does not evict any cache entry for the new ticket itself — there is no prior cache entry to remove. `write_ticket_file()` calls `cache.evict()` internally, which is a no-op when no entry exists. Relationship sync during creation adds a new child to its parent's `children` array and syncs dependency backlinks. It calls `write_ticket_file()` for each related ticket; the writer handles their evictions. Existing tickets cannot be adopted by passing `children` on create: non-empty lists return `invalid_children`, while null and empty lists remain accepted.
 

@@ -69,11 +69,11 @@ def _help() -> dict[str, Any]:
     PARENT/CHILD RELATIONSHIPS
     - Valid pairs: Follow tier hierarchy (t0→t1, t1→t2, t2→t3, etc.)
     - Hierarchy determined by child_tiers configuration in ~/.bees/config.json
-    - Bidirectional sync: Setting A.parent=B auto-updates B.children to include A
-    - Bidirectional sync: Setting A.children=[C] auto-updates C.parent=A
-    - Update behavior: Removing A from B.children nullifies A.parent (except child tiers)
+    - Create children separately with parent=B; B.children is updated to include each new child
+    - On create, non-empty children returns invalid_children before writing; null and [] are accepted
+    - Updates cannot change parent or children
     - Delete cascade: Two-phase bottom-up algorithm deletes entire child subtree (fail-fast on read errors)
-    - Delete behavior: Parent's children array is updated to remove the deleted ticket;
+    - Delete behavior: Delete a child to remove it from its parent's children array;
       other relationship fields in surviving tickets are not modified; dangling refs detected by linter
     - Child tier constraint: All child tiers (t1, t2, t3...) require parent field
 
@@ -122,7 +122,15 @@ def _help() -> dict[str, Any]:
                     "description": "UTF-8 body file; mutually exclusive with body",
                 },
                 {"name": "parent", "type": "str", "required": False, "description": "Parent ticket ID"},
-                {"name": "children", "type": "list[str]", "required": False, "description": "Child ticket IDs"},
+                {
+                    "name": "children",
+                    "type": "list[str] | null",
+                    "required": False,
+                    "description": (
+                        "Must be null or []; non-empty lists return invalid_children before writing. "
+                        "Create children separately with parent set to this ticket's ID."
+                    ),
+                },
                 {
                     "name": "up_deps",
                     "type": "list[str]",
@@ -472,11 +480,11 @@ STATUS_VALUES
 PARENT/CHILD RELATIONSHIPS
 - Valid pairs: Follow tier hierarchy (t0→t1, t1→t2, t2→t3, etc.)
 - Hierarchy determined by child_tiers configuration in ~/.bees/config.json
-- Bidirectional sync: Setting A.parent=B auto-updates B.children to include A
-- Bidirectional sync: Setting A.children=[C] auto-updates C.parent=A
-- Update behavior: Removing A from B.children nullifies A.parent (except child tiers)
+- Create children separately with parent=B; B.children is updated to include each new child
+- On create, non-empty children returns invalid_children before writing; null and [] are accepted
+- Updates cannot change parent or children
 - Delete cascade: Two-phase bottom-up algorithm deletes entire child subtree (fail-fast on read errors)
-- Delete behavior: Parent's children array is updated to remove the deleted ticket;
+- Delete behavior: Delete a child to remove it from its parent's children array;
   other relationship fields in surviving tickets are not modified; dangling refs detected by linter
 - Child tier constraint: All child tiers (t1, t2, t3...) require parent field
 

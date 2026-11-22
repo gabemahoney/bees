@@ -329,8 +329,8 @@ async def create_ticket(
                    Mutually exclusive with body. No size cap applies to file-sourced content.
         parent: Parent ticket ID. Required for child-tier tickets; omit for bees.
                 The parent ticket's children field is updated automatically.
-        children: Child ticket IDs to link at creation time. Bidirectional relationship
-                  is updated automatically — the child tickets' parent field will be set.
+        children: Must be null or empty; non-empty lists return invalid_children without writing.
+                  Create children separately with parent set to this ticket's ID.
         up_deps: Ticket IDs that must be resolved before this one.
         down_deps: Ticket IDs that this one must be resolved before.
         tags: List of string tags.

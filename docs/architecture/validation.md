@@ -111,7 +111,7 @@ The CLI checks these JSON options before invoking core write operations:
 
 A parsed value of any other shape (including a list containing non-strings) returns exit 1 with status `error`, error type `invalid_argument`, and message "<option> must be a list of strings or null", where `<option>` includes the leading `--`. Stdout contains the JSON error, stderr is empty, and tickets, hives and config remain unchanged. Malformed JSON returns the `usage_error` JSON response on stdout with exit 2 and empty stderr.
 
-Empty lists and `null` remain accepted. In particular, `--add-tags null` and `--remove-tags null` perform no tag operation, and `--children null` links no children at creation. Other options retain their existing null semantics, including `colonize-hive --status-values null` disabling inherited status enforcement.
+Empty lists and `null` remain accepted. In particular, `--add-tags null` and `--remove-tags null` perform no tag operation. On create, `children` must be null or empty: a non-empty list returns `invalid_children` before anything is written, over both CLI (exit 1) and MCP. Create children separately with `parent` set to the existing parent's ID. Other options retain their existing null semantics, including `colonize-hive --status-values null` disabling inherited status enforcement.
 
 The MCP tools already enforce these list-of-string shapes through their typed parameters and FastMCP/pydantic validation. MCP `colonize_hive` has no `status_values` parameter; `set_status_values` accepts a typed list of strings or null. CLI `--child-tiers`, `set-types` and `set-status-values` retain their existing validation.
 

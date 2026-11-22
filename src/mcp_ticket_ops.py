@@ -327,7 +327,7 @@ async def _create_ticket(
         hive_name: Hive name determining storage location (required, e.g., "backend" stores in backend hive)
         body: Markdown body content of the ticket
         parent: Parent ticket ID (required for tier types, not allowed for bees)
-        children: List of child ticket IDs
+        children: Must be null or empty; create children separately with parent set to this ticket's ID
         up_dependencies: List of ticket IDs that this ticket depends on (blocking tickets)
         down_dependencies: List of ticket IDs that depend on this ticket
         tags: List of tag strings
@@ -356,6 +356,16 @@ async def _create_ticket(
     # Validate priority before any write or relationship sync
     if (priority_err := _priority_error(priority)) is not None:
         return priority_err
+
+    if children:
+        return {
+            "status": "error",
+            "error_type": "invalid_children",
+            "message": (
+                "children must be null or empty. "
+                "Create child tickets separately with parent set to this ticket's ID."
+            ),
+        }
 
     # Validate hive_name (required parameter)
     if not hive_name or not hive_name.strip():
@@ -473,14 +483,6 @@ async def _create_ticket(
         except ValueError as e:
             return {"status": "error", "error_type": "invalid_dependency", "message": str(e)}
 
-    # Validate children tickets exist
-    if children:
-        for child_id in children:
-            if not compute_ticket_path(child_id, hive_path).exists():
-                error_msg = f"Child ticket does not exist: {child_id}"
-                logger.error(error_msg)
-                return {"status": "error", "error_type": "invalid_dependency", "message": error_msg}
-
     # Check for circular dependencies
     if up_dependencies and down_dependencies:
         circular_deps = set(up_dependencies) & set(down_dependencies)
@@ -568,7 +570,6 @@ async def _create_ticket(
         _update_bidirectional_relationships(
             new_ticket_id=ticket_id,
             parent=parent,
-            children=children,
             up_dependencies=up_dependencies,
             down_dependencies=down_dependencies,
             hive_name=normalized_hive,

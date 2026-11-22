@@ -57,7 +57,6 @@ from tests.test_constants import (
     TICKET_ID_EP2,
     TICKET_ID_MCP_SUBTASK,
     TICKET_ID_MCP_TASK_A,
-    TICKET_ID_MCP_TASK_B,
     TICKET_ID_NONEXISTENT,
     TITLE_TEST_BEE,
 )
@@ -188,21 +187,6 @@ class TestUpdateBidirectionalRelationships:
         parent_ticket = read_ticket(TICKET_ID_EP1, file_path=parent_path)
         assert TICKET_ID_MCP_TASK_A in parent_ticket.children
 
-    def test_update_with_children(self, setup_hive):
-        """Test updating children relationship sets parent on each child."""
-        create_test_bee(TICKET_ID_EP1)
-        create_test_task(TICKET_ID_MCP_TASK_A)
-        create_test_task(TICKET_ID_MCP_TASK_B)
-
-        _update_bidirectional_relationships(
-            new_ticket_id=TICKET_ID_EP1, children=[TICKET_ID_MCP_TASK_A, TICKET_ID_MCP_TASK_B]
-        )
-
-        for child_id in [TICKET_ID_MCP_TASK_A, TICKET_ID_MCP_TASK_B]:
-            child_path = get_ticket_path(child_id, "t1", "default")
-            child_ticket = read_ticket(child_id, file_path=child_path)
-            assert child_ticket.parent == TICKET_ID_EP1
-
     def test_update_with_up_dependencies(self, setup_hive):
         """Test updating up_dependencies adds to blocking ticket's down_dependencies."""
         create_test_bee(TICKET_ID_EP1)
@@ -240,28 +224,12 @@ class TestUpdateBidirectionalRelationships:
         parent_ticket = read_ticket(TICKET_ID_EP1, file_path=parent_path)
         assert TICKET_ID_MCP_TASK_A in parent_ticket.children
 
-    @pytest.mark.parametrize(
-        "field,kwargs,match",
-        [
-            pytest.param(
-                "parent", {"parent": TICKET_ID_NONEXISTENT}, "Parent ticket not found", id="nonexistent_parent"
-            ),
-            pytest.param(
-                "children", {"children": [TICKET_ID_NONEXISTENT]}, "Child ticket not found", id="nonexistent_child"
-            ),
-        ],
-    )
-    def test_update_nonexistent_reference_raises_error(self, setup_hive, field, kwargs, match):
-        """Test that referencing nonexistent parent/child raises ValueError."""
-        if field == "parent":
-            create_test_task(TICKET_ID_MCP_TASK_A)
-            kwargs["new_ticket_id"] = TICKET_ID_MCP_TASK_A
-        else:
-            create_test_bee(TICKET_ID_EP1)
-            kwargs["new_ticket_id"] = TICKET_ID_EP1
+    def test_update_nonexistent_parent_raises_error(self, setup_hive):
+        """Referencing a nonexistent parent raises ValueError."""
+        create_test_task(TICKET_ID_MCP_TASK_A)
 
-        with pytest.raises(ValueError, match=match):
-            _update_bidirectional_relationships(**kwargs)
+        with pytest.raises(ValueError, match="Parent ticket not found"):
+            _update_bidirectional_relationships(new_ticket_id=TICKET_ID_MCP_TASK_A, parent=TICKET_ID_NONEXISTENT)
 
 
 class TestAddChildToParent:
@@ -510,7 +478,6 @@ class TestEdgeCases:
         "kwargs",
         [
             pytest.param({"parent": None}, id="null_parent"),
-            pytest.param({"children": []}, id="empty_children"),
             pytest.param({"up_dependencies": [], "down_dependencies": []}, id="empty_deps"),
         ],
     )

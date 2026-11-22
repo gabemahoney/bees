@@ -1,16 +1,94 @@
-"""Parent/child relationships and dependencies during ticket creation."""
+"""Parent/child relationships and dependencies during ticket creation, including CLI/MCP rejection."""
+
+import asyncio
+import json
 
 import pytest
+from fastmcp import Client
 
-from src.mcp_server import _create_ticket
+from src.mcp_server import _create_ticket, mcp
 from src.mcp_ticket_ops import _update_ticket
-from src.paths import get_ticket_path
+from src.paths import compute_ticket_path, get_ticket_path
 from src.reader import read_ticket
-from tests.helpers import setup_child_tiers
+from tests.helpers import setup_child_tiers, snapshot_diff, tree_snapshot
 from tests.test_constants import (
     HIVE_BACKEND,
+    TICKET_ID_NONEXISTENT,
     TITLE_PARENT_BEE,
 )
+
+
+@pytest.fixture(params=["cli", "mcp"])
+def create_via(request, cli_runner, isolated_bees_env):
+    """Create through the real CLI entry or in-memory MCP tool in a private two-tier hive."""
+    hive = isolated_bees_env.create_hive("test")
+    isolated_bees_env.write_config(child_tiers={"t1": ["Task", "Tasks"]})
+
+    async def call_tool(arguments):
+        async with Client(mcp) as client:
+            result = await client.call_tool(
+                "create_ticket", {"repo_root": str(hive.parent), **arguments}, raise_on_error=False
+            )
+        assert not result.is_error
+        return result.data
+
+    def create(expected_exit=0, **arguments):
+        arguments = {"ticket_type": "bee", "title": "New ticket", "hive": "test", **arguments}
+        if request.param == "cli":
+            argv = ["create-ticket"]
+            for name, value in arguments.items():
+                argv.extend([f"--{name.replace('_', '-')}", value if isinstance(value, str) else json.dumps(value)])
+            stdout, exit_code = cli_runner(argv)
+            result = json.loads(stdout)
+            assert exit_code == expected_exit, result
+        else:
+            result = asyncio.run(call_tool(arguments))
+        if expected_exit == 0:
+            assert result["status"] == "success", result
+        return result
+
+    return hive, create
+
+
+@pytest.mark.parametrize("scenario", ["orphan_bee", "parented_t1", "wrong_tier", "nonexistent"])
+def test_create_rejects_nonempty_children_without_writes(create_via, scenario):
+    """Regression b.ygb: adoption is rejected before creating a ticket or rewriting any relationship."""
+    hive, create = create_via
+    parent = None
+    new_arguments = {}
+    if scenario == "nonexistent":
+        child_id = TICKET_ID_NONEXISTENT
+    else:
+        bee_id = create(title="Original bee")["ticket_id"]
+        child_id = bee_id
+        if scenario != "orphan_bee":
+            parent = bee_id
+            child_id = create(ticket_type="t1", title="Existing child", parent=parent)["ticket_id"]
+        if scenario == "wrong_tier":
+            other_bee_id = create(title="Other bee")["ticket_id"]
+            new_arguments = {"ticket_type": "t1", "parent": other_bee_id}
+        assert read_ticket(child_id, file_path=compute_ticket_path(child_id, hive)).parent == parent
+    before = tree_snapshot(hive.parent)
+
+    result = create(expected_exit=1, children=[child_id], **new_arguments)
+
+    assert result["status"] == "error"
+    assert result["error_type"] == "invalid_children"
+    assert snapshot_diff(before, tree_snapshot(hive.parent)) == (set(), set(), set())
+    if scenario != "nonexistent":
+        assert read_ticket(child_id, file_path=compute_ticket_path(child_id, hive)).parent == parent
+
+
+@pytest.mark.parametrize("children", [None, []], ids=["null", "empty"])
+def test_create_accepts_empty_children(create_via, children):
+    """Both transports keep accepting null and empty children without linking existing tickets."""
+    hive, create = create_via
+
+    result = create(children=children)
+
+    ticket = read_ticket(result["ticket_id"], file_path=compute_ticket_path(result["ticket_id"], hive))
+    assert ticket.children == []
+    assert ticket.parent is None
 
 
 class TestBidirectionalRelationships:

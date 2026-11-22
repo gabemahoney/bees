@@ -512,7 +512,7 @@ Parameters:
 - `body`: optional markdown body
 - `body_file`: optional path to a UTF-8 file whose contents become the body; mutually exclusive with `body`
 - `parent`: required for child tiers; forbidden for bees
-- `children`: optional list of child ticket IDs to link
+- `children`: must be null or empty; non-empty lists return `invalid_children` before anything is written. Create children separately with `parent` set to this ticket's ID
 - `up_deps`: optional list of blocking ticket IDs (stored as `up_dependencies`)
 - `down_deps`: optional list of dependent ticket IDs (stored as `down_dependencies`)
 - `tags`: optional list of strings
@@ -521,7 +521,7 @@ Parameters:
 - `priority`: optional integer (zero and negative allowed) or null; null or omitted means no priority. Strictly an integer: a boolean, float, or string is rejected with `invalid_priority`, never coerced. Over MCP the rejection is a normal tool result, not a raw input-validation error. The one exception is the exact lowercase text `null` (how some LLM tool-call layers deliver JSON null), which is treated as null, as CLI `--priority null` is
 
 Process:
-1. Validate `priority` is an integer or null, before anything is written
+1. Validate `priority` is an integer or null and `children` is null or empty, before anything is written
 2. Resolve `hive` (accepts display name or normalized name)
 3. Validate `ticket_type` against hive's tier config (friendly names resolved to canonical)
 4. If child tier: validate parent exists and is correct tier (t1 needs bee parent, t2 needs t1, etc.)
@@ -536,7 +536,7 @@ Process:
 
 Returns: `{status: "success", ticket_id, guid}`
 
-Errors: `invalid_ticket_type`, `invalid_parent`, `invalid_status`, `invalid_dependency`, `circular_dependency`, `invalid_priority`
+Errors: `invalid_ticket_type`, `invalid_parent`, `invalid_children`, `invalid_status`, `invalid_dependency`, `circular_dependency`, `invalid_priority`
 
 ### 8.2 Show Ticket
 
@@ -1697,7 +1697,7 @@ Args:
 - `body`: Optional markdown body. Must be at most 10000 characters; for longer bodies use a short stub here and loop `append_ticket_body`. Literal \n and \t sequences are expanded to a newline and tab. Mutually exclusive with body_file.
 - `body_file`: Path to a file whose UTF-8 contents are used as the body. Stored verbatim: escape sequences such as \n are not interpreted. Mutually exclusive with body. No size cap applies to file-sourced content.
 - `parent`: Parent ticket ID. Required for child-tier tickets; omit for bees. The parent ticket's children field is updated automatically.
-- `children`: Child ticket IDs to link at creation time. Bidirectional relationship is updated automatically — the child tickets' parent field will be set.
+- `children`: Must be null or empty; non-empty lists return `invalid_children` before anything is written. Create children separately with `parent` set to this ticket's ID.
 - `up_deps`: Ticket IDs that must be resolved before this one.
 - `down_deps`: Ticket IDs that this one must be resolved before.
 - `tags`: List of string tags.
@@ -2091,7 +2091,9 @@ usage: bees create-ticket --ticket-type TYPE --title TITLE --hive HIVE
                         interpreted. No size cap — use this to write bodies
                         larger than 10000 characters without chunking.
   --parent ID           Parent ticket ID. Required for child-tier tickets.
-  --children JSON       JSON array of child IDs to link
+  --children JSON       Must be null or []; non-empty lists return invalid_children
+                        without writing. Create children separately with --parent
+                        set to this ticket's ID.
   --up-deps JSON        JSON array of ticket IDs that must be resolved BEFORE this one
   --down-deps JSON      JSON array of ticket IDs this ticket must be resolved BEFORE
   --tags JSON           JSON array of tag strings e.g. '["bug","urgent"]'

@@ -2,9 +2,9 @@
 Bidirectional Relationship Synchronization Module
 
 This module handles bidirectional relationship synchronization for the Bees ticket
-management system. It ensures that when tickets are created or updated with
-relationships (parent/child, dependencies), the related tickets are automatically
-updated to maintain consistency.
+management system. Creating a child with parent set updates that parent's children
+array. Creating or updating dependencies updates the related tickets to maintain
+consistency. Updates cannot change parent or children.
 
 The module provides:
 - _update_bidirectional_relationships(): Main entry point for syncing relationships
@@ -16,7 +16,7 @@ The module provides:
 
 Used by:
 - create_ticket: To establish initial bidirectional relationships
-- update_ticket: To sync changes when relationships are modified
+- update_ticket: To sync dependency changes
 - delete_ticket: To clean up references when tickets are deleted
 
 Architecture:
@@ -109,7 +109,6 @@ def _requires_parent(ticket_type: str) -> bool:
 def _update_bidirectional_relationships(
     new_ticket_id: str,
     parent: str | None = None,
-    children: list[str] | None = None,
     up_dependencies: list[str] | None = None,
     down_dependencies: list[str] | None = None,
     hive_name: str | None = None,
@@ -123,7 +122,6 @@ def _update_bidirectional_relationships(
     Args:
         new_ticket_id: The ID of the newly created ticket
         parent: Parent ticket ID (if set, add new_ticket_id to parent's children)
-        children: List of child ticket IDs (if set, add new_ticket_id to each child's parent)
         up_dependencies: List of blocking ticket IDs (add new_ticket_id to their down_dependencies)
         down_dependencies: List of blocked ticket IDs (add new_ticket_id to their up_dependencies)
 
@@ -171,44 +169,6 @@ def _update_bidirectional_relationships(
             hive_name=parent_hive,
         )
         logger.info(f"Updated parent {parent} to include child {new_ticket_id}")
-
-    # Update children's parent field (if setting children during creation)
-    if children:
-        for child_id in children:
-            if hive_name is not None:
-                # Fast path: caller provided hive context
-                ticket_type = ticket_type_from_prefix(child_id)
-                try:
-                    ticket_path = get_ticket_path(child_id, ticket_type, hive_name)
-                except FileNotFoundError:
-                    raise ValueError(f"Child ticket not found: {child_id}") from None
-                child_hive = hive_name
-            else:
-                # Slow path: scan all hives
-                ticket_type = infer_ticket_type_from_id(child_id)
-                if not ticket_type:
-                    raise ValueError(f"Child ticket not found: {child_id}")
-                child_hive = _find_hive_for_ticket(child_id)
-                if not child_hive:
-                    raise ValueError(f"Child ticket hive not found: {child_id}")
-                ticket_path = get_ticket_path(child_id, ticket_type, child_hive)
-            child_ticket = read_ticket(child_id, file_path=ticket_path)
-
-            # Set parent on child ticket
-            child_ticket.parent = new_ticket_id
-
-            # Write updated child ticket
-            frontmatter_data = asdict(child_ticket)
-            # Remove description from frontmatter - it belongs in the body only
-            frontmatter_data.pop("body", None)
-            write_ticket_file(
-                ticket_id=child_id,
-                ticket_type=ticket_type,
-                frontmatter_data=frontmatter_data,
-                body=child_ticket.body or "",
-                hive_name=child_hive,
-            )
-            logger.info(f"Updated child {child_id} to have parent {new_ticket_id}")
 
     # Update up_dependencies (blocking tickets) - add new ticket to their down_dependencies
     if up_dependencies:
