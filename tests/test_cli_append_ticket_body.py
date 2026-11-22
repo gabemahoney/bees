@@ -378,9 +378,10 @@ def test_append_ticket_body_chunk_file_mutex_neither_rejected(cli_runner, isolat
     nothing in the group is supplied; complement to the "both flags" mutex
     case above.
 
-    NOTE: ``BeesArgumentParser.error`` (``src/cli.py:52-58``) routes the
+    NOTE: ``BeesArgumentParser.error`` in ``src/cli.py`` routes the
     argparse error message to STDOUT as a JSON ``{"status": "error",
-    "message": ...}`` payload, then exits 2. The substring assertions
+    "error_type": "usage_error", "message": ...}`` payload, then exits 2.
+    The substring assertions
     therefore target stdout, not stderr.
     """
     ticket_id = _create_bee_with_body(cli_runner, isolated_bees_env, body="hello")

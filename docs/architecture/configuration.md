@@ -1009,7 +1009,7 @@ Config state is discarded on process exit. Nothing is written to `~/.bees/config
 
 ### Mutual Exclusion with --config
 
-`--test-config` and `--config` cannot be used together. Providing both flags causes an error on stderr and process exit before any initialization work begins.
+`--test-config` and `--config` cannot be used together. Outside `serve`, providing both flags returns JSON on stdout with status `error`, error type `usage_error`, message "Error: --config and --test-config are mutually exclusive.", exit 2 and empty stderr, before loading either config or dispatching the command. `serve` retains its separate handling: that message on stderr and exit 1.
 
 ### Thread Safety
 

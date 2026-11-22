@@ -210,7 +210,9 @@ You can lock down allowed values per-hive or per-scope with `status_values` in `
 
 ## CLI JSON List Options
 
-Pass a JSON array of strings or `null` to `create-ticket --tags/--children/--up-deps/--down-deps`, `update-ticket --tags/--add-tags/--remove-tags/--up-deps/--down-deps`, and `colonize-hive --status-values/--allowed-resolvers`. A different JSON shape, including an array with a non-string item, returns exit 1 with a JSON `invalid_argument` error on stdout and message "<option> must be a list of strings or null" (including the option's `--` prefix). Nothing is written to stderr, and tickets, hives and config are unchanged. Malformed JSON returns exit 2.
+Pass a JSON array of strings or `null` to `create-ticket --tags/--children/--up-deps/--down-deps`, `update-ticket --tags/--add-tags/--remove-tags/--up-deps/--down-deps`, and `colonize-hive --status-values/--allowed-resolvers`. A different JSON shape, including an array with a non-string item, returns exit 1 with a JSON `invalid_argument` error on stdout and message "<option> must be a list of strings or null" (including the option's `--` prefix). Nothing is written to stderr, and tickets, hives and config are unchanged. Malformed JSON returns exit 2 with `status: error`, `error_type: usage_error` and a message naming the option, on stdout with empty stderr.
+
+Other CLI argument errors, including unknown flags or subcommands, missing required arguments, invalid choices and mutually exclusive options, use the same `usage_error` JSON format and exit 2. Invoking `bees` without a subcommand also returns this error ("a subcommand is required"). Outside `serve`, passing both `--config` and `--test-config` returns this error with message "Error: --config and --test-config are mutually exclusive.". For `serve`, that config conflict retains its stderr message and exit 1; omitting both transport flags prints usage and exits 2.
 
 `--add-tags null` and `--remove-tags null` leave tags alone; `create-ticket --children null` links no children. Empty arrays are valid too.
 

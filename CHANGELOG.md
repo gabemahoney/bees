@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- CLI usage errors now include `error_type: usage_error`; no subcommand and conflicting `--config`/`--test-config` outside `serve` also return JSON on stdout with exit 2 and empty stderr (b.af1).
 - CLI list options for `create-ticket`, `update-ticket` and `colonize-hive` now reject JSON values other than lists of strings or `null` with exit 1 and an `invalid_argument` JSON error before writing tickets, hives or config (b.xd3).
 - Malformed JSON options for `create-ticket`, `update-ticket` and `colonize-hive` now report JSON errors on stdout with exit 2 instead of tracebacks; CLI help clarifies usage/argument error exit codes (b.qfp).
 - Queries and undertaker now skip ticket files with malformed required fields or relationship shapes, allowing healthy tickets to load and query results to sort normally (b.3ki).

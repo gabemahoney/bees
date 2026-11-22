@@ -93,6 +93,12 @@ An empty hive-resolved child-tier configuration permits only bee (t0) tickets. U
 
 Invalid types, including unconfigured child types in a bees-only hive, are rejected with a message listing the hive's valid canonical types and configured singular and plural display names. An unknown or invisible hive returns `hive_not_found`; its message explains the caller's scope when no scope matches.
 
+### CLI Usage Errors
+
+`BeesArgumentParser.error` returns status `error`, error type `usage_error` and the original error message as JSON on stdout, exits 2 and leaves stderr empty. This covers unknown flags or subcommands, missing required arguments, invalid choices, mutually exclusive options, and malformed JSON parsed by either argparse or a command handler. No subcommand routes through the same method with message "a subcommand is required". Outside `serve`, combining `--config` with `--test-config` does too, with message "Error: --config and --test-config are mutually exclusive.", before loading either config or dispatching the command.
+
+`serve` keeps its separate startup handling: the config flag conflict prints the message on stderr and exits 1, while no transport flag prints usage and exits 2.
+
 ### CLI JSON List Validation
 
 The CLI checks these JSON options before invoking core write operations:
@@ -103,7 +109,7 @@ The CLI checks these JSON options before invoking core write operations:
 | `update-ticket` | `--tags`, `--add-tags`, `--remove-tags`, `--up-deps`, `--down-deps` |
 | `colonize-hive` | `--status-values`, `--allowed-resolvers` |
 
-A parsed value of any other shape (including a list containing non-strings) returns exit 1 with status `error`, error type `invalid_argument`, and message "<option> must be a list of strings or null", where `<option>` includes the leading `--`. Stdout contains the JSON error, stderr is empty, and tickets, hives and config remain unchanged. Malformed JSON still returns exit 2 as a usage/argument error.
+A parsed value of any other shape (including a list containing non-strings) returns exit 1 with status `error`, error type `invalid_argument`, and message "<option> must be a list of strings or null", where `<option>` includes the leading `--`. Stdout contains the JSON error, stderr is empty, and tickets, hives and config remain unchanged. Malformed JSON returns the `usage_error` JSON response on stdout with exit 2 and empty stderr.
 
 Empty lists and `null` remain accepted. In particular, `--add-tags null` and `--remove-tags null` perform no tag operation, and `--children null` links no children at creation. Other options retain their existing null semantics, including `colonize-hive --status-values null` disabling inherited status enforcement.
 

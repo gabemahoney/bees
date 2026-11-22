@@ -27,7 +27,7 @@ SCOPE - Tests that DON'T belong here:
 SCOPE - Also covered here:
 - --test-config flag on non-serve subcommands (colonize-hive, abandon-hive, add-named-query)
   - Disk config is byte-for-byte unchanged after CLI call with --test-config
-  - --config and --test-config are mutually exclusive (non-zero exit)
+  - --config and --test-config are mutually exclusive (JSON usage_error, exit 2)
 """
 
 import json
@@ -193,7 +193,11 @@ def test_create_ticket_missing_required_flag(cli_runner, missing_flag, argv_suff
     stdout, exit_code = cli_runner(argv_suffix)
     assert exit_code == 2
     result = json.loads(stdout)
-    assert result["status"] == "error"
+    assert result == {
+        "status": "error",
+        "error_type": "usage_error",
+        "message": f"the following arguments are required: {missing_flag}",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -453,9 +457,16 @@ def test_get_types_happy_path(cli_runner, isolated_bees_env):
 # ---------------------------------------------------------------------------
 
 
-def test_no_subcommand_exits_2(cli_runner):
-    _stdout, exit_code = cli_runner([])
-    assert exit_code == 2
+def test_no_subcommand_exits_2(tmp_path):
+    result = _run_cli_subprocess([], tmp_path)
+
+    assert result.returncode == 2
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {
+        "status": "error",
+        "error_type": "usage_error",
+        "message": "a subcommand is required",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1064,17 +1075,30 @@ class TestTestConfigFlag:
         assert exit_code == 0, f"Expected exit 0, got {exit_code}: {stdout}"
         assert before_bytes == after_bytes
 
-    def test_mutual_exclusion(self, cli_runner, isolated_bees_env):
-        """--config and --test-config are mutually exclusive; expect non-zero exit."""
+    @pytest.mark.parametrize("test_config", [None, "{}", "/missing/test-config.json"])
+    def test_mutual_exclusion(self, isolated_bees_env, test_config):
+        """Reject both config flags before loading config or creating a hive."""
         hive_path = isolated_bees_env.base_path / "foo"
-        _stdout, exit_code = cli_runner(
-            [
-                "colonize-hive", "--name", "Foo", "--path", str(hive_path),
-                "--config", "/some/path",
-                "--test-config",
-            ]
-        )
-        assert exit_code != 0
+        isolated_bees_env.write_config()
+        config_file = isolated_bees_env.global_bees_dir / "config.json"
+        argv = [
+            "colonize-hive", "--name", "Foo", "--path", str(hive_path),
+            "--config", str(config_file), "--test-config",
+        ]
+        if test_config is not None:
+            argv.append(test_config)
+        before = tree_snapshot(isolated_bees_env.base_path)
+
+        result = _run_cli_subprocess(argv, isolated_bees_env.base_path)
+
+        assert tree_snapshot(isolated_bees_env.base_path) == before
+        assert result.returncode == 2
+        assert result.stderr == ""
+        assert json.loads(result.stdout) == {
+            "status": "error",
+            "error_type": "usage_error",
+            "message": "Error: --config and --test-config are mutually exclusive.",
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -1090,6 +1114,63 @@ def _run_cli_subprocess(argv, cwd):
         [sys.executable, "-m", "src.cli", *argv],
         cwd=cwd, env=env, capture_output=True, text=True, timeout=30,
     )
+
+
+@pytest.mark.parametrize(
+    "argv,message",
+    [
+        pytest.param(
+            ["show-ticket", "--ids", "b.abc", "--bogus"],
+            "unrecognized arguments: --bogus", id="unknown-flag",
+        ),
+        pytest.param(
+            ["update-ticket", "--add-tags", '["x"]'],
+            "the following arguments are required: --ids", id="missing-required",
+        ),
+        pytest.param(
+            ["set-types", "--scope", "bogus", "--child-tiers", "{}"],
+            "argument --scope: invalid choice: 'bogus' (choose from 'global', 'repo_scope', 'hive')",
+            id="invalid-choice",
+        ),
+        pytest.param(
+            ["append-ticket-body", "--ticket-id", "b.abc", "--chunk", "x", "--chunk-file", "/dev/null"],
+            "argument --chunk-file: not allowed with argument --chunk", id="exclusive-options",
+        ),
+        pytest.param(
+            ["set-types", "--scope", "global", "--child-tiers", "{t1:"],
+            "argument --child-tiers: Invalid JSON for --child-tiers: {t1:", id="argparse-json",
+        ),
+        pytest.param(
+            ["setup", "claude", "cli", "--bogus"],
+            "unrecognized arguments: --bogus", id="nested-subparser",
+        ),
+    ],
+)
+def test_parser_usage_errors(tmp_path, argv, message):
+    """Usage failures have one JSON shape and retain their original messages (b.af1)."""
+    before = tree_snapshot(tmp_path)
+
+    result = _run_cli_subprocess(argv, tmp_path)
+
+    assert tree_snapshot(tmp_path) == before
+    assert result.returncode == 2
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {
+        "status": "error", "error_type": "usage_error", "message": message,
+    }
+
+
+@pytest.mark.parametrize("argv", [["bogus-command"], ["setup", "bogus"], ["setup", "claude", "bogus"]])
+def test_unknown_subcommand_usage_error(tmp_path, argv):
+    result = _run_cli_subprocess(argv, tmp_path)
+
+    assert result.returncode == 2
+    assert result.stderr == ""
+    payload = json.loads(result.stdout)
+    assert set(payload) == {"status", "error_type", "message"}
+    assert payload["status"] == "error"
+    assert payload["error_type"] == "usage_error"
+    assert "invalid choice: '" + argv[-1] + "' (choose from " in payload["message"]
 
 
 @pytest.mark.parametrize(
@@ -1131,10 +1212,11 @@ def test_malformed_json_options(isolated_bees_env, command, option, ids):
     assert result.returncode == 2, result.stderr
     assert result.stderr == ""
     payload = json.loads(result.stdout)
-    assert set(payload) == {"status", "message"}
-    assert payload["status"] == "error"
-    assert option in payload["message"]
-    assert "Invalid JSON" in payload["message"]
+    assert payload == {
+        "status": "error",
+        "error_type": "usage_error",
+        "message": f"Invalid JSON for {option}: [foo:bar]",
+    }
 
 
 def test_top_level_help_exit_codes(tmp_path):

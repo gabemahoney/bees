@@ -75,7 +75,7 @@ class BeesArgumentParser(argparse.ArgumentParser):
     """ArgumentParser that writes usage errors as JSON to stdout."""
 
     def error(self, message):
-        json.dump({"status": "error", "message": message}, sys.stdout)
+        json.dump({"status": "error", "error_type": "usage_error", "message": message}, sys.stdout)
         print()
         sys.exit(2)
 
@@ -1534,15 +1534,13 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
     if not hasattr(args, "func"):
-        parser.print_usage()
-        sys.exit(2)
+        parser.error("a subcommand is required")
     # For non-serve subcommands: enforce --test-config/--config mutual exclusion
     # and activate in-memory override before dispatch.
     # serve handles this itself in handle_serve().
     if args.func != handle_serve:
         if getattr(args, "config", None) and getattr(args, "test_config", None) is not None:
-            print("Error: --config and --test-config are mutually exclusive.", file=sys.stderr)
-            sys.exit(1)
+            parser.error("Error: --config and --test-config are mutually exclusive.")
         if getattr(args, "config", None):
             set_config_path(args.config)
         elif getattr(args, "test_config", None) is not None:
