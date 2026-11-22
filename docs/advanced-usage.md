@@ -208,6 +208,12 @@ Any string is valid as a status.
 
 You can lock down allowed values per-hive or per-scope with `status_values` in `~/.bees/config.json`. When configured, updates with invalid statuses are rejected. See [Configuration](#configuration).
 
+## CLI JSON List Options
+
+Pass a JSON array of strings or `null` to `create-ticket --tags/--children/--up-deps/--down-deps`, `update-ticket --tags/--add-tags/--remove-tags/--up-deps/--down-deps`, and `colonize-hive --status-values/--allowed-resolvers`. A different JSON shape, including an array with a non-string item, returns exit 1 with a JSON `invalid_argument` error on stdout and message "<option> must be a list of strings or null" (including the option's `--` prefix). Nothing is written to stderr, and tickets, hives and config are unchanged. Malformed JSON returns exit 2.
+
+`--add-tags null` and `--remove-tags null` leave tags alone; `create-ticket --children null` links no children. Empty arrays are valid too.
+
 ## Reference Materials
 
 Each bee ticket has an optional `reference_materials` field — a list of dicts, each with a `value` key and an optional `resolver` key. A common use case is storing a list of file paths or external identifiers relevant to the ticket. The `--reference-materials` argument on `create-ticket` and `update-ticket` must be `null` or a JSON array of dicts; any other value is rejected at the CLI with exit 1 and an error response.

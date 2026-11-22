@@ -1148,6 +1148,80 @@ def test_top_level_help_exit_codes(tmp_path):
     assert "exit 2 on usage/argument error" in help_text
 
 
+@pytest.mark.parametrize(
+    "command,option",
+    [
+        pytest.param(command, option, id=f"{command}-{option[2:]}")
+        for command, options in [
+            ("create-ticket", ["--tags", "--children", "--up-deps", "--down-deps"]),
+            ("update-ticket", ["--tags", "--add-tags", "--remove-tags", "--up-deps", "--down-deps"]),
+            ("colonize-hive", ["--status-values", "--allowed-resolvers"]),
+        ]
+        for option in options
+    ],
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param('"abc"', id="string"),
+        pytest.param('{"default":1}', id="object"),
+        pytest.param('[1]', id="number-item"),
+        pytest.param('7', id="number"),
+        pytest.param('[["n"]]', id="nested-list"),
+        pytest.param('[null]', id="null-item"),
+        pytest.param('["keep", false]', id="mixed-bool-item"),
+    ],
+)
+def test_wrong_shape_json_options(isolated_bees_env, command, option, value):
+    """Regression b.xd3: reject wrong shapes before writing tickets, hives or config."""
+    helper = isolated_bees_env
+    hive = helper.create_hive("test")
+    helper.write_config()
+    helper.create_ticket(hive, "b.abc", "bee", "Keep this ticket", tags=["keep"])
+    if command == "update-ticket":
+        argv = [command, "--ids", "b.abc", "--title", "Must not change"]
+    elif command == "create-ticket":
+        argv = [command, "--ticket-type", "bee", "--title", "Must not exist", "--hive", "test"]
+    else:
+        argv = [command, "--name", "New Hive", "--path", str(helper.base_path / "new_hive")]
+    argv += [option, value, "--config", str(helper.global_bees_dir / "config.json")]
+    before = tree_snapshot(helper.base_path)
+
+    result = _run_cli_subprocess(argv, helper.base_path)
+
+    assert tree_snapshot(helper.base_path) == before
+    assert result.returncode == 1, result.stderr
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {
+        "status": "error",
+        "error_type": "invalid_argument",
+        "message": f"{option} must be a list of strings or null",
+    }
+
+
+@pytest.mark.parametrize("option", ["--add-tags", "--remove-tags", "--children"])
+def test_null_tag_operations_and_children(cli_runner, isolated_bees_env, option):
+    """Null tag operations leave tags alone; null children creates an unlinked bee."""
+    ticket_id = _create_bee(cli_runner, isolated_bees_env)
+    stdout, code = cli_runner(["update-ticket", "--ids", ticket_id, "--tags", '["keep"]'])
+    assert code == 0, stdout
+    if option == "--children":
+        argv = ["create-ticket", "--ticket-type", "bee", "--title", "No children", "--hive", "test"]
+    else:
+        argv = ["update-ticket", "--ids", ticket_id]
+
+    stdout, code = cli_runner([*argv, option, "null"])
+
+    assert code == 0, stdout
+    if option == "--children":
+        ticket_id = json.loads(stdout)["ticket_id"]
+    stdout, code = cli_runner(["show-ticket", "--ids", ticket_id])
+    assert code == 0, stdout
+    ticket = json.loads(stdout)["tickets"][0]
+    assert ticket["children"] == []
+    assert ticket["tags"] == ([] if option == "--children" else ["keep"])
+
+
 # ---------------------------------------------------------------------------
 # Malformed global config (b.cyd)
 # ---------------------------------------------------------------------------

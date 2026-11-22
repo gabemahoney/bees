@@ -93,6 +93,22 @@ An empty hive-resolved child-tier configuration permits only bee (t0) tickets. U
 
 Invalid types, including unconfigured child types in a bees-only hive, are rejected with a message listing the hive's valid canonical types and configured singular and plural display names. An unknown or invisible hive returns `hive_not_found`; its message explains the caller's scope when no scope matches.
 
+### CLI JSON List Validation
+
+The CLI checks these JSON options before invoking core write operations:
+
+| Command | Options requiring a list of strings or `null` |
+|---|---|
+| `create-ticket` | `--tags`, `--children`, `--up-deps`, `--down-deps` |
+| `update-ticket` | `--tags`, `--add-tags`, `--remove-tags`, `--up-deps`, `--down-deps` |
+| `colonize-hive` | `--status-values`, `--allowed-resolvers` |
+
+A parsed value of any other shape (including a list containing non-strings) returns exit 1 with status `error`, error type `invalid_argument`, and message "<option> must be a list of strings or null", where `<option>` includes the leading `--`. Stdout contains the JSON error, stderr is empty, and tickets, hives and config remain unchanged. Malformed JSON still returns exit 2 as a usage/argument error.
+
+Empty lists and `null` remain accepted. In particular, `--add-tags null` and `--remove-tags null` perform no tag operation, and `--children null` links no children at creation. Other options retain their existing null semantics, including `colonize-hive --status-values null` disabling inherited status enforcement.
+
+The MCP tools already enforce these list-of-string shapes through their typed parameters and FastMCP/pydantic validation. MCP `colonize_hive` has no `status_values` parameter; `set_status_values` accepts a typed list of strings or null. CLI `--child-tiers`, `set-types` and `set-status-values` retain their existing validation.
+
 ### Reference Materials Field Validation
 
 **CLI Input Validation** (`src/cli.py` — `create-ticket` and `update-ticket`):

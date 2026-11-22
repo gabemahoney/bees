@@ -114,6 +114,20 @@ def _output_result(result: dict) -> None:
     sys.exit(0 if result.get("status") == "success" else 1)
 
 
+def _parse_string_list_arg(value: str, arg_name: str) -> list[str] | None:
+    """Parse a JSON list of strings or null before invoking a write operation."""
+    parsed = parse_json_arg(value, arg_name)
+    if parsed is not None and not (
+        isinstance(parsed, list) and all(isinstance(item, str) for item in parsed)
+    ):
+        _output_result({
+            "status": "error",
+            "error_type": "invalid_argument",
+            "message": f"{arg_name} must be a list of strings or null",
+        })
+    return parsed
+
+
 def _run_in_repo(coro, root: Path | None = None) -> dict:
     """Resolve repo root, set context, and run an async coroutine."""
     resolved = root if root is not None else get_repo_root_from_path(Path.cwd())
@@ -290,10 +304,12 @@ def handle_create_ticket(args):
             hive_name=args.hive,
             body=args.body or "",
             parent=args.parent,
-            children=parse_json_arg(args.children, "--children") if args.children is not None else None,
-            up_dependencies=parse_json_arg(args.up_deps, "--up-deps") if args.up_deps is not None else None,
-            down_dependencies=parse_json_arg(args.down_deps, "--down-deps") if args.down_deps is not None else None,
-            tags=parse_json_arg(args.tags, "--tags") if args.tags is not None else None,
+            children=_parse_string_list_arg(args.children, "--children") if args.children is not None else None,
+            up_dependencies=_parse_string_list_arg(args.up_deps, "--up-deps") if args.up_deps is not None else None,
+            down_dependencies=(
+                _parse_string_list_arg(args.down_deps, "--down-deps") if args.down_deps is not None else None
+            ),
+            tags=_parse_string_list_arg(args.tags, "--tags") if args.tags is not None else None,
             status=args.status,
             reference_materials=parsed_reference_materials,
             resolved_root=root,
@@ -350,11 +366,11 @@ def handle_update_ticket(args):
     if priority is not _UNSET:
         kwargs["priority"] = priority
     if args.tags is not _UNSET:
-        kwargs["tags"] = parse_json_arg(args.tags, "--tags")
+        kwargs["tags"] = _parse_string_list_arg(args.tags, "--tags")
     if args.up_deps is not _UNSET:
-        kwargs["up_dependencies"] = parse_json_arg(args.up_deps, "--up-deps")
+        kwargs["up_dependencies"] = _parse_string_list_arg(args.up_deps, "--up-deps")
     if args.down_deps is not _UNSET:
-        kwargs["down_dependencies"] = parse_json_arg(args.down_deps, "--down-deps")
+        kwargs["down_dependencies"] = _parse_string_list_arg(args.down_deps, "--down-deps")
     if args.reference_materials is not _UNSET:
         parsed_reference_materials = parse_json_arg(args.reference_materials, "--reference-materials")
         if parsed_reference_materials is not None and not (
@@ -365,9 +381,9 @@ def handle_update_ticket(args):
             return
         kwargs["reference_materials"] = parsed_reference_materials
     if args.add_tags is not _UNSET:
-        kwargs["add_tags"] = parse_json_arg(args.add_tags, "--add-tags")
+        kwargs["add_tags"] = _parse_string_list_arg(args.add_tags, "--add-tags")
     if args.remove_tags is not _UNSET:
-        kwargs["remove_tags"] = parse_json_arg(args.remove_tags, "--remove-tags")
+        kwargs["remove_tags"] = _parse_string_list_arg(args.remove_tags, "--remove-tags")
     if args.hive is not _UNSET:
         kwargs["hive_name"] = args.hive
 
@@ -517,11 +533,11 @@ def handle_colonize_hive(args):
     if _guard_queen_write_cli(root):
         return
     parsed_child_tiers = parse_json_arg(args.child_tiers, "--child-tiers") if args.child_tiers is not None else None
-    parsed_allowed_resolvers = parse_json_arg(args.allowed_resolvers, "--allowed-resolvers") if args.allowed_resolvers is not None else None  # noqa: E501
+    parsed_allowed_resolvers = _parse_string_list_arg(args.allowed_resolvers, "--allowed-resolvers") if args.allowed_resolvers is not None else None  # noqa: E501
     parsed_status_values = None
     status_values_explicitly_null = False
     if args.status_values is not None:
-        parsed_status_values = parse_json_arg(args.status_values, "--status-values")
+        parsed_status_values = _parse_string_list_arg(args.status_values, "--status-values")
         if parsed_status_values is None:
             status_values_explicitly_null = True
     result = _run_in_repo(
