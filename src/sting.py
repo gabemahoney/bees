@@ -42,7 +42,8 @@ Tickets are called bees. They are stored in directories called hives.
 Bees support a tier hierarchy: bees are top-level tickets; child tiers (t1, t2, etc.)
 are sub-tickets nested under a parent.
 Use the bees CLI for all ticket operations.
-All commands output JSON to stdout, including errors. Exit 0 on success, exit 1 on error.
+All commands output JSON to stdout, including errors.
+Exit 0 on success, exit 1 on error, exit 2 on usage/argument error.
 Run bees <command> -h for full usage on any command.
 Run bees --version (or -V) to print the installed bees-md version as JSON.
 

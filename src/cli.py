@@ -985,7 +985,7 @@ _QUERY_REPORT_HELP = (
 def build_parser():
     parser = BeesArgumentParser(
         prog="bees",
-        description="Bees ticket management CLI. All commands output JSON to stdout, including errors. Exit 0 on success, exit 1 on error.",  # noqa: E501
+        description="Bees ticket management CLI. All commands output JSON to stdout, including errors. Exit 0 on success, exit 1 on error, exit 2 on usage/argument error.",  # noqa: E501
     )
     parser.add_argument(
         "-V",
@@ -1535,6 +1535,8 @@ def main():
             logger.info("Test mode active: running with in-memory config, no changes will be persisted")
     try:
         args.func(args)
+    except argparse.ArgumentTypeError as e:
+        parser.error(str(e))
     except ConfigLoadError as e:
         # ~/.bees/config.json is unreadable or malformed. Every handler loads it before any
         # write, so nothing was saved. Report as JSON on stdout with a non-zero exit.

@@ -31,7 +31,11 @@ SCOPE - Also covered here:
 """
 
 import json
+import os
 import re
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -1071,6 +1075,77 @@ class TestTestConfigFlag:
             ]
         )
         assert exit_code != 0
+
+
+# ---------------------------------------------------------------------------
+# Malformed JSON arguments (b.qfp)
+# ---------------------------------------------------------------------------
+
+
+def _run_cli_subprocess(argv, cwd):
+    """Run the checkout's real CLI entry point with the suite's isolated home."""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    return subprocess.run(
+        [sys.executable, "-m", "src.cli", *argv],
+        cwd=cwd, env=env, capture_output=True, text=True, timeout=30,
+    )
+
+
+@pytest.mark.parametrize(
+    "command,option,ids",
+    [
+        pytest.param(command, option, ["b.abc"], id=f"{command}-{option[2:]}")
+        for command, options in [
+            ("update-ticket", ["--add-tags", "--remove-tags", "--tags", "--up-deps",
+                               "--down-deps", "--reference-materials"]),
+            ("create-ticket", ["--tags", "--children", "--up-deps", "--down-deps",
+                               "--reference-materials"]),
+            ("colonize-hive", ["--child-tiers", "--status-values", "--allowed-resolvers"]),
+        ]
+        for option in options
+    ] + [
+        pytest.param("update-ticket", "--add-tags", ["b.zzz"], id="update-missing-id"),
+        pytest.param("update-ticket", "--add-tags", ["b.abc", "b.def"], id="update-batch"),
+    ],
+)
+def test_malformed_json_options(isolated_bees_env, command, option, ids):
+    """All handler-parsed JSON options reject malformed input without mutations."""
+    helper = isolated_bees_env
+    hive = helper.create_hive("test")
+    helper.write_config()
+    for ticket_id in ("b.abc", "b.def"):
+        helper.create_ticket(hive, ticket_id, "bee", "Keep this ticket", tags=["keep"])
+    if command == "update-ticket":
+        argv = [command, "--ids", *ids, "--title", "Must not change"]
+    elif command == "create-ticket":
+        argv = [command, "--ticket-type", "bee", "--title", "Must not exist", "--hive", "test"]
+    else:
+        argv = [command, "--name", "New Hive", "--path", str(helper.base_path / "new_hive")]
+    argv += [option, "[foo:bar]", "--config", str(helper.global_bees_dir / "config.json")]
+    before = tree_snapshot(helper.base_path)
+
+    result = _run_cli_subprocess(argv, helper.base_path)
+
+    assert tree_snapshot(helper.base_path) == before
+    assert result.returncode == 2, result.stderr
+    assert result.stderr == ""
+    payload = json.loads(result.stdout)
+    assert set(payload) == {"status", "message"}
+    assert payload["status"] == "error"
+    assert option in payload["message"]
+    assert "Invalid JSON" in payload["message"]
+
+
+def test_top_level_help_exit_codes(tmp_path):
+    result = _run_cli_subprocess(["--help"], tmp_path)
+
+    assert result.returncode == 0
+    assert result.stderr == ""
+    help_text = " ".join(result.stdout.split())
+    assert "Exit 0 on success" in help_text
+    assert "exit 1 on error" in help_text
+    assert "exit 2 on usage/argument error" in help_text
 
 
 # ---------------------------------------------------------------------------

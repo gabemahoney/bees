@@ -1989,7 +1989,7 @@ usage: bees [-h] {create-ticket,show-ticket,update-ticket,delete-ticket,
             clone,undertaker,sting,setup,serve} ...
 
 Bees ticket management CLI. All commands output JSON to stdout, including
-errors. Exit 0 on success, exit 1 on error.
+errors. Exit 0 on success, exit 1 on error, exit 2 on usage/argument error.
 
 commands:
     create-ticket       Create a new ticket
