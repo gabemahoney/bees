@@ -1375,6 +1375,7 @@ CLI argument errors use `usage_error` (exit 2), including malformed JSON. CLI JS
 | `show-ticket` | `--ids ID [ID ...]` |
 | `update-ticket` | `--ids ID [ID ...] [--title --body \| --body-file --status --priority --tags --up-deps --down-deps --reference-materials --add-tags --remove-tags --hive]` |
 | `append-ticket-body` | `--ticket-id (--chunk \| --chunk-file) [--hive]` |
+| `edit-ticket-body` | `--ticket-id --old --new [--replace-all] [--hive]` |
 | `delete-ticket` | `--ids ID [ID ...] [--hive]` |
 | `get-types` | (none) |
 | `set-types` | `--scope [--hive] [--child-tiers JSON] [--unset]` |
@@ -1434,6 +1435,7 @@ The MCP server needs to know which repository the caller is working in, so it ca
 | `create_ticket` | `create-ticket` | |
 | `update_ticket` | `update-ticket` | A sentinel distinguishes omitted fields from explicit null; null `body` returns `invalid_argument` without writes, while omitted `body` stays unchanged. Use `body=""` to clear in single mode; optional `archive_hints` preserves single/batch outcomes (§8.3) |
 | `append_ticket_body` | `append-ticket-body` | Appends to a live ticket's body; missing targets keep `ticket_not_found`, with optional `archive_hints` (Appendix E) |
+| `edit_ticket_body` | `edit-ticket-body` | Exact find-and-replace within a live ticket body; optional replace-all and optimistic concurrent-change check (Appendix E) |
 | `delete_ticket` | `delete-ticket` | Accepts single ID or list; optional `archive_hints` preserves their distinct outcomes (§8.4) |
 | `show_ticket` | `show-ticket` | Returns `{tickets, not_found, errors}` with optional `archive_hints` for matching archived input IDs (§8.2) |
 | `get_types` | `get-types` | |
@@ -1522,6 +1524,8 @@ Installs hook entries:
 | `invalid_ticket_id` | ID format doesn't match regex or path traversal attempt; show-ticket uses `archived_ticket` instead for a matching archived Long-Form ID or bare GUID |
 | `archived_ticket` | show-ticket's `errors` entry for a hinted archived Long-Form ID or bare GUID; `reason` is its archive hint's `message` (§8.2) |
 | `invalid_title` | Empty or whitespace-only title |
+| `invalid_argument` | Invalid edit text (empty old, missing/ambiguous match, or over-cap argument); also invalid update body input (§8.3) |
+| `concurrent_modification` | Ticket file changed or disappeared before a guarded body edit's rename; reread and retry |
 | `invalid_dependency` | Dependency ticket doesn't exist |
 | `circular_dependency` | Adding dep would create a cycle |
 | `invalid_parent` | Parent wrong type or doesn't exist |
@@ -1584,7 +1588,7 @@ Installs hook entries:
 
 ## 26. Integration Test Acceptance Criteria
 
-The integration test suite lives at `b.qi9` in the testplans hive. It consists of 6 phases and ~230 test cases across 26+ test areas. A reimplementation is considered functionally equivalent if it passes all these tests.
+The integration test suite lives at `b.qi9` in the testplans hive. It consists of 6 phases and 268 numbered test cases across 28+ test areas. A reimplementation is considered functionally equivalent if it passes all these tests.
 
 ### 26.1 Phase Structure
 
@@ -1593,11 +1597,11 @@ The integration test suite lives at `b.qi9` in the testplans hive. It consists o
 | 1 | t1.qi9.8h | 1-3 | Installation & Environment |
 | 2 | t1.qi9.w8 | 4-99 | CLI Exhaustive Tests (Part 1) |
 | 3 | t1.qi9.de | 301-320 | Stdio MCP Server Tests |
-| 4 | t1.qi9.4u | 321-348 | HTTP MCP Server Tests |
+| 4 | t1.qi9.4u | 321-360 | HTTP MCP Server Tests and installed-CLI body-edit parity |
 | 5 | t1.qi9.h5 | 100-194 | CLI Exhaustive Tests (Part 2) |
 | 6 | t1.qi9.kw | 195-208 | Resolver Registry Tests |
 
-Phases 1, 2, 5 and 6 are numbered in order from 1; the LLM-run Phases 3 and 4 from 301, so adding a CLI test renumbers none of theirs.
+Phases 1, 2, 5 and 6 are numbered in order from 1; the LLM-run Phases 3 and 4 from 301, so adding a script-phase CLI test renumbers none of theirs.
 
 ### 26.2 Test Areas Summary
 
@@ -1630,6 +1634,7 @@ Phases 1, 2, 5 and 6 are numbered in order from 1; the LLM-run Phases 3 and 4 fr
 | 25 | Clone Bee | flat/tree clone, remapped refs, non-bee rejection, cross-hive, compatibility, --force |
 | 26 | Uninstall | remove hooks, pipx uninstall |
 | 27 | Priority | set on create, show (null when unset), change and clear (single and batch), every filter term including priority=none, report, named query, invalid values rejected, priority:N tags stay tags; CLI (Phase 2) and MCP over HTTP (Phase 4) |
+| 28 | Ticket body edits | multiline section insertion, line replacement, explicit deletion, replace-all, missing/ambiguous matches without writes, literal backslashes versus real newlines, and old/new size boundaries; installed CLI and HTTP MCP (Phase 4, Tests 349-360) |
 
 ### 26.3 Cross-Cutting Test Requirements
 
@@ -1745,6 +1750,24 @@ Args:
 - `chunk`: Text to append, possibly empty; at most 10000 characters. Literal \n and \t sequences expand to a newline and tab. Mutually exclusive with chunk_file.
 - `chunk_file`: Path to a UTF-8 file whose contents are appended verbatim, without escape processing or a size cap. Mutually exclusive with chunk.
 - `hive`: Optional hive name for faster lookup.
+
+### `edit_ticket_body`
+
+Replace exact text inside a live ticket's body. This is the intended way to insert, replace or delete text inside a section: include a unique heading and existing line in `old`, then the same context with the desired change in `new`.
+
+Parameters:
+- `ticket_id`: Required existing live ticket ID (one ticket per call).
+- `old`: Required nonempty exact text to find, at most 10000 Unicode codepoints.
+- `new`: Required literal replacement text, at most 10000 Unicode codepoints. Empty explicitly deletes the match.
+- `replace_all`: Optional boolean, default false. Replace all non-overlapping matches; otherwise require exactly one.
+- `hive`: Optional hive name for lookup.
+- `repo_root`: Optional explicit root for clients without MCP Roots.
+
+Text is case-sensitive and literal, including whitespace and backslashes: no regex, trimming or escape expansion. Pass actual newlines for multiline matches. The existing/resulting body's total length is uncapped. Identical `old` and `new` is a success no-op that leaves bytes and mtime unchanged. A rewrite retains supported frontmatter fields and drops unknown and deny-listed keys (§3.2).
+
+Missing or ambiguous matches (unless `replace_all=true`), and empty `old`, return `status: error`, `error_type: invalid_argument` without writing. The core also validates argument types and the per-argument size cap; the MCP input schema advertises `maxLength: 10000` on both strings. Other errors are `ticket_not_found`, `hive_not_found`, `read_error`, `write_error` and `concurrent_modification`. Archived tickets remain missing; this operation does not search archives.
+
+Success returns `status: success`, `updated: [ticket_id]`, `replacements: <match count>`, `not_found: []` and `failed: []`. Failure leaves the target unchanged by this operation. Before rename, compare the current file bytes to those captured before the read; a detected change or deletion returns `concurrent_modification` without overwriting it. The check is best-effort, because the store has no atomic compare-and-swap or shared writer lock; another writer can race between comparison and rename. Keep one writer per ticket for stronger coordination.
 
 ### `delete_ticket`
 Delete one or more tickets and their child subtrees.
@@ -1989,7 +2012,7 @@ Returns: `{"status": "success", "ticket_id": "<new-id>", "written": N, "failed":
 ### `bees` (top-level)
 
 ```
-usage: bees [-h] {create-ticket,show-ticket,update-ticket,delete-ticket,
+usage: bees [-h] {create-ticket,show-ticket,update-ticket,delete-ticket,edit-ticket-body,
             get-types,set-types,set-status-values,get-status-values,
             add-named-query,execute-named-query,execute-freeform-query,
             delete-named-query,list-named-queries,colonize-hive,list-hives,
@@ -2003,6 +2026,7 @@ commands:
     create-ticket       Create a new ticket
     show-ticket         Retrieve one or more tickets
     update-ticket       Update an existing ticket
+    edit-ticket-body    Replace exact text inside a ticket body
     delete-ticket       Delete one or more tickets
     get-types           Show configured child tiers for all hives
     set-types           Set or unset child tier configuration
@@ -2068,6 +2092,24 @@ options:
 ```
 
 Note: `--chunk` and `--chunk-file` are mutually exclusive (exactly one is required); pass `--chunk-file -` to read the chunk from stdin.
+
+### `bees edit-ticket-body`
+
+```text
+usage: bees edit-ticket-body [-h] --ticket-id ID --old OLD --new NEW
+                             [--replace-all] [--hive HIVE]
+
+Replace exact text inside a live ticket body.
+
+options:
+  --ticket-id ID  Existing live ticket ID
+  --old OLD      Exact nonempty text to find; at most 10000 characters
+  --new NEW      Literal replacement; at most 10000 characters; empty deletes
+  --replace-all  Replace all non-overlapping matches; default requires exactly one
+  --hive HIVE    Optional hive name for lookup
+```
+
+Arguments are literal; pass actual newlines for multiline matches. Missing or ambiguous `old` returns an `invalid_argument` JSON result and exit 1 without writing. Detected concurrent changes return `concurrent_modification`; reread and retry. See the MCP tool reference above for success fields and the guard's limitations.
 
 ### `bees create-ticket`
 

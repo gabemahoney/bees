@@ -84,6 +84,7 @@ def test_all_expected_commands_present():
         "health_check",
         "create_ticket",
         "update_ticket",
+        "edit_ticket_body",
         "delete_ticket",
         "show_ticket",
         "get_types",

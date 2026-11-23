@@ -1,6 +1,6 @@
 # Ticket Index
 
-*Generated: 2026-10-10 22:53:46*
+*Generated: 2026-11-23 15:08:25*
 
 <details><summary id="b-qi9">Full Regression Test [b.qi9] <code>pupa</code></summary>
 
@@ -435,6 +435,84 @@
 
 <div style="padding-left: 1.5em">
 
+<details><summary id="t2-qi9-4u-ec">Body Edits via CLI [t2.qi9.4u.ec] <code>pupa</code></summary>
+
+&ensp;&ensp;&ensp;&ensp;[Body Edits via CLI](b.qi9/t1.qi9.4u/t2.qi9.4u.ec/t2.qi9.4u.ec.md) [t2.qi9.4u.ec]
+
+<div style="padding-left: 1.5em">
+
+<div id="t3-qi9-4u-ec-in" style="margin-left:1em">
+
+[Test 349: CLI multiline section insertion](b.qi9/t1.qi9.4u/t2.qi9.4u.ec/t3.qi9.4u.ec.in/t3.qi9.4u.ec.in.md) [t3.qi9.4u.ec.in] `pupa`
+
+</div>
+<div id="t3-qi9-4u-ec-rd" style="margin-left:1em">
+
+[Test 350: CLI line replacement and explicit deletion](b.qi9/t1.qi9.4u/t2.qi9.4u.ec/t3.qi9.4u.ec.rd/t3.qi9.4u.ec.rd.md) [t3.qi9.4u.ec.rd] `pupa`
+
+</div>
+<div id="t3-qi9-4u-ec-ra" style="margin-left:1em">
+
+[Test 351: CLI replace all exact occurrences](b.qi9/t1.qi9.4u/t2.qi9.4u.ec/t3.qi9.4u.ec.ra/t3.qi9.4u.ec.ra.md) [t3.qi9.4u.ec.ra] `pupa`
+
+</div>
+<div id="t3-qi9-4u-ec-er" style="margin-left:1em">
+
+[Test 352: CLI missing and ambiguous matches preserve the ticket](b.qi9/t1.qi9.4u/t2.qi9.4u.ec/t3.qi9.4u.ec.er/t3.qi9.4u.ec.er.md) [t3.qi9.4u.ec.er] `pupa`
+
+</div>
+<div id="t3-qi9-4u-ec-nn" style="margin-left:1em">
+
+[Test 353: CLI literal backslashes and real newlines](b.qi9/t1.qi9.4u/t2.qi9.4u.ec/t3.qi9.4u.ec.nn/t3.qi9.4u.ec.nn.md) [t3.qi9.4u.ec.nn] `pupa`
+
+</div>
+<div id="t3-qi9-4u-ec-cp" style="margin-left:1em">
+
+[Test 354: CLI argument size boundaries and long bodies](b.qi9/t1.qi9.4u/t2.qi9.4u.ec/t3.qi9.4u.ec.cp/t3.qi9.4u.ec.cp.md) [t3.qi9.4u.ec.cp] `pupa`
+
+</div>
+
+</div>
+</details>
+<details><summary id="t2-qi9-4u-em">Body Edits via MCP [t2.qi9.4u.em] <code>pupa</code></summary>
+
+&ensp;&ensp;&ensp;&ensp;[Body Edits via MCP](b.qi9/t1.qi9.4u/t2.qi9.4u.em/t2.qi9.4u.em.md) [t2.qi9.4u.em]
+
+<div style="padding-left: 1.5em">
+
+<div id="t3-qi9-4u-em-in" style="margin-left:1em">
+
+[Test 355: MCP multiline section insertion](b.qi9/t1.qi9.4u/t2.qi9.4u.em/t3.qi9.4u.em.in/t3.qi9.4u.em.in.md) [t3.qi9.4u.em.in] `pupa`
+
+</div>
+<div id="t3-qi9-4u-em-rd" style="margin-left:1em">
+
+[Test 356: MCP line replacement and explicit deletion](b.qi9/t1.qi9.4u/t2.qi9.4u.em/t3.qi9.4u.em.rd/t3.qi9.4u.em.rd.md) [t3.qi9.4u.em.rd] `pupa`
+
+</div>
+<div id="t3-qi9-4u-em-ra" style="margin-left:1em">
+
+[Test 357: MCP replace all exact occurrences](b.qi9/t1.qi9.4u/t2.qi9.4u.em/t3.qi9.4u.em.ra/t3.qi9.4u.em.ra.md) [t3.qi9.4u.em.ra] `pupa`
+
+</div>
+<div id="t3-qi9-4u-em-er" style="margin-left:1em">
+
+[Test 358: MCP missing and ambiguous matches preserve the ticket](b.qi9/t1.qi9.4u/t2.qi9.4u.em/t3.qi9.4u.em.er/t3.qi9.4u.em.er.md) [t3.qi9.4u.em.er] `pupa`
+
+</div>
+<div id="t3-qi9-4u-em-nn" style="margin-left:1em">
+
+[Test 359: MCP literal backslashes and real newlines](b.qi9/t1.qi9.4u/t2.qi9.4u.em/t3.qi9.4u.em.nn/t3.qi9.4u.em.nn.md) [t3.qi9.4u.em.nn] `pupa`
+
+</div>
+<div id="t3-qi9-4u-em-cp" style="margin-left:1em">
+
+[Test 360: MCP argument size boundaries and long bodies](b.qi9/t1.qi9.4u/t2.qi9.4u.em/t3.qi9.4u.em.cp/t3.qi9.4u.em.cp.md) [t3.qi9.4u.em.cp] `pupa`
+
+</div>
+
+</div>
+</details>
 <details><summary id="t2-qi9-4u-bb">Body Escape Sequences [t2.qi9.4u.bb] <code>pupa</code></summary>
 
 &ensp;&ensp;&ensp;&ensp;[Body Escape Sequences](b.qi9/t1.qi9.4u/t2.qi9.4u.bb/t2.qi9.4u.bb.md) [t2.qi9.4u.bb]
@@ -641,6 +719,11 @@
 <div id="t2-qi9-h5-iq" style="margin-left:1em">
 
 [Run integration.sh and confirm exit 0](b.qi9/t1.qi9.h5/t2.qi9.h5.iq/t2.qi9.h5.iq.md) [t2.qi9.h5.iq] `unknown`
+
+</div>
+<div id="t2-qi9-h5-1g" style="margin-left:1em">
+
+[Undertaker archived ticket hint](b.qi9/t1.qi9.h5/t2.qi9.h5.1g/t2.qi9.h5.1g.md) [t2.qi9.h5.1g] `pupa`
 
 </div>
 

@@ -119,6 +119,17 @@ def test_queen_appends_owner_ticket_body(queen_owner, queen_write):
     assert ticket.tags == ["seed"]
 
 
+def test_queen_edits_owner_ticket_body(queen_owner, queen_write):
+    queen_write(
+        "edit_ticket_body",
+        {"ticket_id": "b.aaa", "old": "Original", "new": "Edited"},
+        ["edit-ticket-body", "--ticket-id", "b.aaa", "--old", "Original", "--new", "Edited"],
+    )
+    ticket = _stored(queen_owner.ideas, "b.aaa")
+    assert ticket.body == "Edited body."
+    assert ticket.tags == ["seed"]
+
+
 def test_queen_deletes_owner_ticket(queen_owner, queen_write):
     result = queen_write(
         "delete_ticket",

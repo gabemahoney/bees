@@ -52,6 +52,7 @@ from .mcp_ticket_ops import (
     _append_ticket_body,
     _create_ticket,
     _delete_ticket,
+    _edit_ticket_body,
     _get_status_values,
     _get_types,
     _priority_error,
@@ -550,6 +551,44 @@ async def append_ticket_body(
             resolved_root=resolved_root,
             unescape_chunk=chunk_file is None,
         )
+
+
+@mcp.tool()
+@_config_errors_as_result
+async def edit_ticket_body(
+    ticket_id: str,
+    old: Annotated[Any, WithJsonSchema({"type": "string", "maxLength": BODY_MAX_LENGTH})],
+    new: Annotated[Any, WithJsonSchema({"type": "string", "maxLength": BODY_MAX_LENGTH})],
+    replace_all: Annotated[Any, WithJsonSchema({"type": "boolean"})] = False,
+    hive: str | None = None,
+    ctx: Context | None = None,
+    repo_root: str | None = None,
+) -> dict[str, Any]:
+    """Edit text inside a live ticket's body with exact find-and-replace.
+
+    Use edit_ticket_body to insert, replace or delete text within a section.
+    Missing or ambiguous old text returns invalid_argument without writing.
+    Each old/new argument is capped at 10000 characters; the total body is not.
+    Text is literal: backslash escapes are not expanded. Send actual newlines
+    for multiline matches. Empty new explicitly deletes the matched text.
+    A detected file change before rename returns concurrent_modification;
+    read the ticket again and retry. The guard is best-effort, not a filesystem CAS.
+    Supported frontmatter fields are retained; rewrites drop unknown keys.
+    As with priority validation, the core checks uncoerced inputs so invalid
+    values return an invalid_argument result over both CLI and MCP.
+
+    Args:
+        ticket_id: Existing live ticket ID.
+        old: Nonempty exact text to find, at most 10000 characters.
+        new: Literal replacement, at most 10000 characters; empty deletes.
+        replace_all: Replace all non-overlapping occurrences; default requires one.
+        hive: Optional hive name for lookup.
+    """
+    resolved_root = await resolve_repo_root(ctx, repo_root) if ctx else get_repo_root_from_path(Path.cwd())
+    if err := _guard_queen_write(resolved_root):
+        return err
+    with repo_root_context(resolved_root):
+        return await _edit_ticket_body(ticket_id, old, new, replace_all, hive_name=hive)
 
 
 @mcp.tool()

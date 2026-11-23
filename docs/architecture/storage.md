@@ -165,6 +165,12 @@ The `read_ticket()` function validates `schema_version` field presence in frontm
 - Error message: "Markdown file is not a valid Bees ticket: missing 'schema_version' field in frontmatter"
 - Critical for hierarchical storage: distinguishes ticket files from other markdown files in directory tree
 
+### Guarded body edits
+
+`edit_ticket_body` captures the original file bytes before calling the normal ticket reader. Its write passes those bytes as `expected_content` to `write_ticket_file()`. After serializing and closing the temporary file, the writer compares the current target bytes immediately before the atomic rename. A changed or missing target raises `TicketChangedError`, removes the temporary file, and leaves the target and cache untouched by the writer. The edit core returns `concurrent_modification`, asking the caller to reread and retry. Comparing the whole file also protects concurrent metadata changes.
+
+This is a best-effort optimistic check. The filesystem offers no atomic compare-and-swap, and filesystem locks are prohibited by the engineering guide. A write can still race between comparison and rename. Other write operations retain their existing behavior; callers needing stronger coordination must keep one writer per ticket. All ticket parsing still goes through `read_ticket()`; the byte snapshot is used only for comparison.
+
 ### Cache-Backed Reads
 
 Parsed `Ticket` objects are loaded through `read_ticket()`, which by default uses an in-memory cache validated against each file's stat signature. Single-ticket reads and bulk operations like `list_tickets()` and `infer_ticket_type_from_id()` retain this default; Archive Lookup's GUID-confirmation reads explicitly use the uncached mode. See [caching.md](caching.md#read-through-behavior) for both read paths and the pipeline exception: query evaluators parse frontmatter directly into dictionaries without using the ticket cache.

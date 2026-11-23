@@ -39,6 +39,7 @@ from .config import (
     resolve_status_values_for_hive,
     save_global_config,
 )
+from .constants import BODY_MAX_LENGTH
 from .id_utils import (
     classify_archive_id,
     is_ticket_id,
@@ -74,7 +75,7 @@ from .reader import read_ticket
 from .repo_utils import get_repo_root_from_path  # noqa: F401 - kept for monkeypatching in tests
 from .ticket_factory import create_bee, create_child_tier
 from .validator import ValidationError, validate_ticket_type
-from .writer import write_ticket_file
+from .writer import TicketChangedError, write_ticket_file
 
 # Logger
 logger = logging.getLogger(__name__)
@@ -1365,6 +1366,91 @@ async def _append_ticket_body(
         "not_found": [],
         "failed": [],
     }
+
+
+@queen_write_scope(hive_param="hive_name", ticket_param="ticket_id")
+async def _edit_ticket_body(
+    ticket_id: str,
+    old: str,
+    new: str,
+    replace_all: bool = False,
+    hive_name: str | None = None,
+) -> dict[str, Any]:
+    """Replace exact, non-overlapping body matches with an optimistic write guard.
+
+    Inputs are literal (no escape expansion). Only old/new payloads are capped;
+    existing and resulting bodies may be longer. Missing/ambiguous matches and
+    invalid inputs leave the file untouched. Other fields use normal serialization.
+    Blocking work runs in one worker through to_thread, inheriting request context.
+    """
+    for name, value in (("old", old), ("new", new)):
+        if not isinstance(value, str) or len(value) > BODY_MAX_LENGTH:
+            return {"status": "error", "error_type": "invalid_argument",
+                    "message": f"{name} must be a string of at most {BODY_MAX_LENGTH} characters"}
+    if not old or not isinstance(replace_all, bool):
+        return {"status": "error", "error_type": "invalid_argument",
+                "message": "old must be nonempty and replace_all must be a boolean"}
+
+    return await asyncio.to_thread(_edit_ticket_body_sync, ticket_id, old, new, replace_all, hive_name)
+
+
+def _resolve_body_edit_hive(ticket_id: str, hive_name: str | None) -> str | dict[str, Any]:
+    """Resolve a live edit target in the worker's inherited owning-scope view."""
+    if hive_name:
+        hive_name = normalize_hive_name(hive_name)
+        config = load_bees_config()
+        if not config or hive_name not in config.hives:
+            return hive_not_found_error(f"Hive '{hive_name}' not found in configuration")
+        resolved_hive = hive_name
+        found = is_valid_ticket_id(ticket_id) and compute_ticket_path(
+            ticket_id, Path(config.hives[resolved_hive].path),
+        ).exists()
+    else:
+        resolved_hive = _find_live_write_hive(ticket_id)
+        found = bool(resolved_hive)
+    if not found:
+        return {"status": "error", "error_type": "ticket_not_found",
+                "message": f"Ticket not found in any configured hive: {ticket_id}"}
+    return resolved_hive
+
+
+def _edit_ticket_body_sync(
+    ticket_id: str, old: str, new: str, replace_all: bool, hive_name: str | None,
+) -> dict[str, Any]:
+    """Keep live lookup, snapshot, read, replacement and guarded write in one worker."""
+    resolved_hive = _resolve_body_edit_hive(ticket_id, hive_name)
+    if isinstance(resolved_hive, dict):
+        return resolved_hive
+    ticket_type = ticket_type_from_prefix(ticket_id)
+    try:
+        path = get_ticket_path(ticket_id, ticket_type, resolved_hive)
+        # Snapshot before parsing so changes during the read are caught as well.
+        original = path.read_bytes()
+        ticket = read_ticket(ticket_id, file_path=path)
+    except FileNotFoundError:
+        return {"status": "error", "error_type": "ticket_not_found", "message": f"Ticket file not found: {ticket_id}"}
+    except Exception as exc:
+        return {"status": "error", "error_type": "read_error", "message": f"Failed to read ticket {ticket_id}: {exc}"}
+
+    count = ticket.body.count(old)
+    if count == 0 or (count > 1 and not replace_all):
+        return {"status": "error", "error_type": "invalid_argument",
+                "message": f"old matched {count} times; expected exactly one match unless replace_all is true"}
+    body = ticket.body.replace(old, new, -1 if replace_all else 1)
+    if body != ticket.body:
+        frontmatter = asdict(ticket)
+        frontmatter.pop("body")
+        try:
+            write_ticket_file(
+                ticket_id, ticket_type, frontmatter, body, resolved_hive,
+                file_path=path, expected_content=original,
+            )
+        except TicketChangedError as exc:
+            return {"status": "error", "error_type": "concurrent_modification", "message": str(exc)}
+        except Exception as exc:
+            return {"status": "error", "error_type": "write_error",
+                    "message": f"Failed to write ticket {ticket_id}: {exc}"}
+    return {"status": "success", "updated": [ticket_id], "replacements": count, "not_found": [], "failed": []}
 
 
 @queen_write_scope(

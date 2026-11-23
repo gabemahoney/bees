@@ -22,6 +22,10 @@ from .validator import validate_id_format
 _OTHER_LINE_BREAKS = re.compile("[\r\x85\N{LINE SEPARATOR}\N{PARAGRAPH SEPARATOR}]")
 
 
+class TicketChangedError(OSError):
+    """A guarded write found that another writer changed or removed the ticket."""
+
+
 class BlockScalarDumper(yaml.SafeDumper):
     """Custom YAML dumper that uses block scalar style (|) for multi-line strings."""
 
@@ -292,6 +296,8 @@ def write_ticket_file(
     body: str = "",
     hive_name: str = "",
     file_path: Path | None = None,
+    *,
+    expected_content: bytes | None = None,
 ) -> Path:
     """
     Write a ticket markdown file with YAML frontmatter and body content.
@@ -313,6 +319,9 @@ def write_ticket_file(
             (must include 'parent' field for child tickets)
         body: Optional markdown body content
         hive_name: Hive name for storage location (required)
+        expected_content: Optional original file bytes, checked immediately before
+            rename. A mismatch or disappearance raises TicketChangedError without
+            replacing the target. This is best-effort: no filesystem CAS is available.
 
     Returns:
         Path to the created ticket file
@@ -376,6 +385,14 @@ def write_ticket_file(
         # Write content to temp file
         with os.fdopen(temp_fd, "w", encoding="utf-8") as f:
             f.write(content)
+
+        if expected_content is not None:
+            try:
+                unchanged = target_path.read_bytes() == expected_content
+            except FileNotFoundError:
+                unchanged = False
+            if not unchanged:
+                raise TicketChangedError(f"Ticket {ticket_id} changed during edit; read it again and retry")
 
         # Atomically move temp file to target location
         os.rename(temp_path, target_path)

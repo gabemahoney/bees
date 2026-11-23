@@ -42,6 +42,7 @@ from .mcp_ticket_ops import (
     _append_ticket_body,
     _create_ticket,
     _delete_ticket,
+    _edit_ticket_body,
     _get_status_values,
     _get_types,
     _set_status_values,
@@ -435,6 +436,16 @@ def handle_append_ticket_body(args):
         root=root,
     )
     _output_result(result)
+
+
+def handle_edit_ticket_body(args):
+    root = get_repo_root_from_path(Path.cwd())
+    if _guard_queen_write_cli(root):
+        return
+    _output_result(_run_in_repo(
+        _edit_ticket_body(args.ticket_id, args.old, args.new, args.replace_all, hive_name=args.hive),
+        root=root,
+    ))
 
 
 def handle_get_types(args):
@@ -1142,6 +1153,23 @@ def build_parser():
     )
     p_append_body.set_defaults(func=handle_append_ticket_body)
 
+    p_edit_body = subparsers.add_parser(
+        "edit-ticket-body",
+        help="Replace exact text inside a ticket body",
+        description="Replace literal text inside a ticket body without rewriting it yourself. "
+                    "Missing or ambiguous old text returns invalid_argument without writing. "
+                    "Concurrent changes detected before rename return concurrent_modification; reread and retry.",
+    )
+    p_edit_body.add_argument("--ticket-id", required=True, metavar="ID", help="Existing live ticket ID")
+    p_edit_body.add_argument("--old", required=True, help="Exact nonempty text to find; at most 10000 characters. "
+                            "Backslash escapes are literal; pass actual newlines for multiline matches.")
+    p_edit_body.add_argument("--new", required=True, help="Literal replacement text; at most 10000 characters. "
+                            "Pass an empty string to delete the matched text.")
+    p_edit_body.add_argument("--replace-all", action="store_true", help="Replace all non-overlapping matches. "
+                            "Default: require exactly one match.")
+    p_edit_body.add_argument("--hive", default=None, help="Optional hive name for lookup")
+    p_edit_body.set_defaults(func=handle_edit_ticket_body)
+
     # --- get-types ---
     p_types = subparsers.add_parser(
         "get-types",
@@ -1523,7 +1551,7 @@ def build_parser():
     # Register --test-config and --config on every non-serve subparser so that
     # main() can enforce mutual exclusion and activate the override before dispatch.
     _non_serve_parsers = [
-        p_create, p_show, p_update, p_delete, p_append_body,
+        p_create, p_show, p_update, p_delete, p_append_body, p_edit_body,
         p_types, p_set_types, p_set_status_values, p_get_status_values,
         p_anq, p_enq, p_efq, p_dnq, p_lnq,
         p_colonize, p_list_hives, p_abandon, p_rename, p_sanitize,

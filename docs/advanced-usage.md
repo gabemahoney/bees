@@ -336,8 +336,8 @@ With `write: true`, both CLI and MCP calls can target other scopes' hives:
 
 | Target | Write operations |
 |---|---|
-| Ticket ID | `update_ticket`, `append_ticket_body`, `delete_ticket`, and `clone_bee` without a destination |
-| Named hive | `create_ticket`; `update_ticket`, `append_ticket_body`, and `delete_ticket` with `hive` |
+| Ticket ID | `update_ticket`, `append_ticket_body`, `edit_ticket_body`, `delete_ticket`, and `clone_bee` without a destination |
+| Named hive | `create_ticket`; `update_ticket`, `append_ticket_body`, `edit_ticket_body`, and `delete_ticket` with `hive` |
 | Destination hive | `move_bee` and `clone_bee` with `hive` |
 | Hive-level settings | `set_types` and `set_status_values` with `scope="hive"` |
 | Hive management | `rename_hive`, `abandon_hive`, `sanitize_hive`, `undertaker`, and `generate_index` for a named hive |
@@ -592,6 +592,24 @@ The two kinds of flag treat escape sequences differently. The inline `--body` an
 The MCP tools expose equivalent `body_file` and `chunk_file` parameters with the same semantics: `create_ticket` and `update_ticket` accept `body_file` as an alternative to `body`, and `append_ticket_body` accepts `chunk_file` as an alternative to `chunk`. In both cases the parameters are mutually exclusive. The 10000-character cap applies only to the inline `body` and `chunk` parameters; `body_file` and `chunk_file` have no size limit. Escape sequences work as on the CLI: inline `body` and `chunk` expand a literal `\n` or `\t`, while `body_file` and `chunk_file` content is stored as written. The one difference from the CLI is that stdin (`"-"`) is not supported in the MCP context — content that would otherwise come from stdin must be passed inline, or written to a file first if it holds literal escape sequences.
 
 MCP `update_ticket` likewise rejects `body: null` or an empty or whitespace-only `body_file` with `status: error`, `error_type: invalid_argument` and no writes in single or batch mode; use inline `body=""` with a single ID string to clear explicitly. Omitted `body` leaves it unchanged; inline `body=" "` remains accepted and file bodies containing text keep their surrounding whitespace. Empty-file creation and empty append behavior are unchanged.
+
+### Edit text within a section
+
+Use `edit-ticket-body` (MCP `edit_ticket_body`) to change part of a body. Supply exact `old` text and its `new` replacement. Include enough surrounding text to identify the intended section uniquely.
+
+```bash
+bees edit-ticket-body --ticket-id b.amx --old "- Pending decision" --new "- Approved decision"
+bees edit-ticket-body --ticket-id b.amx --old "obsolete line" --new ""
+bees edit-ticket-body --ticket-id b.amx --old "old wording" --new "new wording" --replace-all
+```
+
+To insert a note under a heading, pass the heading and an existing line as `old`, and the same text followed by the new note as `new`. Multiline matches require actual newlines in the argument or MCP string. Both arguments are literal: a backslash followed by `n` or `t` stays that way, unlike inline `--body`/`--chunk`.
+
+`old` must be nonempty and match exactly once. A missing match or multiple matches returns `status: error`, `error_type: invalid_argument` (CLI exit 1), with the ticket file unchanged. `--replace-all` / `replace_all=true` allows multiple non-overlapping matches; a missing match still fails. Empty `new` explicitly deletes the matched text. Identical `old` and `new` is a success no-op. Each argument is capped at 10000 Unicode characters; the existing and resulting bodies may be longer. There are no file parameters for this operation. `--hive` / `hive` optionally selects the hive.
+
+Success includes `updated: [ticket_id]`, `replacements` (the match count), and empty `not_found` and `failed` lists. Supported frontmatter fields retain their values; a rewrite drops unknown keys, as other body writes do. Archived tickets remain unavailable to this edit.
+
+A detected change or deletion between reading and writing returns `concurrent_modification`, preserving the other writer's file. Read the ticket again and retry with current text. This check is best-effort: the filesystem cannot atomically compare and replace, so keep one writer per ticket to avoid the remaining race between the check and rename.
 
 ## Query Operations
 

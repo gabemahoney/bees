@@ -210,6 +210,23 @@ def _help() -> dict[str, Any]:
             ],
         },
         {
+            "name": "edit_ticket_body",
+            "description": "Replace exact text within a body section; missing/ambiguous matches return "
+                           "invalid_argument without writes. Detected changes return concurrent_modification.",
+            "parameters": [
+                {"name": "ticket_id", "type": "str", "required": True, "description": "Existing live ticket ID"},
+                {"name": "old", "type": "str", "required": True,
+                 "description": "Nonempty literal text to find; at most 10000 characters"},
+                {"name": "new", "type": "str", "required": True,
+                 "description": "Literal replacement; at most 10000 characters; empty deletes"},
+                {"name": "replace_all", "type": "bool", "required": False,
+                 "description": "Replace all non-overlapping matches; default requires exactly one"},
+                {"name": "hive", "type": "str", "required": False, "description": "Optional hive name"},
+                {"name": "repo_root", "type": "str", "required": False,
+                 "description": "Explicit repo root path (fallback for non-Roots clients)"},
+            ],
+        },
+        {
             "name": "delete_ticket",
             "description": "Delete one or more tickets and cascade to children",
             "parameters": [
@@ -421,7 +438,7 @@ HIVES
 QUEEN REPOS
 - Registered manually in ~/.bees/config.json under queen_repos; list_hives, show_ticket and queries read all scopes.
 - write: true also permits cross-scope writes through CLI and MCP; read-only queens get permission_denied.
-- By ticket ID: update_ticket, append_ticket_body, delete_ticket, clone_bee without a destination.
+- By ticket ID: update_ticket, append_ticket_body, edit_ticket_body, delete_ticket, clone_bee without a destination.
 - By-ID lookup checks own hives first, searching foreign scopes only for locally missing IDs. Missing/unreadable
   foreign hives are skipped with a warning; tickets only there count as not found (not_found in batch results).
 - By named hive: create_ticket and ticket writes with hive; move_bee/clone_bee use the destination hive's view.
