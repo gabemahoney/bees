@@ -593,6 +593,10 @@ Parameters:
 
 **Priority behavior**: unchanged when `priority` is not passed; an integer sets it; null clears it (the key is removed from the file). A value that is not an integer or null is rejected with `invalid_priority` before any write or relationship sync. In batch mode an invalid value rejects the whole call and no ticket is written.
 
+**Body behavior**: in single mode, inline `--body ""` (CLI) or `body=""` (MCP) explicitly clears the body. An empty file-sourced update body is rejected: this covers CLI `--body-file PATH`, `/dev/stdin` or `-` at EOF with no input, and MCP `body_file`. The result is `status: error`, `error_type: invalid_argument` (CLI exit 1), and no ticket is written in single or batch mode, including any accompanying field changes. Ticket files remain byte-identical. This rejection takes precedence over batch-field errors.
+
+Empty means exactly the empty string; whitespace-only and newline-only content is accepted for single updates and stored without trimming. Body updates, including inline clears, remain unsupported in batch mode. Empty-file creation and empty append behavior are unchanged.
+
 Returns (single and batch success): `{status: "success", updated: [...], not_found: [...], failed: [...]}`. The CLI uses single mode for one ID and batch mode for two or more; MCP uses single mode for a string and batch mode for a list, even a one-item list.
 
 An initially unresolved target that matches an archived bee or child adds optional top-level `archive_hints`, including on an error response. Its fields follow §8.2: one entry per distinct matched input `id` in first-input order, a `message` directing the caller to open the files, and `matches` giving every registered `hive` name and absolute file `path`, in hive search order then path order. Original ticket IDs, Long-Form IDs and bare GUIDs are supported, including skipped archive renames. No match means no `archive_hints` key.
@@ -607,7 +611,7 @@ For update-ticket, delete-ticket (§8.4) and append-ticket-body (Appendix E), a 
 
 Only explicit targets absent before any mutation get hints. Relationship IDs, live or reused-live IDs, and live targets whose later operation fails get none; an all-live call performs no archive scan. Unmatched IDs and whole-call failures such as invalid update priority or an unregistered hive retain their answers without hints. Apart from the specified message replacements, hints preserve statuses, CLI exits and all other result entries: update single errors exit 1, while a completed batch retains `status: success` and exits 0 even with missing or failed entries. Archived contents are never returned and archive files remain unchanged; open the reported files directly.
 
-Errors: `ticket_not_found`, `invalid_title` (empty), `invalid_dependency`, `circular_dependency`, `invalid_status`, `invalid_priority`
+Errors: `ticket_not_found`, `invalid_title` (empty), `invalid_dependency`, `circular_dependency`, `invalid_status`, `invalid_priority`, `invalid_argument` (empty file-sourced body)
 
 ### 8.4 Delete Ticket
 
@@ -1715,8 +1719,8 @@ An archived ticket's ID gets an `archive_hints` entry with its hive and file pat
 Args:
 - `ticket_ids`: Ticket ID to update, or list of IDs for batch update.
 - `title`: New title (single mode only).
-- `body`: New markdown body (single mode only). Must be at most 10000 characters when provided as a string; for longer bodies use a short stub here and loop `append_ticket_body`. Literal \n and \t sequences are expanded to a newline and tab. Mutually exclusive with body_file.
-- `body_file`: Path to a file whose UTF-8 contents are used as the body (single mode only). Mutually exclusive with body. Stored verbatim: escape sequences such as \n are not interpreted. No size cap applies to file-sourced content.
+- `body`: New markdown body (single mode only). Must be at most 10000 characters when provided as a string; for longer bodies use a short stub here and loop `append_ticket_body`. An empty string clears the body explicitly. Literal \n and \t sequences are expanded to a newline and tab. Mutually exclusive with body_file.
+- `body_file`: Path to a file whose UTF-8 contents are used as the body (single mode only). Mutually exclusive with body. Stored verbatim: escape sequences such as \n are not interpreted. No size cap applies to file-sourced content. Empty content returns invalid_argument without writing; use body="" to clear the body explicitly.
 - `up_deps`: Full replacement list of blocking ticket IDs (single mode only).
 - `down_deps`: Full replacement list of dependent ticket IDs (single mode only).
 - `tags`: Full replacement list of tags (single mode only).
@@ -2146,18 +2150,21 @@ options:
   -h, --help            show this help message and exit
   --ids ID [ID ...]     One or more ticket IDs to update
   --title TITLE         New title
-  --body BODY           New body (markdown). Literal \n and \t sequences are
-                        expanded to a newline and tab. Capped at 10000
-                        characters; for larger bodies, set the body to the
-                        first 10000-character chunk and use 'bees append-
-                        ticket-body' with --ticket-id and --chunk or --chunk-
-                        file to write the rest in chunks of up to 10000
-                        characters each. Alternative: pass --body-file PATH
-                        when shell substitution is awkward.
+  --body BODY           New body (markdown). Pass --body "" to clear the body
+                        explicitly. Literal \n and \t sequences are expanded
+                        to a newline and tab. Capped at 10000 characters; for
+                        larger bodies, set the body to the first
+                        10000-character chunk and use 'bees append-ticket-
+                        body' with --ticket-id and --chunk or --chunk-file to
+                        write the rest in chunks of up to 10000 characters
+                        each. Alternative: pass --body-file PATH when shell
+                        substitution is awkward.
   --body-file PATH      Read new body from a UTF-8 file (use '-' for stdin).
-                        Stored verbatim: escape sequences such as \n are not
-                        interpreted. No size cap — use this to write bodies
-                        larger than 10000 characters without chunking.
+                        Empty input is rejected without writing; use --body ""
+                        to clear the body explicitly. Stored verbatim: escape
+                        sequences such as \n are not interpreted. No size cap
+                        — use this to write bodies larger than 10000
+                        characters without chunking.
   --status STATUS       New status
   --priority INT|null   New integer priority; may be zero or negative (e.g.
                         --priority -3 or --priority=-3). 'null' clears the
@@ -2181,7 +2188,7 @@ options:
   --config CONFIG
 ```
 
-Note: `--body` and `--body-file` are mutually exclusive; pass `--body-file -` to read the body from stdin.
+Note: `--body` and `--body-file` are mutually exclusive; pass `--body-file -` or `--body-file /dev/stdin` to read the body from stdin. EOF with no input returns `status: error`, `error_type: invalid_argument` and exit 1 without writing; use `--body ""` to clear explicitly in single mode. Whitespace-only and newline-only input is not empty.
 
 ### `bees delete-ticket`
 

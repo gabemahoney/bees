@@ -14,9 +14,8 @@ as a sibling of ``--chunk`` inside a required mutually-exclusive group.
   ``--chunk-file`` for file). The ticket file on disk is byte-identical
   to its pre-call snapshot.
 - Empty inline chunk and empty ``--chunk-file`` are both success no-ops:
-  ticket bytes are unchanged. NOTE: append + empty = concatenation
-  (no-op) deliberately diverges from ``update-ticket --body-file`` whose
-  empty-file case overwrites the body to empty.
+  ticket bytes are unchanged. Empty file-sourced updates are rejected;
+  clearing a body explicitly uses ``update-ticket --body ''``.
 - Mutex errors: passing both ``--chunk`` and ``--chunk-file``, or
   passing neither, exits with argparse code 2 and leaves the ticket
   byte-identical.
@@ -244,8 +243,8 @@ def test_append_ticket_body_chunk_file_empty_file_noop(cli_runner, isolated_bees
     """An empty ``--chunk-file`` is a no-op: ticket bytes are unchanged.
 
     LOCKED semantic. Append + empty = concatenation, which is identity.
-    Diverges deliberately from ``update-ticket --body-file <empty>``
-    (which overwrites the body to empty).
+    ``update-ticket --body-file <empty>`` instead rejects the update;
+    an explicit inline ``--body ''`` clears the body.
     """
     ticket_id = _create_bee_with_body(cli_runner, isolated_bees_env, body="hello")
     snapshot = _ticket_path(isolated_bees_env, ticket_id).read_bytes()

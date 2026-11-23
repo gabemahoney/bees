@@ -27,6 +27,7 @@ from src.mcp_server import (
 from src.mcp_server import (
     update_ticket as _update_ticket_tool,
 )
+from src.paths import compute_ticket_path
 from src.repo_context import repo_root_context
 from src.ticket_factory import create_bee
 from tests.conftest import write_scoped_config
@@ -204,10 +205,47 @@ class TestCreateTicketBodyFile:
 
 class TestUpdateTicketBodyFile:
 
-    async def test_body_file_updates_ticket_body(self, body_file_hive, tmp_path):
-        """body_file reads file and sets the result as the ticket's body."""
+    @pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
+    async def test_empty_body_file_rejected_without_writes(self, body_file_hive, tmp_path, batch):
+        """Empty file input is a request error, including with a valid batch status."""
+        ticket_ids = [create_bee(title="Seed", hive_name=_HIVE, body=f"seed {i}")[0]
+                      for i in range(2 if batch else 1)]
+        snapshots = {compute_ticket_path(tid, body_file_hive): compute_ticket_path(tid, body_file_hive).read_bytes()
+                     for tid in ticket_ids}
+        path = tmp_path / "empty.txt"
+        path.write_bytes(b"")
+
+        result = await update_ticket(
+            ticket_ids=ticket_ids if batch else ticket_ids[0], body_file=str(path),
+            **({"status": "done"} if batch else {}),
+        )
+
+        assert result == {
+            "status": "error",
+            "error_type": "invalid_argument",
+            "message": "File-sourced update body is empty. To clear the body explicitly, "
+                       "use --body '' (CLI) or body=\"\" (MCP).",
+        }
+        assert {path: path.read_bytes() for path in snapshots} == snapshots
+
+    async def test_inline_empty_body_clears(self, body_file_hive):
+        """An explicit inline empty body remains the supported clear operation."""
         ticket_id, _ = create_bee(title="Seed", hive_name=_HIVE, body="seed")
-        new_content = "updated body from file ☃"
+
+        result = await update_ticket(ticket_ids=ticket_id, body="")
+
+        assert result["status"] == "success"
+        shown = await _show_ticket([ticket_id])
+        assert shown["tickets"][0]["body"] == ""
+
+    @pytest.mark.parametrize("new_content", [
+        pytest.param("updated body from file ☃", id="text"),
+        pytest.param("\n", id="newline"),
+        pytest.param(" \t  ", id="whitespace"),
+    ])
+    async def test_body_file_updates_ticket_body(self, body_file_hive, tmp_path, new_content):
+        """Nonempty file text, including whitespace-only text, round-trips exactly."""
+        ticket_id, _ = create_bee(title="Seed", hive_name=_HIVE, body="seed")
         f = tmp_path / "update.txt"
         f.write_text(new_content, encoding="utf-8")
 

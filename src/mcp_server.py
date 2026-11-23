@@ -408,12 +408,15 @@ async def update_ticket(
         body: New markdown body (single mode only). Must be at most 10000
               characters when provided as a string; for longer bodies use a
               short stub here and loop `append_ticket_body`.
+              An empty string clears the body explicitly.
               Literal \\n and \\t sequences are expanded to a newline and tab.
               Mutually exclusive with body_file.
         body_file: Path to a file whose UTF-8 contents are used as the body
                    (single mode only). Mutually exclusive with body.
                    Stored verbatim: escape sequences such as \\n are not interpreted.
                    No size cap applies to file-sourced content.
+                   Empty content returns invalid_argument without writing;
+                   use body="" to clear the body explicitly.
         up_deps: Full replacement list of blocking ticket IDs (single mode only).
         down_deps: Full replacement list of dependent ticket IDs (single mode only).
         tags: Full replacement list of tags (single mode only).
@@ -438,6 +441,15 @@ async def update_ticket(
             return priority_err
     if body_file is not None:
         body = _read_file_content("body_file", body_file)
+        if body == "":
+            return {
+                "status": "error",
+                "error_type": "invalid_argument",
+                "message": (
+                    "File-sourced update body is empty. To clear the body explicitly, "
+                    "use --body '' (CLI) or body=\"\" (MCP)."
+                ),
+            }
     if ctx:
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
