@@ -593,9 +593,9 @@ Parameters:
 
 **Priority behavior**: unchanged when `priority` is not passed; an integer sets it; null clears it (the key is removed from the file). A value that is not an integer or null is rejected with `invalid_priority` before any write or relationship sync. In batch mode an invalid value rejects the whole call and no ticket is written.
 
-**Body behavior**: in single mode, inline `--body ""` (CLI) or `body=""` (MCP) explicitly clears the body. An empty file-sourced update body is rejected: this covers CLI `--body-file PATH`, `/dev/stdin` or `-` at EOF with no input, and MCP `body_file`. The result is `status: error`, `error_type: invalid_argument` (CLI exit 1), and no ticket is written in single or batch mode, including any accompanying field changes. Ticket files remain byte-identical. This rejection takes precedence over batch-field errors.
+**Body behavior**: in single mode, inline `--body ""` (CLI) or `body=""` (MCP) explicitly clears the body. MCP `body: null` and empty or whitespace-only file-sourced update bodies are rejected: file input covers CLI `--body-file PATH`, `/dev/stdin` or `-`, and MCP `body_file`. Omitted `body` leaves the body unchanged. The null-body error points to `body=""` to clear explicitly. The result is `status: error`, `error_type: invalid_argument` (CLI exit 1), and no ticket is written in single or batch mode, including any accompanying field changes. Ticket files remain byte-identical. This rejection takes precedence over batch-field errors.
 
-Empty means exactly the empty string; whitespace-only and newline-only content is accepted for single updates and stored without trimming. Body updates, including inline clears, remain unsupported in batch mode. Empty-file creation and empty append behavior are unchanged.
+File input is rejected when `content.strip() == ""`, including newline-only input. Inline whitespace bodies remain accepted, and accepted file bodies retain all leading and trailing whitespace. Body updates, including inline clears, remain unsupported in batch mode. Empty-file creation and empty append behavior are unchanged.
 
 Returns (single and batch success): `{status: "success", updated: [...], not_found: [...], failed: [...]}`. The CLI uses single mode for one ID and batch mode for two or more; MCP uses single mode for a string and batch mode for a list, even a one-item list.
 
@@ -611,7 +611,7 @@ For update-ticket, delete-ticket (§8.4) and append-ticket-body (Appendix E), a 
 
 Only explicit targets absent before any mutation get hints. Relationship IDs, live or reused-live IDs, and live targets whose later operation fails get none; an all-live call performs no archive scan. Unmatched IDs and whole-call failures such as invalid update priority or an unregistered hive retain their answers without hints. Apart from the specified message replacements, hints preserve statuses, CLI exits and all other result entries: update single errors exit 1, while a completed batch retains `status: success` and exits 0 even with missing or failed entries. Archived contents are never returned and archive files remain unchanged; open the reported files directly.
 
-Errors: `ticket_not_found`, `invalid_title` (empty), `invalid_dependency`, `circular_dependency`, `invalid_status`, `invalid_priority`, `invalid_argument` (empty file-sourced body)
+Errors: `ticket_not_found`, `invalid_title` (empty), `invalid_dependency`, `circular_dependency`, `invalid_status`, `invalid_priority`, `invalid_argument` (null body or empty/whitespace-only file-sourced body)
 
 ### 8.4 Delete Ticket
 
@@ -1432,7 +1432,7 @@ The MCP server needs to know which repository the caller is working in, so it ca
 |----------|---------------|-------|
 | `health_check` | — | Returns the server status (`healthy` or `stopped`), `server_running`, `ready`, `name`, and `version` (the installed `bees-md` package version, or `unknown` if its metadata is unavailable) |
 | `create_ticket` | `create-ticket` | |
-| `update_ticket` | `update-ticket` | Optional string fields use a sentinel value to distinguish "not provided" from "set to null"; optional `archive_hints` preserves single/batch outcomes (§8.3) |
+| `update_ticket` | `update-ticket` | A sentinel distinguishes omitted fields from explicit null; null `body` returns `invalid_argument` without writes, while omitted `body` stays unchanged. Use `body=""` to clear in single mode; optional `archive_hints` preserves single/batch outcomes (§8.3) |
 | `append_ticket_body` | `append-ticket-body` | Appends to a live ticket's body; missing targets keep `ticket_not_found`, with optional `archive_hints` (Appendix E) |
 | `delete_ticket` | `delete-ticket` | Accepts single ID or list; optional `archive_hints` preserves their distinct outcomes (§8.4) |
 | `show_ticket` | `show-ticket` | Returns `{tickets, not_found, errors}` with optional `archive_hints` for matching archived input IDs (§8.2) |
@@ -1719,8 +1719,8 @@ An archived ticket's ID gets an `archive_hints` entry with its hive and file pat
 Args:
 - `ticket_ids`: Ticket ID to update, or list of IDs for batch update.
 - `title`: New title (single mode only).
-- `body`: New markdown body (single mode only). Must be at most 10000 characters when provided as a string; for longer bodies use a short stub here and loop `append_ticket_body`. An empty string clears the body explicitly. Literal \n and \t sequences are expanded to a newline and tab. Mutually exclusive with body_file.
-- `body_file`: Path to a file whose UTF-8 contents are used as the body (single mode only). Mutually exclusive with body. Stored verbatim: escape sequences such as \n are not interpreted. No size cap applies to file-sourced content. Empty content returns invalid_argument without writing; use body="" to clear the body explicitly.
+- `body`: New markdown body (single mode only). Must be at most 10000 characters when provided as a string; for longer bodies use a short stub here and loop `append_ticket_body`. An empty string clears the body explicitly; null returns `invalid_argument` without writing in single or batch mode. Omitted leaves it unchanged. Literal \n and \t sequences are expanded to a newline and tab. Mutually exclusive with body_file.
+- `body_file`: Path to a file whose UTF-8 contents are used as the body (single mode only). Mutually exclusive with body. Stored verbatim: escape sequences such as \n are not interpreted. No size cap applies to file-sourced content. Empty or whitespace-only content returns invalid_argument without writing; use body="" to clear the body explicitly.
 - `up_deps`: Full replacement list of blocking ticket IDs (single mode only).
 - `down_deps`: Full replacement list of dependent ticket IDs (single mode only).
 - `tags`: Full replacement list of tags (single mode only).
@@ -2160,11 +2160,11 @@ options:
                         each. Alternative: pass --body-file PATH when shell
                         substitution is awkward.
   --body-file PATH      Read new body from a UTF-8 file (use '-' for stdin).
-                        Empty input is rejected without writing; use --body ""
-                        to clear the body explicitly. Stored verbatim: escape
-                        sequences such as \n are not interpreted. No size cap
-                        — use this to write bodies larger than 10000
-                        characters without chunking.
+                        Empty or whitespace-only input is rejected without
+                        writing; use --body "" to clear the body explicitly.
+                        Stored verbatim: escape sequences such as \n are not
+                        interpreted. No size cap — use this to write bodies
+                        larger than 10000 characters without chunking.
   --status STATUS       New status
   --priority INT|null   New integer priority; may be zero or negative (e.g.
                         --priority -3 or --priority=-3). 'null' clears the
@@ -2188,7 +2188,7 @@ options:
   --config CONFIG
 ```
 
-Note: `--body` and `--body-file` are mutually exclusive; pass `--body-file -` or `--body-file /dev/stdin` to read the body from stdin. EOF with no input returns `status: error`, `error_type: invalid_argument` and exit 1 without writing; use `--body ""` to clear explicitly in single mode. Whitespace-only and newline-only input is not empty.
+Note: `--body` and `--body-file` are mutually exclusive; pass `--body-file -` or `--body-file /dev/stdin` to read the body from stdin. Empty or whitespace-only file/stdin input, including newline-only input, returns `status: error`, `error_type: invalid_argument` and exit 1 without writing any target ticket or accompanying field changes in single or batch mode. Use `--body ""` to clear explicitly in single mode; inline whitespace bodies remain accepted, and accepted file bodies retain their leading and trailing whitespace (§8.3).
 
 ### `bees delete-ticket`
 

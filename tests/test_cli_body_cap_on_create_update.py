@@ -538,13 +538,14 @@ def test_update_ticket_body_file_empty_rejected(cli_runner, isolated_bees_env, t
     assert ticket_path.read_bytes() == snapshot
 
 
-def test_update_ticket_body_file_empty_batch_rejected(cli_runner, isolated_bees_env, tmp_path):
-    """Empty body input wins over batch field validation and writes neither ticket."""
+@pytest.mark.parametrize("content", ["", " \t\n"], ids=["empty", "whitespace"])
+def test_update_ticket_body_file_empty_batch_rejected(cli_runner, isolated_bees_env, tmp_path, content):
+    """Blank body input wins over batch field validation and writes neither ticket."""
     ticket_ids = [_create_bee(cli_runner, isolated_bees_env, body=f"seed {i}") for i in range(2)]
     snapshots = {_ticket_path(isolated_bees_env, tid): _ticket_path(isolated_bees_env, tid).read_bytes()
                  for tid in ticket_ids}
     path = tmp_path / "empty.md"
-    path.write_bytes(b"")
+    path.write_text(content, encoding="utf-8")
 
     result = _run_cli_subprocess(
         ["update-ticket", "--ids", *ticket_ids, "--body-file", str(path), "--status", "done"],
@@ -560,35 +561,41 @@ def test_update_ticket_body_file_empty_batch_rejected(cli_runner, isolated_bees_
     assert {path: path.read_bytes() for path in snapshots} == snapshots
 
 
-def test_update_ticket_inline_empty_body_clears(cli_runner, isolated_bees_env):
-    """An explicit inline empty body still clears an existing body."""
+@pytest.mark.parametrize("body", ["", " "], ids=["clear", "space"])
+def test_update_ticket_inline_body_preserved(cli_runner, isolated_bees_env, body):
+    """Explicit inline empty and whitespace bodies remain supported."""
     ticket_id = _create_bee(cli_runner, isolated_bees_env, body="seed")
 
-    stdout, exit_code = cli_runner(["update-ticket", "--ids", ticket_id, "--body", ""])
+    stdout, exit_code = cli_runner(["update-ticket", "--ids", ticket_id, "--body", body])
 
     assert exit_code == 0, stdout
     assert json.loads(stdout)["status"] == "success"
-    assert _read_body_via_show(cli_runner, ticket_id) == ""
+    assert _read_body_via_show(cli_runner, ticket_id) == body
 
 
 @pytest.mark.parametrize("source", ["file", "-", "/dev/stdin"], ids=["file", "dash", "dev-stdin"])
-@pytest.mark.parametrize("content", ["\n", " \t  "], ids=["newline", "whitespace"])
-def test_update_ticket_body_file_whitespace_preserved(cli_runner, isolated_bees_env, tmp_path, source, content):
-    """Nonempty whitespace is valid file input and round-trips without stripping."""
+@pytest.mark.parametrize("content", ["\n", "   ", "\n\n\n", " \t\n  \n"],
+                         ids=["newline", "spaces", "newlines", "mixed"])
+def test_update_ticket_body_file_whitespace_rejected(cli_runner, isolated_bees_env, tmp_path, source, content):
+    """Whitespace-only file input rejects the whole update without writes."""
     ticket_id = _create_bee(cli_runner, isolated_bees_env, body="seed")
+    ticket_path = _ticket_path(isolated_bees_env, ticket_id)
+    snapshot = ticket_path.read_bytes()
     path = tmp_path / "whitespace.md"
     path.write_text(content, encoding="utf-8")
     body_file = str(path) if source == "file" else source
 
     result = _run_cli_subprocess(
-        ["update-ticket", "--ids", ticket_id, "--body-file", body_file], isolated_bees_env,
+        ["update-ticket", "--ids", ticket_id, "--body-file", body_file, "--title", "Changed"], isolated_bees_env,
         input_text=content if source != "file" else None,
     )
 
-    assert result.returncode == 0, result.stdout
+    assert result.returncode == 1, result.stdout
     assert result.stderr == ""
-    assert json.loads(result.stdout)["status"] == "success"
-    assert _read_body_via_show(cli_runner, ticket_id) == content
+    payload = json.loads(result.stdout)
+    assert payload["status"] == "error"
+    assert payload["error_type"] == "invalid_argument"
+    assert ticket_path.read_bytes() == snapshot
 
 
 # ---------------------------------------------------------------------------

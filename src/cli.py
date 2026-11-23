@@ -346,12 +346,12 @@ def handle_update_ticket(args):
 
     if args.body_file is not None:
         args.body = _read_body_file_arg("--body-file", args.body_file)
-        if args.body == "":
+        if args.body.strip() == "":
             _output_result({
                 "status": "error",
                 "error_type": "invalid_argument",
                 "message": (
-                    "File-sourced update body is empty. To clear the body explicitly, "
+                    "File-sourced update body is empty or whitespace-only. To clear the body explicitly, "
                     "use --body '' (CLI) or body=\"\" (MCP)."
                 ),
             })
@@ -1072,7 +1072,7 @@ def build_parser():
     p_update.add_argument("--title", default=_UNSET, help="New title")
     p_update_body = p_update.add_mutually_exclusive_group()
     p_update_body.add_argument("--body", default=_UNSET, help="New body (markdown). Pass --body \"\" to clear the body explicitly. Literal \\n and \\t sequences are expanded to a newline and tab. Capped at 10000 characters; for larger bodies, set the body to the first 10000-character chunk and use 'bees append-ticket-body' with --ticket-id and --chunk or --chunk-file to write the rest in chunks of up to 10000 characters each. Alternative: pass --body-file PATH when shell substitution is awkward.")  # noqa: E501
-    p_update_body.add_argument("--body-file", dest="body_file", default=None, metavar="PATH", help="Read new body from a UTF-8 file (use '-' for stdin). Empty input is rejected without writing; use --body \"\" to clear the body explicitly. Stored verbatim: escape sequences such as \\n are not interpreted. No size cap — use this to write bodies larger than 10000 characters without chunking.")  # noqa: E501
+    p_update_body.add_argument("--body-file", dest="body_file", default=None, metavar="PATH", help="Read new body from a UTF-8 file (use '-' for stdin). Empty or whitespace-only input is rejected without writing; use --body \"\" to clear the body explicitly. Stored verbatim: escape sequences such as \\n are not interpreted. No size cap — use this to write bodies larger than 10000 characters without chunking.")  # noqa: E501
     p_update.add_argument("--status", default=_UNSET, help="New status")
     p_update.add_argument("--priority", default=_UNSET, metavar="INT|null", help="New integer priority; may be zero or negative (e.g. --priority -3 or --priority=-3). 'null' clears the priority; omitted leaves it unchanged. Applies to every ID when several are given with --ids.")  # noqa: E501
     p_update.add_argument("--tags", default=_UNSET, dest="tags", metavar="JSON", help="Full replacement tag list as JSON array (null to clear)")  # noqa: E501

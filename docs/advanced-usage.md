@@ -564,7 +564,7 @@ bees show-ticket --ids b.amx t1.amx.12
 bees update-ticket --ids b.amx --status worker --tags '["urgent"]'
 bees update-ticket --ids b.amx --add-tags '["reviewed"]' --remove-tags '["urgent"]'
 bees update-ticket --ids b.amx b.x4f --status worker
-bees update-ticket --ids b.amx --body-file -    # read nonempty new body from stdin
+bees update-ticket --ids b.amx --body-file -    # read new body containing non-whitespace text from stdin
 bees append-ticket-body --ticket-id b.amx --chunk "more body text up to 10000 characters"
 bees append-ticket-body --ticket-id b.amx --chunk-file ./next-chunk.md
 bees delete-ticket --ids b.amx
@@ -585,13 +585,13 @@ bees set-status-values --scope=global --unset
 
 `--body`/`--body-file` and `--chunk`/`--chunk-file` are mutually exclusive; the file flags read content from the named path (or stdin when the path is `-`). The 10000-character cap applies only to the inline `--body` and `--chunk` flags; `--body-file` and `--chunk-file` have no size limit.
 
-`update-ticket --body-file` rejects empty content from a file or stdin (`-` or `/dev/stdin` at EOF with no input). It returns `status: error`, `error_type: invalid_argument` and exit 1, leaving every target file byte-identical in single or batch mode, including any accompanying field changes. To clear a body explicitly in single mode, pass `--body ""`. Whitespace-only and newline-only content is not empty and is stored without trimming.
+`update-ticket --body-file` rejects empty or whitespace-only content from a file or stdin (`-` or `/dev/stdin`). It returns `status: error`, `error_type: invalid_argument` and exit 1, leaving every target file byte-identical in single or batch mode, including any accompanying field changes. To clear a body explicitly in single mode, pass `--body ""`. Inline `--body " "` remains accepted; file bodies containing text keep their leading and trailing whitespace.
 
 The two kinds of flag treat escape sequences differently. The inline `--body` and `--chunk` flags turn a literal `\n` or `\t` (a backslash followed by `n` or `t`) into a real newline or tab. Content from `--body-file` and `--chunk-file` is stored as written, with no escape processing, so a `\n` in the file stays a backslash followed by `n`. Use the file flags for content that must keep literal escape sequences, such as code examples.
 
 The MCP tools expose equivalent `body_file` and `chunk_file` parameters with the same semantics: `create_ticket` and `update_ticket` accept `body_file` as an alternative to `body`, and `append_ticket_body` accepts `chunk_file` as an alternative to `chunk`. In both cases the parameters are mutually exclusive. The 10000-character cap applies only to the inline `body` and `chunk` parameters; `body_file` and `chunk_file` have no size limit. Escape sequences work as on the CLI: inline `body` and `chunk` expand a literal `\n` or `\t`, while `body_file` and `chunk_file` content is stored as written. The one difference from the CLI is that stdin (`"-"`) is not supported in the MCP context — content that would otherwise come from stdin must be passed inline, or written to a file first if it holds literal escape sequences.
 
-MCP `update_ticket` likewise rejects an empty `body_file` with `status: error`, `error_type: invalid_argument` and no writes in single or batch mode; use inline `body=""` with a single ID string to clear explicitly. Whitespace-only and newline-only files remain accepted for single updates. Empty-file creation and empty append behavior are unchanged.
+MCP `update_ticket` likewise rejects `body: null` or an empty or whitespace-only `body_file` with `status: error`, `error_type: invalid_argument` and no writes in single or batch mode; use inline `body=""` with a single ID string to clear explicitly. Omitted `body` leaves it unchanged; inline `body=" "` remains accepted and file bodies containing text keep their surrounding whitespace. Empty-file creation and empty append behavior are unchanged.
 
 ## Query Operations
 

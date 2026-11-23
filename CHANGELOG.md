@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Empty file-sourced update bodies now return `invalid_argument` without writing over CLI (exit 1) and MCP; use inline `--body ""` or `body=""` to clear explicitly (b.y94).
+- MCP null update bodies and CLI/MCP whitespace-only file-sourced update bodies now return `invalid_argument` without writing, including accompanying fields; use inline `body=""` or `--body ""` to clear explicitly (b.g9x).
 - Creating a ticket with non-empty `children` now returns `invalid_children` before writing over CLI (exit 1) and MCP; create children separately with `parent`. Null and empty lists remain accepted (b.ygb).
 - CLI usage errors now include `error_type: usage_error`; no subcommand and conflicting `--config`/`--test-config` outside `serve` also return JSON on stdout with exit 2 and empty stderr (b.af1).
 - CLI list options for `create-ticket`, `update-ticket` and `colonize-hive` now reject JSON values other than lists of strings or `null` with exit 1 and an `invalid_argument` JSON error before writing tickets, hives or config (b.xd3).

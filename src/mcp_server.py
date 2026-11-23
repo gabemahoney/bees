@@ -408,14 +408,15 @@ async def update_ticket(
         body: New markdown body (single mode only). Must be at most 10000
               characters when provided as a string; for longer bodies use a
               short stub here and loop `append_ticket_body`.
-              An empty string clears the body explicitly.
+              An empty string clears the body explicitly; null returns
+              invalid_argument without writing. Omitted leaves it unchanged.
               Literal \\n and \\t sequences are expanded to a newline and tab.
               Mutually exclusive with body_file.
         body_file: Path to a file whose UTF-8 contents are used as the body
                    (single mode only). Mutually exclusive with body.
                    Stored verbatim: escape sequences such as \\n are not interpreted.
                    No size cap applies to file-sourced content.
-                   Empty content returns invalid_argument without writing;
+                   Empty or whitespace-only content returns invalid_argument without writing;
                    use body="" to clear the body explicitly.
         up_deps: Full replacement list of blocking ticket IDs (single mode only).
         down_deps: Full replacement list of dependent ticket IDs (single mode only).
@@ -430,6 +431,12 @@ async def update_ticket(
                   booleans, floats and strings return error_type invalid_priority.
 
     """
+    if body is None:
+        return {
+            "status": "error",
+            "error_type": "invalid_argument",
+            "message": 'Update body cannot be null. To clear the body explicitly, use body="".',
+        }
     if body_file is not None and body != _UNSET:
         raise ValueError("body and body_file are mutually exclusive")
     if priority is _PRIORITY_OMITTED:
@@ -441,12 +448,12 @@ async def update_ticket(
             return priority_err
     if body_file is not None:
         body = _read_file_content("body_file", body_file)
-        if body == "":
+        if body.strip() == "":
             return {
                 "status": "error",
                 "error_type": "invalid_argument",
                 "message": (
-                    "File-sourced update body is empty. To clear the body explicitly, "
+                    "File-sourced update body is empty or whitespace-only. To clear the body explicitly, "
                     "use --body '' (CLI) or body=\"\" (MCP)."
                 ),
             }
