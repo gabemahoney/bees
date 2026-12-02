@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.5 (2026-12-02)
+
 - Add exact ticket-body find-and-replace through MCP `edit_ticket_body` and CLI `edit-ticket-body`, with optional replace-all, no-write match errors and a concurrent-change check (b.bgu).
 - Empty file-sourced update bodies now return `invalid_argument` without writing over CLI (exit 1) and MCP; use inline `--body ""` or `body=""` to clear explicitly (b.y94).
 - MCP null update bodies and CLI/MCP whitespace-only file-sourced update bodies now return `invalid_argument` without writing, including accompanying fields; use inline `body=""` or `--body ""` to clear explicitly (b.g9x).
@@ -24,7 +26,7 @@
 - `show-ticket`, `update-ticket`, `delete-ticket`, `append-ticket-body`, `move-bee` and
   `clone` (MCP `show_ticket`, `update_ticket`, `delete_ticket`, `append_ticket_body`,
   `move_bee` and `clone_bee`) now add `archive_hints` for archived ticket IDs,
-  Long-Form IDs and bare GUIDs, naming their hives and file paths for direct file access.
+  Long-Form IDs and bare GUIDs, naming their hives and file paths for direct file access (b.a6p).
 - Added `docker/Dockerfile.unit` and instructions for running the full unit suite offline through a job scheduler (b.gd4).
 - PRD Appendix F now matches the CLI's `--body` and `--body-file` help for `create-ticket` and `update-ticket` (b.chx).
 - The tree now passes the ruff lint check with no diagnostics (b.6i5).
@@ -34,10 +36,10 @@
   and finish parent-link cleanup for deleted children (b.jkb).
 - `update-ticket` batches now continue past malformed IDs, reporting them in
   `not_found` without `--hive` or `failed` with `--hive` (b.zgg).
-- The `--body` help for `create-ticket` and `update-ticket` now names `append-ticket-body`'s `--ticket-id` and `--chunk`/`--chunk-file` flags.
+- The `--body` help for `create-ticket` and `update-ticket` now names `append-ticket-body`'s `--ticket-id` and `--chunk`/`--chunk-file` flags (b.nb9).
 - `show-ticket` (MCP `show_ticket`) now reports each invalid-format ID in `errors`
   with `id`, `reason: "Invalid ticket ID format"` and `error_type: "invalid_ticket_id"`
   (matching archived Long-Form IDs and bare GUIDs use `archived_ticket` and the hint message instead),
   while still returning valid tickets in the same call. A call containing only
   invalid IDs now returns `status: success` and CLI exit 0 instead of exit 1;
-  callers should inspect `errors` for per-ID failures.
+  callers should inspect `errors` for per-ID failures (b.myu).
