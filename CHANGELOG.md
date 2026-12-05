@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `sanitize-hive` now reports unloadable ticket files instead of calling the hive clean, preserves parent and dependency references to them even with dangling cleanup enabled, skips directory enforcement for IDs with an unloadable copy and their descendants, and refuses moves that would carry a discovered ticket off its ID path (`move_target_conflict`) (b.wpi).
 - Non-`serve` CLI commands now discard unhandled log records instead of duplicating warnings and JSON errors on stderr; no CLI log file is created (b.58p).
 - Undertaker now locates matched tickets in one hive walk before archiving, avoiding a search per matched ID while preserving archive, cascade and skip results (b.7mt).
 - `sanitize-hive` now reuses the target hive's ticket scan for linting instead of reading its tickets twice (b.vur).

@@ -519,6 +519,8 @@ This is a **global-only** setting — it cannot be set at scope or hive level.
 
 Boolean flag (default `false`) that controls whether `sanitize-hive` automatically removes dangling dependency links. When `true`, `sanitize-hive` removes non-existent IDs from `up_dependencies` and `down_dependencies` and records each fix in the response. When `false` (default), dangling dependency links are only reported. The option never clears a child's parent: a dangling parent produces the same error with either setting, and the child is not moved.
 
+References to IDs found only in a foreign subtree or known to have an unloadable file in a scanned in-scope hive are reported and preserved with either setting. An unloadable file does not prevent removal of unrelated genuinely absent dependency IDs.
+
 This is a **global-only** setting — it cannot be set at scope or hive level.
 
 Each fix is recorded in `fixes_applied` in the `sanitize-hive` response:
@@ -635,6 +637,8 @@ bees sanitize-hive --hive backend
 ```
 
 Sanitize reports `parent_id_mismatch` when a child's frontmatter `parent` is missing, null, empty or contradicts the parent encoded in its ID. The message names the ticket, both parents and the correction: manually restore `parent:` to the ID-encoded parent. If the file is already off its ID path, the message names the current and expected paths; restore the location manually too. Sanitize never rewrites the contradictory parent or auto-repairs an already-moved mismatched ticket, and keeps reporting the error on every run until corrected. It skips directory moves and `add_child` backlinks driven by that parent, by a parent on a bee (`bee_has_parent`), or by a wrong-tier parent (`invalid_tier_parent`).
+
+If a ticket file cannot be loaded, sanitize reports `ticket_load_failure` with its path and load error, returns an error (CLI exit 1), and keeps reporting it until you repair the file. Parent and dependency references to known unloadable tickets are kept; directory enforcement skips IDs with an unloadable copy and their descendants, including when another copy is readable. Invalid parent links also block enforcement for descendants. A proposed directory move that would carry a discovered ticket off its existing ID path is refused with `move_target_conflict`, naming the protected file; this includes tickets carried inside an ancestor's directory. Repair the file or unresolved parent placement manually and rerun sanitize.
 
 ## Resolver Registry
 

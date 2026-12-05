@@ -171,14 +171,16 @@ The linter validates ticket structure and relationships through a two-phase scan
 - Skips hidden directories (`.hive/`), `evicted/`, `cemetery/`, `index.md` files, and any hive nested inside the hive (see [Nested Hives](#nested-hives))
 - Leaves out tickets in a foreign subtree (see [Foreign Ticket Subtrees](#foreign-ticket-subtrees)): it reads every ticket file first, since whether a subtree is foreign depends on the tickets found in it and above it, and records the subtrees in `foreign_subtrees`
 - Yields structurally readable `Ticket` objects; the linter subsequently checks their types against the hive-resolved configuration
-- Handles filesystem errors gracefully, logging and skipping invalid files
+- Continues past unloadable non-foreign files, logging their errors and retaining path → original error text in `load_errors`. This map is replaced on every scan and is complete before the first readable ticket is yielded; foreign-subtree failures are excluded
 - `Linter` class orchestrates validation through `run()` method:
-  - Loads all tickets via TicketScanner, remembering the file each was scanned from
+  - Uses a supplied completed `TicketScan`, or scans afresh, retaining readable ticket/path pairs, foreign subtrees and per-file load errors
+  - Reports each failed file in its own scan as `ticket_load_failure` before validating readable tickets, even when no tickets loaded. The error uses the filename stem as `ticket_id` and includes the path and original reader error in `message`
   - Runs per-ticket validations
   - Runs cross-ticket validations (uniqueness, relationships)
   - Enforces directory structure (auto-moves misplaced tickets with valid parent links)
   - Detects empty ticket directories (removes them in auto-fix mode)
-  - Warns once per foreign subtree the scan left out (`foreign_ticket_subtree`), last, so the warning names the subtree where it is after any move
+  - Warns once per foreign subtree the scan left out (`foreign_ticket_subtree`), after directory enforcement, so the warning names the subtree where it is after any move
+  - Runs cycle detection on the readable ticket graph
   - Returns `LinterReport` with collected errors and fixes
 
 ### Validation Rules
@@ -254,11 +256,13 @@ The linter validates ticket structure and relationships through a two-phase scan
 - ID format validation: Checks parent field matches ticket ID format (error: `invalid_parent_id`)
 - ID consistency: For a child with a valid ticket ID, compares `parent` (including a missing, null or empty value) with `parent_id_from_ticket_id(ticket.id)` (error: `parent_id_mismatch`). The message names the ticket, frontmatter parent, ID-encoded parent and required `parent:` correction. If the scanned file differs from `compute_ticket_path()`, it also names the current and expected paths. This error is reported on every run, with or without auto-fix; the parent is never rewritten or cleared, and an already-moved file must be restored manually.
 - Existence validation: Verifies parent ticket exists in database (error: `orphaned_ticket`)
-- Dangling reference detection: Checks parent ID exists across all in-scope hives via `all_scope_ticket_map`. If the ID is absent from every hive, reports `dangling_parent` rather than `orphaned_ticket`. A dangling child parent is never cleared and the child is not moved; `auto_fix_dangling_refs` does not change the error. Skipped if any hive fails to load during map construction (see `hive_load_failure` below). An ID found only in a foreign subtree of any in-scope hive is reported the same way, with the subtree named in the message, and is never auto-cleared (see [Foreign Ticket Subtrees](#foreign-ticket-subtrees)).
+- A known unloadable parent is reported as `dangling_parent` with severity `error`, naming its ID, failed path and original load error, and stating "not cleared". This check precedes missing-parent detection and applies even if another copy is readable; the parent is preserved and directory enforcement skips the child
+- Dangling reference detection: Checks parent ID exists across all in-scope hives via `all_scope_ticket_map`. If the ID is absent from every hive, reports `dangling_parent` rather than `orphaned_ticket`. A dangling child parent is never cleared and the child is not moved; `auto_fix_dangling_refs` does not change the error. Missing-reference checks using this map are skipped on whole-hive scan failure (see `hive_load_failure` below). An ID found only in a foreign subtree of any in-scope hive is reported the same way, with the subtree named in the message, and is never auto-cleared (see [Foreign Ticket Subtrees](#foreign-ticket-subtrees)).
 
 *Children Field Validators*:
 - ID format validation: Checks child IDs match ticket ID format (error: `invalid_child_id`)
 - Type hierarchy validation: Verifies child ticket type matches expected tier (error: `invalid_child_type`)
+- An unloadable child keeps its entry in `children`; the asymmetric policy adds no missing-child error
 
 *Removed/Renamed Errors*:
 - `orphaned_parent` error no longer generated (per asymmetric policy)
@@ -267,17 +271,20 @@ The linter validates ticket structure and relationships through a two-phase scan
 *Dependency Field Validators*:
 - ID format validation: Checks dependency IDs match ticket ID format (error: `invalid_dependency_id`)
 - Same-type restriction: Dependencies must be between tickets of the same type — bees depend on bees, t1 on t1, etc. (error: `cross_type_dependency`)
-- Dangling reference detection: Checks each dependency ID exists in any in-scope hive via `all_scope_ticket_map` cross-scope lookup (error: `dangling_dependency`). Only runs when the map builds successfully; skipped entirely if any hive fails to load (see `hive_load_failure` below). An ID found only in a foreign subtree of any in-scope hive is reported the same way, naming the subtree, and is never auto-cleared.
+- Each up or down dependency on a known unloadable ID produces `dangling_dependency`, severity `error`, naming the ID, failed path and original load error, and stating "not cleared". The link is preserved with either cleanup setting, even if another copy is readable
+- Dangling reference detection: Checks each dependency ID exists in any in-scope hive via `all_scope_ticket_map` cross-scope lookup (error: `dangling_dependency`). Missing-reference checks using this map require successful map construction; a whole-hive scan failure disables them (see below). An ID found only in a foreign subtree of any in-scope hive is reported the same way, naming the subtree, and is never auto-cleared
 
 *Dependency Bidirectional Consistency*:
 - up_dependencies ↔ down_dependencies bidirectional consistency (existing check)
+- Parent/tier checks and parent or dependency backlink repair skip known unloadable referenced IDs; a readable duplicate cannot authorize these checks or repairs
 - Cycle detection in both blocking dependencies and hierarchical relationships
 
 *Cross-Scope Ticket Map*:
-- Before running the linter, `sanitize_hive` builds `all_scope_ticket_map`: a flat map of ticket ID → ticket covering every ticket in every in-scope hive. It retains the target hive's completed scan with file paths, duplicate-ID entries and foreign subtrees, and passes it to the linter to avoid reading that hive's tickets again. An empty completed scan is reused too; standalone `Linter.run()` callers scan afresh by default
-- If any hive fails to load during map construction, the linter records a `hive_load_failure` error and skips all dangling reference detection for that run — a partial map would produce false-positive `dangling_*` errors
-- Map construction stops scanning further hives after a load failure. If the target was already scanned, its completed scan is still reused; otherwise the linter scans it itself
-- When map construction succeeds, `dangling_dependency` and `dangling_parent` checks use this map to distinguish valid cross-hive refs from truly missing refs
+- Before running the linter, `sanitize_hive` builds `all_scope_ticket_map`: a flat map of readable tickets in every in-scope hive. It retains the target hive's completed `TicketScan` with file paths, duplicate-ID entries, foreign subtrees and `load_errors`, and passes it to the linter without rereading that hive. Empty and failed-file-only completed scans are reused too; standalone `Linter.run()` callers, including watcher calls, scan afresh by default
+- Failed paths and error text from all completed scope scans are also passed as `scope_load_errors`. Known unloadable filename IDs are checked before missing-reference handling. Only the target scan's failed physical files produce `ticket_load_failure`; each failed copy is reported even if another copy loads. A sibling failure alone does not make the target corrupt, but each parent or dependency reference to its ID is an error
+- A per-file failure leaves the scope map usable: unrelated genuinely absent dependency IDs still follow `auto_fix_dangling_refs`. Failure metadata is replaced on each new scan, so repairing the file clears its stale load error on the next invocation
+- A whole-hive scan exception is distinct: the sanitize response includes `hive_load_failure`, map construction stops scanning further hives, and the linter receives no scope map. Missing-reference detection and removal using that map are disabled to avoid false positives. References to unloadable IDs already known from completed scans are still reported and preserved
+- After a whole-hive failure, the target's completed scan is reused if available; otherwise the linter scans it itself and still reports its own per-file failures
 
 **Hive Validation**:
 - Validates ticket IDs match type-prefixed format (no hive prefix in IDs)
@@ -301,6 +308,7 @@ The linter validates ticket structure and relationships through a two-phase scan
 - `enforce_directory_structure()` method ensures filesystem matches frontmatter relationships
 - Validates each ticket's directory location based on `parent` field in frontmatter, subject to ID consistency and tier validation
 - Skips directory moves for tickets flagged `parent_id_mismatch`, `bee_has_parent` or `invalid_tier_parent`; backlink repair also skips `add_child` for these tickets. A contradicting parent cannot make sanitize move the ticket away from its ID path, and already-moved mismatched tickets remain in place with an error until manually repaired. Child tickets with dangling parents are also left in place
+- Skips enforcement for an ID with an unloadable copy and descendants linked through it, even when another copy is readable. A run-local `blocked_ids` set starts with unloadable IDs and invalid parent links; in parent-first order, each skipped ticket adds its ID so later descendants are skipped too. Neither a duplicate's relationship data nor an ambiguous parent path authorizes a move
 - For bees (no parent): Verifies directory is at hive root level
 - For child tickets: Verifies directory is directly under parent's directory
 - **Parents first**: `_order_parents_first()` orders the tickets by how many ancestors each has through `parent` links, bees first, keeping scan order among equals; a parent cycle stops the count, so the run still ends. A child's expected directory is therefore computed from where its parent is after the parent's own move: a parent misplaced inside its child's directory (e.g. bee `b.abc` at `<hive>/t1.abc.aa/b.abc/`) moves out first, and the child follows in the same run
@@ -312,7 +320,8 @@ The linter validates ticket structure and relationships through a two-phase scan
 - **Rationale for never deleting**: an existing target can hold the ticket itself (misplaced inside its own expected directory), other children, or unrelated files; deleting it before the move would lose them
 - **Failed moves**: a move that fails partway (e.g. a name taken during the merge, or an `OSError` from the filesystem) is reported as error `directory_enforcement_failed` for that ticket, with no `move_directory` fix; nothing is lost, every file is in the target, the old directory or the temporary directory. The temporary directory is not hidden, so a ticket stranded there is found as misplaced: a stranded child ticket is usually moved later in the same run (it is checked after its parent), otherwise on the next run. A non-ticket file stranded in the old directory or in `<ticket_id>.moving-XXXX/` is not moved by any later run and stays until moved by hand; the error names the entry that failed to move. An empty `<ticket_id>.moving-XXXX/` can remain after a later run recovers the ticket from it
 - Reports fixes via `LinterReport.add_fix()` with type `"move_directory"`
-- **Path lookups**: the first lookup in each `enforce_directory_structure()` call builds an ID-to-file map with one `iter_ticket_files_deep()` walk, passing the current foreign roots as `skip_dirs`. The first match for each exact ID wins, even if that file cannot be loaded, preserving `find_ticket_file()`'s duplicate choice. This is separate from validation's `_ticket_paths`, where the last successfully scanned copy wins and which is cleared before enforcement
+- **Path lookups**: the first lookup in each `enforce_directory_structure()` call builds an ID-to-file map with one `iter_ticket_files_deep()` walk, passing the current foreign roots as `skip_dirs`. The first match for each exact ID wins, preserving `find_ticket_file()`'s duplicate choice. Normal `run()` skips enforcement for known unloadable IDs and their descendants before lookup; a direct enforcement call without failure context retains filesystem-first lookup even for unreadable files. This is separate from validation's `_ticket_paths`, where the last successfully scanned copy wins and which is cleared before enforcement
+- **ID-path protection**: before either a child-directory or bee/root move, `_move_displaces_id_path()` checks existing canonical files from `compute_ticket_path()` for the IDs in the enforcement map, even when the map selected a duplicate elsewhere. If a move would carry one off its ID path, directly or inside an ancestor's directory, it is refused with `move_target_conflict` naming the protected file. The check reuses the map without another subtree walk and runs before destination creation or mutation
 - **Map lifetime**: ticket and parent lookups share the map until it is discarded immediately before each `_move_ticket_dir()` attempt, including refused or failed moves. The next lookup rebuilds it from disk after foreign roots have been repointed, so carried descendants, partial merges and changes in duplicate order are reflected. No map survives the enforcement call. A foreign subtree inside a moved ticket directory moves along untouched (see [Foreign Ticket Subtrees](#foreign-ticket-subtrees))
 - **Lookup cost**: a clean hive needs one deep walk plus dictionary lookups, O(D + N) for D visited directories and N tickets, rather than a walk per ticket or parent. A hive needing repairs may require a new walk after every move attempt; this does not make repair runs linear. Parents-first ordering has its own ancestor-counting and sorting costs
 - Never makes a move that crosses the boundary of a hive nested inside this one. Before each move, `_move_crosses_hive()` blocks it, through the shared `hive_crossing_reason()` (`src/paths.py`), when any of these holds (see [Nested Hives](#nested-hives)):
@@ -321,7 +330,7 @@ The linter validates ticket structure and relationships through a two-phase scan
   - The ticket's current directory holds another hive anywhere below it, which the move would carry off its path (`find_nested_hive_root()`)
   - The target directory exists and holds another hive anywhere below it, so the ticket's directory would land in a directory holding that hive (`find_nested_hive_root()`)
 - A blocked move is skipped, nothing is moved or deleted, and error `cross_hive_move_blocked` is reported naming the reason
-- A move that passes the hive guard is then checked by `_find_move_conflict()`, which refuses it when any of these holds:
+- A move that passes the hive guard must pass the ID-path protection above; `_find_move_conflict()` then refuses it when any of these holds:
   - The target lies inside the ticket's own directory (a directory cannot be moved into itself)
   - The target exists but is a symlink or not a directory
   - An entry of the ticket's directory has the same name as an entry the target keeps (the ticket's own directory sitting directly in the target does not count, since it leaves before its entries arrive)
@@ -509,7 +518,7 @@ The linter implements three categories of auto-fix rules that automatically repa
 **1. Directory Structure Enforcement** (outside detect-only mode):
 - Implemented via `enforce_directory_structure()` method
 - Runs unless `detect_only=True`; independent of the `auto_fix` flag
-- Ensures filesystem structure matches valid frontmatter `parent` links; skips `parent_id_mismatch`, `bee_has_parent` and `invalid_tier_parent` (see Directory Structure Enforcement above)
+- Ensures filesystem structure matches valid frontmatter `parent` links; follows the exclusions under Directory Structure Enforcement above, including IDs with unloadable copies or invalid parent links and their descendants, and refuses moves that would carry discovered tickets off their ID paths
 - Automatically moves misplaced ticket directories to correct location, parents before their children
 - Relocates entire directory subtrees (preserves all children) and never deletes anything: an existing target directory is merged into, and a move that would overwrite an entry of the target or nest the target inside the ticket's own directory is refused (`move_target_conflict`); a move that fails partway is reported as `directory_enforcement_failed` (see Directory Structure Enforcement under [Validation Rules](#validation-rules))
 - Never moves a ticket into or out of a nested hive, carries one along, or moves it into an existing target directory that holds one (`cross_hive_move_blocked`, see [Nested Hives](#nested-hives))
@@ -523,6 +532,7 @@ The linter implements three categories of auto-fix rules that automatically repa
 - Repairs up_dependencies↔down_dependencies relationship inconsistencies:
   - If ticket A lists B in up_dependencies but B doesn't list A in down_dependencies, adds A to B's down_dependencies
   - If ticket A lists B in down_dependencies but B doesn't list A in up_dependencies, adds A to B's up_dependencies
+- Skips a parent or dependency backlink repair when the referenced ID has an unloadable copy, even if another copy is readable
 - Modified tickets are written back to filesystem via `_save_modified_tickets()`
 - Reported as fixes in `LinterReport` (types: `"add_child"`, `"add_down_dependency"`, `"add_up_dependency"`)
 
@@ -532,6 +542,7 @@ The linter implements three categories of auto-fix rules that automatically repa
 - Removes dangling dependency IDs: deletes the offending ID from `up_dependencies` or `down_dependencies` and writes the ticket to disk (fix type: `"remove_dangling_dependency"`)
 - Never clears a child's `parent`, even when it agrees with the ID but the parent ticket is missing. Reports the same dangling-parent error as with the option off and does not move the child
 - Leaves a reference to an ID found only in a foreign subtree alone: it is reported, not cleared (see [Foreign Ticket Subtrees](#foreign-ticket-subtrees))
+- Preserves references to known unloadable IDs in any scanned in-scope hive, reporting each as an error regardless of the option; unrelated genuinely absent IDs can still be removed
 - Reported as fixes in `LinterReport` with the respective fix types above
 
 **Fixes Are Listed Only Once Written**:
@@ -718,9 +729,10 @@ Return LinterReport to caller
 - Directory placement with valid parent links, and aged empty ticket directories
 - Child-to-parent backlinks for valid parent links, and dependency relationship repairs
 - Missing GUID generation
-- Dangling dependency links when explicitly enabled and the target is not known only in a foreign subtree
+- Genuinely absent dependency IDs when explicitly enabled, excluding IDs known only in a foreign subtree or with an unloadable file
 
 **Requires Manual Intervention**:
+- Unloadable ticket files (`ticket_load_failure`): repair the file, then rerun sanitize. Each target-hive failed file remains an error on every run until readable, returning `status: error`, `is_corrupt: true` and CLI exit 1 rather than a clean result
 - Parent/ID mismatches (`parent_id_mismatch`, including missing, null or empty child parents), dangling child parents, and prohibited bee/tier parent links (`bee_has_parent`, `invalid_tier_parent`); see the parent and directory rules under [Validation Rules](#validation-rules)
 - Circular dependency resolution (requires understanding intended structure)
 - Duplicate ID conflicts (requires choosing which ticket to preserve)

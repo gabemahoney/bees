@@ -2648,6 +2648,70 @@ p.write_text(json.dumps(d))
     pass_test "Auto-fix dangling dep"
 }
 
+test_sanitizer_unloadable_dependency() {
+    local name="Unloadable ticket preserves dependency"
+    capture_cmd bees create-ticket --ticket-type bee --title "Unreadable upstream" --hive sanitizer_hive
+    if [ "$CMD_EXIT" -ne 0 ]; then
+        fail_test "$name" "Could not create upstream: $CMD_OUT"
+    fi
+    local upstream downstream upstream_file backup
+    upstream=$(check_json "$CMD_OUT" "d['ticket_id']")
+    capture_cmd bees create-ticket --ticket-type bee --title "Readable downstream" \
+        --hive sanitizer_hive --up-deps "[\"$upstream\"]"
+    if [ "$CMD_EXIT" -ne 0 ]; then
+        fail_test "$name" "Could not create downstream: $CMD_OUT"
+    fi
+    downstream=$(check_json "$CMD_OUT" "d['ticket_id']")
+    upstream_file="$REPO/tickets/sanitizer_hive/$upstream/$upstream.md"
+    backup=$(mktemp -d)
+    cp "$upstream_file" "$backup/upstream.md"
+    cp "$HOME/.bees/config.json" "$backup/config.json"
+    python3 -c "
+import json, pathlib, re, sys
+ticket, config = map(pathlib.Path, sys.argv[1:])
+ticket.write_text(re.sub(r'^title:.*$', 'title: [unclosed', ticket.read_text(), count=1, flags=re.MULTILINE))
+data = json.loads(config.read_text())
+data['auto_fix_dangling_refs'] = True
+config.write_text(json.dumps(data))
+" "$upstream_file" "$HOME/.bees/config.json"
+    cp "$upstream_file" "$backup/corrupted.md"
+    capture_cmd bees sanitize-hive --hive "Sanitizer Hive"
+    local sanitize_out="$CMD_OUT" sanitize_exit="$CMD_EXIT" unchanged=False
+    if cmp -s "$upstream_file" "$backup/corrupted.md"; then
+        unchanged=True
+    fi
+    # Restore the corrupt file and config before any assertion can stop the test.
+    cp "$backup/upstream.md" "$upstream_file"
+    cp "$backup/config.json" "$HOME/.bees/config.json"
+    rm -r "$backup"
+    if [ "$sanitize_exit" -ne 1 ]; then
+        fail_test "$name" "Expected sanitize exit 1, got $sanitize_exit: $sanitize_out"
+    fi
+    assert_no_traceback "$sanitize_out" "$name"
+    local reported
+    reported=$(check_json "$sanitize_out" "
+d.get('status')=='error' and 'already clean' not in d.get('message','').lower()
+and any(e.get('ticket_id')=='$upstream' and e.get('error_type')=='ticket_load_failure'
+        and e.get('severity')=='error' and '$upstream_file' in e.get('message','')
+        for e in d.get('errors_remaining',[]))
+and any(e.get('ticket_id')=='$downstream' and e.get('error_type')=='dangling_dependency'
+        and e.get('severity')=='error' and '$upstream' in e.get('message','')
+        and 'load' in e.get('message','').lower() and 'not cleared' in e.get('message','').lower()
+        for e in d.get('errors_remaining',[]))
+and not any(f.get('ticket_id')=='$downstream' and f.get('fix_type')=='remove_dangling_dependency'
+            for f in d.get('fixes_applied',[]))")
+    if [ "$reported" != "True" ] || [ "$unchanged" != "True" ]; then
+        fail_test "$name" "Expected load failure and not-cleared dependency, with corrupt bytes unchanged: $sanitize_out"
+    fi
+    capture_cmd bees show-ticket --ids "$downstream"
+    local kept
+    kept=$(check_json "$CMD_OUT" "d['tickets'][0].get('up_dependencies')==['$upstream']")
+    if [ "$CMD_EXIT" -ne 0 ] || [ "$kept" != "True" ]; then
+        fail_test "$name" "Dependency on $upstream was lost: $CMD_OUT"
+    fi
+    pass_test "$name"
+}
+
 test_sanitizer_auto_fix_dangling_parent() {
     # Enable auto_fix_dangling_refs
     python3 -c "
@@ -2732,6 +2796,7 @@ run_test test_sanitizer_disallowed_fields
 run_test test_sanitizer_dangling_dep
 run_test test_sanitizer_dangling_parent
 run_test test_sanitizer_auto_fix_dangling_dep
+run_test test_sanitizer_unloadable_dependency
 run_test test_sanitizer_auto_fix_dangling_parent
 
 # Nested hive sanitizer regression test (b.9ia)

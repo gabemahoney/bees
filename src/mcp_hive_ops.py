@@ -1186,6 +1186,7 @@ async def _sanitize_hive(hive_name: str, resolved_root: Path | None = None) -> d
     # Tickets the scans left out as foreign (see TicketScanner.foreign_subtrees) -> their subtree's root,
     # so a reference to one of them in any hive is reported rather than cleared as dangling
     foreign_ticket_roots: dict[str, Path] = {}
+    scope_load_errors: dict[Path, str] = {}
     hive_load_errors = []
     target_scan: TicketScan | None = None
     for scan_hive_name, scan_hive_config in config.hives.items():
@@ -1195,8 +1196,11 @@ async def _sanitize_hive(hive_name: str, resolved_root: Path | None = None) -> d
         try:
             scanner = TicketScanner(str(scan_hive_path), scan_hive_name)
             ticket_path_pairs = list(scanner.scan_all_with_paths())
+            scope_load_errors.update(scanner.load_errors)
             if scan_hive_name == normalized:
-                target_scan = TicketScan(ticket_path_pairs, list(scanner.foreign_subtrees.values()))
+                target_scan = TicketScan(
+                    ticket_path_pairs, list(scanner.foreign_subtrees.values()), dict(scanner.load_errors)
+                )
             for ticket, _path in ticket_path_pairs:
                 all_scope_ticket_map[ticket.id] = ticket
             for subtree in scanner.foreign_subtrees.values():
@@ -1223,6 +1227,7 @@ async def _sanitize_hive(hive_name: str, resolved_root: Path | None = None) -> d
             all_scope_ticket_map=all_scope_ticket_map,
             auto_fix_dangling_refs=auto_fix_dangling_refs,
             foreign_ticket_roots=foreign_ticket_roots,
+            scope_load_errors=scope_load_errors,
         )
 
         # If a scope hive failed before the target was visited, run() still

@@ -12,6 +12,7 @@ import tempfile
 import time
 from collections.abc import Generator
 from dataclasses import asdict, dataclass, replace
+from dataclasses import field as dataclass_field
 from pathlib import Path
 from typing import Any
 
@@ -40,10 +41,11 @@ DISALLOWED_FIELDS = {"owner", "description", "created_by", "updated_at", "bees_v
 
 @dataclass
 class TicketScan:
-    """One completed hive scan, retaining duplicate IDs, paths and foreign subtrees."""
+    """One completed hive scan, retaining duplicate IDs, paths, failures and foreign subtrees."""
 
     ticket_path_pairs: list[tuple[Ticket, Path]]
     foreign_subtrees: list[ForeignSubtree]
+    load_errors: dict[Path, str] = dataclass_field(default_factory=dict)
 
 
 class TicketScanner:
@@ -72,6 +74,8 @@ class TicketScanner:
         self.hive_name = hive_name
         # Foreign subtrees by root, replaced by each scan
         self.foreign_subtrees: dict[Path, ForeignSubtree] = {}
+        # Non-foreign files that could not be loaded, replaced by each scan
+        self.load_errors: dict[Path, str] = {}
 
     def scan_all(self) -> Generator[Ticket, None, None]:
         """Scan and yield all tickets from the filesystem.
@@ -102,6 +106,7 @@ class TicketScanner:
         file is read before the first is yielded. Tickets in a foreign subtree
         are left out, and their load failures are not logged; the subtrees are
         recorded in foreign_subtrees before the first ticket is yielded.
+        Non-foreign failures are recorded as path -> error text in load_errors.
 
         Yields:
             Tuples of (Ticket, Path) for each ticket file found
@@ -109,6 +114,7 @@ class TicketScanner:
         Raises:
             FileNotFoundError: If tickets directory doesn't exist
         """
+        self.load_errors = {}
         if not self.tickets_dir.exists():
             raise FileNotFoundError(f"Tickets directory not found: {self.tickets_dir}")
 
@@ -143,6 +149,11 @@ class TicketScanner:
         )
         self.foreign_subtrees = {subtree.root: subtree for subtree in foreign_subtrees}
         foreign_files = {md_file for subtree in foreign_subtrees for md_file in subtree.files}
+        self.load_errors = {
+            md_file: str(result)
+            for md_file, result in loaded
+            if md_file not in foreign_files and isinstance(result, Exception)
+        }
 
         for md_file, result in loaded:
             if md_file in foreign_files:
@@ -170,6 +181,7 @@ class Linter:
         all_scope_ticket_map: dict[str, "Ticket"] | None = None,
         auto_fix_dangling_refs: bool = False,
         foreign_ticket_roots: dict[str, Path] | None = None,
+        scope_load_errors: dict[Path, str] | None = None,
     ):
         """Initialize linter.
 
@@ -187,6 +199,9 @@ class Linter:
                 foreign subtrees of the other hives in scope (see TicketScanner.foreign_subtrees).
                 A reference to one of these is reported, never cleared, like one into this hive's
                 own foreign subtrees, which run() adds. None if the caller has none (default: None)
+            scope_load_errors: Failed file paths and load errors from the other scans in scope.
+                References to their filename IDs are reported and never cleared. Only this
+                hive's own scan failures produce ticket_load_failure errors.
         """
         if auto_fix_dangling_refs and not auto_fix:
             raise ValueError("auto_fix_dangling_refs requires auto_fix=True")
@@ -208,6 +223,8 @@ class Linter:
         # ID of a ticket file found only in a foreign subtree -> the subtree's root, for dangling reference checks
         self._extra_foreign_ticket_roots = dict(foreign_ticket_roots or {})
         self._foreign_ticket_roots: dict[str, Path] = dict(self._extra_foreign_ticket_roots)
+        self._scope_load_errors = dict(scope_load_errors or {})
+        self._unloadable_ticket_paths: dict[str, tuple[Path, str]] = {}
 
     def run(self, detect_only: bool = False, *, scan: TicketScan | None = None) -> LinterReport:
         """Run linter validation on all tickets.
@@ -231,7 +248,11 @@ class Linter:
 
         # Load all tickets into a list for multiple passes (with paths for per-ticket validation)
         if scan is None:
-            scan = TicketScan(list(self.scanner.scan_all_with_paths()), list(self.scanner.foreign_subtrees.values()))
+            scan = TicketScan(
+                list(self.scanner.scan_all_with_paths()),
+                list(self.scanner.foreign_subtrees.values()),
+                dict(self.scanner.load_errors),
+            )
         ticket_path_pairs = scan.ticket_path_pairs
         tickets = [t for t, _ in ticket_path_pairs]
         ticket_count = len(tickets)
@@ -246,6 +267,16 @@ class Linter:
                 own_ticket_roots.setdefault(ticket_id, subtree.root)
         # This hive's own subtrees are named by where they are in this run, so they win over the caller's
         self._foreign_ticket_roots = {**self._extra_foreign_ticket_roots, **own_ticket_roots}
+        self._unloadable_ticket_paths = {}
+        for path, load_error in {**self._scope_load_errors, **scan.load_errors}.items():
+            self._unloadable_ticket_paths.setdefault(path.stem, (path, load_error))
+        for path, load_error in scan.load_errors.items():
+            report.add_error(
+                ticket_id=path.stem,
+                error_type="ticket_load_failure",
+                message=f"Could not load ticket file '{path}': {load_error}. Repair the file manually.",
+                severity="error",
+            )
 
         # Run per-ticket validation checks
         for ticket, file_path in ticket_path_pairs:
@@ -942,6 +973,10 @@ class Linter:
             )
             return
 
+        if parent_id in self._unloadable_ticket_paths:
+            self._report_ref_to_unloadable_ticket(ticket, "dangling_parent", "parent", parent_id, report)
+            return
+
         # Check for dangling parent reference across all hives in scope
         if self.all_scope_ticket_map is not None and parent_id not in self.all_scope_ticket_map:
             if parent_id in self._foreign_ticket_roots:
@@ -999,6 +1034,21 @@ class Linter:
             message=(
                 f"Ticket '{ticket.id}' {field} references '{ref_id}', which was found only in "
                 f"foreign subtree '{self._foreign_ticket_roots[ref_id]}'; not cleared"
+            ),
+            severity="error",
+        )
+
+    def _report_ref_to_unloadable_ticket(
+        self, ticket: Ticket, error_type: str, field: str, ref_id: str, report: LinterReport
+    ) -> None:
+        """Preserve a reference whose target file exists but could not be loaded."""
+        path, load_error = self._unloadable_ticket_paths[ref_id]
+        report.add_error(
+            ticket_id=ticket.id,
+            error_type=error_type,
+            message=(
+                f"Ticket '{ticket.id}' {field} references '{ref_id}', whose file '{path}' "
+                f"could not be loaded: {load_error}; not cleared"
             ),
             severity="error",
         )
@@ -1077,6 +1127,12 @@ class Linter:
                 )
                 continue
 
+            if upstream_id in self._unloadable_ticket_paths:
+                self._report_ref_to_unloadable_ticket(
+                    ticket, "dangling_dependency", "up_dependencies", upstream_id, report
+                )
+                continue
+
             # Check for dangling reference across all hives in scope
             if self.all_scope_ticket_map is not None and upstream_id not in self.all_scope_ticket_map:
                 if upstream_id in self._foreign_ticket_roots:
@@ -1136,6 +1192,12 @@ class Linter:
                     error_type="invalid_dependency_id",
                     message=f"Ticket '{ticket.id}' has invalid down_dependencies ID format: '{downstream_id}'",
                     severity="error",
+                )
+                continue
+
+            if downstream_id in self._unloadable_ticket_paths:
+                self._report_ref_to_unloadable_ticket(
+                    ticket, "dangling_dependency", "down_dependencies", downstream_id, report
                 )
                 continue
 
@@ -1276,7 +1338,7 @@ class Linter:
             child_tiers = resolve_child_tiers_for_hive(self.hive_name, config)
             if child_tiers:
                 for ticket in tickets:
-                    if ticket.parent:
+                    if ticket.parent and ticket.parent not in self._unloadable_ticket_paths:
                         parent_ticket = ticket_map.get(ticket.parent)
                         if not parent_ticket:
                             # Parent doesn't exist (handled by other validators)
@@ -1309,6 +1371,8 @@ class Linter:
             # Check if ticket has a parent
             if ticket.parent:
                 parent_id = ticket.parent
+                if parent_id in self._unloadable_ticket_paths:
+                    continue
                 parent_ticket = ticket_map.get(parent_id)
 
                 if not parent_ticket:
@@ -1367,6 +1431,8 @@ class Linter:
             self.validate_down_dependencies_field(ticket, report, ticket_map, modified_tickets)
             # Check up_dependencies (this ticket depends on upstream tickets)
             for upstream_id in ticket.up_dependencies:
+                if upstream_id in self._unloadable_ticket_paths:
+                    continue
                 upstream_ticket = ticket_map.get(upstream_id)
 
                 if not upstream_ticket:
@@ -1395,6 +1461,8 @@ class Linter:
 
             # Check down_dependencies (downstream tickets depend on this ticket)
             for downstream_id in ticket.down_dependencies:
+                if downstream_id in self._unloadable_ticket_paths:
+                    continue
                 downstream_ticket = ticket_map.get(downstream_id)
 
                 if not downstream_ticket:
@@ -1522,6 +1590,10 @@ class Linter:
         moves out before the child is checked.
 
         This rule auto-moves misplaced tickets only when their parent links are valid.
+        An ID with an unloadable copy, and descendants referring to it, are skipped:
+        a readable duplicate cannot establish which file or parent location to use.
+        Invalid parent links likewise block descendants. No move may carry a
+        ticket away from its immutable ID path, including inside an ancestor.
         A parent contradicting the ticket ID, a parent on a bee, or an invalid
         parent tier is reported without moving the ticket or rewriting its parent.
         Otherwise frontmatter is the source of truth for the directory structure.
@@ -1556,13 +1628,16 @@ class Linter:
             for error in report.errors
             if error.error_type in {"bee_has_parent", "parent_id_mismatch", "invalid_tier_parent"}
         }
+        blocked_ids = invalid_parent_ids | self._unloadable_ticket_paths.keys()
 
         for ticket in self._order_parents_first(tickets, ticket_map):
             if (
-                ticket.id in invalid_parent_ids
+                ticket.id in blocked_ids
+                or (isinstance(ticket.parent, str) and ticket.parent in blocked_ids)
                 or self._has_parent_id_mismatch(ticket)
                 or (ticket.type == "bee" and ticket.parent is not None)
             ):
+                blocked_ids.add(ticket.id)
                 continue
             try:
                 if ticket_paths is None:
@@ -1605,7 +1680,9 @@ class Linter:
                             needs_move = True
 
                     if needs_move:
-                        if self._move_crosses_hive(ticket.id, current_dir, expected_dir, report):
+                        if self._move_crosses_hive(ticket.id, current_dir, expected_dir, report) or (
+                            self._move_displaces_id_path(ticket.id, current_dir, expected_dir, ticket_paths, report)
+                        ):
                             continue
 
                         # Move ticket directory to correct location
@@ -1643,7 +1720,9 @@ class Linter:
                             needs_move = True
 
                     if needs_move:
-                        if self._move_crosses_hive(ticket.id, current_dir, expected_dir, report):
+                        if self._move_crosses_hive(ticket.id, current_dir, expected_dir, report) or (
+                            self._move_displaces_id_path(ticket.id, current_dir, expected_dir, ticket_paths, report)
+                        ):
                             continue
 
                         logger.info(f"Moving bee {ticket.id} from {current_dir} to {expected_dir} (hive root)")
@@ -1665,6 +1744,34 @@ class Linter:
                     message=f"Failed to enforce directory structure: {e}",
                     severity="error",
                 )
+
+    def _move_displaces_id_path(
+        self, ticket_id: str, current_dir: Path, expected_dir: Path,
+        ticket_paths: dict[str, Path], report: LinterReport,
+    ) -> bool:
+        """Refuse a move carrying any discovered ticket off its existing canonical ID path.
+
+        Check canonical files even when the first-match map selects a duplicate
+        elsewhere. This protects both the moved ticket and files carried inside it.
+        Reuse the enforcement map rather than walking the source subtree again.
+        """
+        source = current_dir.resolve()
+        for found_id in ticket_paths:
+            if not is_valid_ticket_id(found_id):
+                continue
+            id_path = compute_ticket_path(found_id, Path(self.tickets_dir))
+            if id_path.parent.resolve().is_relative_to(source) and id_path.is_file():
+                report.add_error(
+                    ticket_id=ticket_id,
+                    error_type="move_target_conflict",
+                    message=(
+                        f"Did not move '{ticket_id}' from {current_dir} to {expected_dir}: "
+                        f"ticket '{found_id}' would be moved off its ID path '{id_path}'"
+                    ),
+                    severity="error",
+                )
+                return True
+        return False
 
     @staticmethod
     def _order_parents_first(tickets: list[Ticket], ticket_map: dict[str, Ticket]) -> list[Ticket]:

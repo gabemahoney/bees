@@ -115,6 +115,42 @@ async def test_sanitize_reused_scan_retains_duplicate_ids(isolated_bees_env):
     ]
 
 
+async def test_sanitize_reused_scan_retains_load_errors_without_rereads(isolated_bees_env, monkeypatch):
+    """b.wpi: failed files travel with the retained scan; both good and bad files are read once."""
+    env = isolated_bees_env
+    hive = env.create_hive("target")
+    env.write_config()
+    healthy = write_ticket_file(hive, "b.abc")
+    broken = write_ticket_file(hive, "b.bad")
+    broken.write_text("No frontmatter here\n")
+    reads, scans = [], []
+    original_read = src.linter.read_ticket
+    original_run = Linter.run
+
+    def read(ticket_id, **kwargs):
+        reads.append(kwargs["file_path"])
+        return original_read(ticket_id, **kwargs)
+
+    def run(linter, *args, **kwargs):
+        scans.append(kwargs.get("scan"))
+        return original_run(linter, *args, **kwargs)
+
+    monkeypatch.setattr(src.linter, "read_ticket", read)
+    monkeypatch.setattr(Linter, "run", run)
+
+    result = await _sanitize_hive("target")
+
+    assert sorted(reads) == sorted([healthy, broken])
+    assert len(scans) == 1 and scans[0] is not None
+    assert set(scans[0].load_errors) == {broken}
+    failures = [error for error in result["errors_remaining"] if error["error_type"] == "ticket_load_failure"]
+    assert len(failures) == 1, result
+    assert failures[0]["ticket_id"] == "b.bad"
+    assert str(broken) in failures[0]["message"]
+    assert scans[0].load_errors[broken] in failures[0]["message"]
+    assert result["status"] == "error"
+
+
 def _files(directory: Path) -> dict[str, bytes]:
     """Every file below directory, by relative path, with its bytes."""
     return {p.relative_to(directory).as_posix(): p.read_bytes() for p in directory.rglob("*") if p.is_file()}

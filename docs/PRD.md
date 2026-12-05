@@ -1229,8 +1229,8 @@ Runs the linter with `auto_fix=True` on all tickets in the specified hive.
 Returns:
 ```json
 {
-  "status": "success",
-  "is_corrupt": false,
+  "status": "error",
+  "is_corrupt": true,
   "fixes_applied": [
     {"ticket_id": "b.abc", "fix_type": "add_child", "description": "..."}
   ],
@@ -1241,6 +1241,7 @@ Returns:
 ```
 
 - `fixes_applied` lists only fixes written to disk. A fix whose ticket write fails is left out and reported in `errors_remaining` as `fix_not_applied`.
+- Each unloadable ticket file in the target hive produces a `ticket_load_failure` error, including an unloadable copy of an otherwise readable ID. `ticket_id` is the filename stem; `message` names the file path and original load error. Such failures return `status: error`, `is_corrupt: true` and CLI exit 1 on every run until repaired. An unrelated unloadable file in another in-scope hive does not by itself make the target corrupt; references to it are reported as described below.
 - A hive nested inside the hive's directory (a subdirectory with its own `.hive/`, or the root of a hive registered in any scope) is left alone: its tickets are not scanned, fixed, moved or removed.
 - Ticket files inside another ticket's folder, under a directory that is not a ticket (e.g. a test fixture without a `.hive/`, holding a copy of a hive's tickets), and not belonging to that ticket or one of its ancestors, are left alone the same way: they are not scanned, fixed, moved or removed, and sanitize reports one `foreign_ticket_subtree` warning per directory. A fixture with its own `.hive/` is a nested hive and gets no warning. A hive ticket hand-moved into such a directory is moved home when its parent lists it as a child; one nobody claims stays there, skipped. A reference from any hive in scope to a ticket found only in such a directory is reported as dangling and never cleared.
 
@@ -1248,6 +1249,7 @@ Returns:
 
 | Error Type | Severity | Auto-fixable | Description |
 |------------|----------|-------------|-------------|
+| `ticket_load_failure` | error | No | One per target-hive ticket file that could not be loaded; message names its path and original load error; repair manually |
 | `invalid_id` | error | No | ID format doesn't match regex |
 | `path_id_mismatch` | error | No | Directory/filename doesn't match ticket ID |
 | `duplicate_id` | error | No | Same ID in multiple files (marks report corrupt) |
@@ -1267,35 +1269,39 @@ Returns:
 | `bee_has_parent` | error | No | Bee has a parent, although bees must be at the hive root |
 | `parent_id_mismatch` | error | No | Child's frontmatter parent is missing, null, empty or contradicts the parent encoded in its ID; message names both parents and the required correction, plus an off-ID-path file location when present |
 | `orphaned_ticket` | error | Backlink only | Child references missing parent, or existing parent omits child from `children`; only the missing backlink is auto-fixed |
-| `dangling_parent` | error | No | Parent not found in any hive; never cleared, and the child is not moved |
+| `dangling_parent` | error | No | Parent missing, found only in a foreign subtree, or known to have an unloadable file; never cleared, and directory enforcement skips the child |
 | `invalid_parent_id` | error | No | Parent field has invalid format |
 | `invalid_child_id` | error | No | Child ID format invalid |
 | `invalid_child_type` | error | No | Child type doesn't match tier expectations |
 | `invalid_dependency_id` | error | No | Dependency ID format invalid |
 | `cross_type_dependency` | error | No | Dependency between different ticket types |
-| `dangling_dependency` | warning | Conditional* | Dependency not found in any hive |
+| `dangling_dependency` | error | Conditional* | Dependency missing, found only in a foreign subtree, or known to have an unloadable file |
 | `orphaned_dependency` | error | Yes | Upstream missing down_dep backlink |
 | `missing_backlink` | error | Yes | Downstream missing up_dep backlink |
 | `dependency_cycle` | error | No | Circular dependency chain |
 | `hierarchy_cycle` | error | No | Circular parent-child chain |
 | `cross_hive_move_blocked` | error | No | Directory enforcement would move a ticket into or out of a nested hive, carry a nested hive along with the ticket's directory, or move it into an existing target directory that holds one; nothing is moved |
-| `move_target_conflict` | error | No | Directory enforcement would overwrite an entry the existing target directory already holds, move into a target that is a symlink or not a directory, or nest the target inside the ticket's own directory; nothing is moved |
+| `move_target_conflict` | error | No | Directory enforcement would carry a discovered ticket off its existing ID path, overwrite an entry the existing target directory already holds, move into a target that is a symlink or not a directory, or nest the target inside the ticket's own directory; nothing is moved |
 | `directory_enforcement_failed` | error | No | A directory move failed partway, e.g. an entry name was taken in the target during the merge; nothing is overwritten or deleted, a ticket left behind is moved later in the run or on the next run, and a non-ticket file left behind stays until moved by hand |
 | `foreign_ticket_subtree` | warning | No | A directory in another ticket's folder holds ticket files that the linter treats as foreign to this hive, not claimed by the folder's ticket or its lineage (e.g. a test fixture); one warning per directory, naming up to five IDs; the tickets are skipped and left untouched |
 | `fix_not_applied` | error | No | An auto-fix's ticket write failed, or an earlier write of that ticket failed in the same run (it is not written again); the fix is not in `fixes_applied` |
-| `hive_load_failure` | — | No | Failed to load a hive; skips dangling checks |
+| `hive_load_failure` | — | No | Whole-hive scan failed; disables scope-map missing-reference checks and removal, while preserving known unloadable references |
 
-*Conditional: `dangling_dependency` is auto-fixed only when `auto_fix_dangling_refs: true` in global config. The option affects only dependency links; a child's parent is never cleared. Dependency references found only in a foreign subtree are never cleared either.
+*Conditional: `dangling_dependency` is auto-fixed only when `auto_fix_dangling_refs: true` in global config and the ID is genuinely absent. The option affects only dependency links; a child's parent is never cleared. References found only in a foreign subtree or known to have an unloadable file in any scanned in-scope hive are never cleared. Each parent or dependency reference to an unloadable ID is an error naming the referenced ID, failed path and original load error, and stating "not cleared", even if another copy is readable. A per-file failure does not prevent cleanup of unrelated genuinely absent dependency IDs.
 
 ### 19.3 Auto-Fix Categories
 
 1. **Directory structure enforcement** (always enabled): moves misplaced ticket directories to correct location based on valid frontmatter `parent` links, checking parents before their children, merging into an existing target directory and never deleting anything (a ticket misplaced inside its own expected directory is moved up, not lost; a parent misplaced inside its child's directory moves out first, and both settle in one run); never into or out of a nested hive, carrying one along, or into an existing target directory that holds one; never touches a foreign subtree (ticket files in another ticket's folder under a non-ticket directory), which moves along with its owner
-2. **Bidirectional field repair** (when `auto_fix=True`): `add_child`, `add_down_dependency`, `add_up_dependency`. Neither `add_child` nor `move_directory` follows a parent link flagged `parent_id_mismatch`, `bee_has_parent` or `invalid_tier_parent`.
+2. **Bidirectional field repair** (when `auto_fix=True`): `add_child`, `add_down_dependency`, `add_up_dependency`. Neither `add_child` nor `move_directory` follows a parent link flagged `parent_id_mismatch`, `bee_has_parent` or `invalid_tier_parent`. Parent and dependency backlink repair skips referenced IDs with an unloadable copy, even if another copy is readable.
 3. **Dangling dependency removal** (when `auto_fix_dangling_refs: true`): `remove_dangling_dependency`. A dangling child parent is reported with the same error as when the option is off; the parent is preserved and the child is not moved.
+
+Directory enforcement skips an ID with an unloadable copy and its descendants through `parent` links, even if another copy is readable. Invalid parent links also block enforcement for descendants. Before moving any directory, sanitize refuses a move that would carry a discovered ticket off its existing ID path, including a ticket carried inside an ancestor's directory. It reports `move_target_conflict` naming the protected file and moves nothing.
 
 ### 19.4 Source of Truth
 
 Frontmatter (`parent`, `children`) describes relationships; a child's immutable parent is encoded in its ID (§4.4). The linter auto-corrects filesystem misplacements when the parent link agrees with that ID and the tier rules. A missing, null, empty or contradictory child parent produces `parent_id_mismatch` on every run; sanitize never rewrites it or reports the hive clean while the error remains. Restore `parent:` to the ID-encoded parent manually. If the file has already been moved off its ID path, the message names its current and expected paths; restore its location manually too. Sanitize does not auto-repair that damage.
+
+An unloadable ticket's relationships cannot be inferred from its absence in the loaded-ticket map. Repair the file manually, then run sanitize again to resume validation and repairs involving it. Sanitize keeps reporting its load failure until it becomes readable and never reports the target hive clean while that failure remains. The asymmetric `children` policy is unchanged: a listed child that cannot be loaded is not removed from the list or given a new missing-child error.
 
 ---
 
@@ -1862,6 +1868,8 @@ Args:
 Validate and auto-fix malformed tickets in a hive.
 
 Returns a list of errors it cannot fix automatically — these will need to be resolved by you or the user.
+
+Includes `ticket_load_failure` for each unloadable file in the target hive, with its path and load error. Parent and dependency references to known unloadable files are reported and preserved regardless of dangling cleanup settings. See §19 for scope and repair rules.
 
 Args:
 - `hive`: Display name or normalized name of the hive to sanitize.

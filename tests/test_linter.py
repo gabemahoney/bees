@@ -180,9 +180,16 @@ class TestTicketScanner:
         invalid_dir.mkdir(parents=True, exist_ok=True)
         (invalid_dir / "b.inv.md").write_text("No frontmatter here")
 
-        tickets = list(TicketScanner(str(tmp_path)).scan_all())
+        scanner = TicketScanner(str(tmp_path))
+        tickets = list(scanner.scan_all())
         assert len(tickets) == 1
         assert tickets[0].id == TICKET_ID_ABC
+        assert set(scanner.load_errors) == {invalid_dir / "b.inv.md"}
+        assert "frontmatter" in scanner.load_errors[invalid_dir / "b.inv.md"].lower()
+
+        write_ticket_file(bees_dir, "b.inv", title="Repaired")
+        assert {ticket.id for ticket in scanner.scan_all()} == {TICKET_ID_ABC, "b.inv"}
+        assert scanner.load_errors == {}
 
 
 class TestLinter:

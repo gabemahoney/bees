@@ -412,6 +412,36 @@ class TestEnforceDirectoryStructureEdgeCases:
         ]
         assert len(move_fixes) == 0
 
+    def test_missing_ancestor_keeps_descendant_on_id_path_twice(self, make_hive):
+        """R2-1: an unresolved readable parent cannot pull its child off the child's ID path."""
+        hive = make_hive("target")
+        write_ticket_file(
+            hive / "x", "t1.bad.aa", type="t1", parent="b.bad", children=["t2.bad.aa.bb"],
+        )
+        child = write_ticket_file(
+            hive / "b.bad" / "t1.bad.aa", "t2.bad.aa.bb", type="t2", parent="t1.bad.aa",
+        )
+        child_bytes = child.read_bytes()
+        child_relative = child.relative_to(hive).as_posix()
+        before = _tree(hive)
+
+        # Observe both passes before assertions, including any displacement caused by a broken guard.
+        observations = [(_lint(hive), _tree(hive)) for _ in range(2)]
+
+        for report, after in observations:
+            assert after.get(child_relative) == child_bytes, report.fixes
+            assert not [
+                fix for fix in report.fixes
+                if fix.ticket_id == "t2.bad.aa.bb" and fix.fix_type == "move_directory"
+            ]
+            conflicts = report.get_errors(error_type="move_target_conflict")
+            assert len(conflicts) == 1
+            assert conflicts[0].ticket_id == "t2.bad.aa.bb"
+            assert conflicts[0].severity == "error"
+            assert str(child) in conflicts[0].message
+            assert "off its ID path" in conflicts[0].message
+            assert after == before
+
     def test_no_hives_configured_skips_enforcement(self, tmp_path, mock_global_bees_dir, monkeypatch):
         """If no hives are configured, should skip enforcement gracefully."""
         monkeypatch.chdir(tmp_path)

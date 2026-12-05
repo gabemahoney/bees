@@ -428,6 +428,8 @@ Outside detect-only mode, the linter's `enforce_directory_structure()` method en
 - Skips `move_directory` and parent backlink repair (`add_child`) for tickets flagged `parent_id_mismatch`, `bee_has_parent` or `invalid_tier_parent`
 - Reports `parent_id_mismatch` on every run when a child's frontmatter parent is missing, null, empty or contradicts its ID, naming both parents and the required `parent:` correction. If the file is already off its ID path, the message names its current and expected locations too. Sanitize never rewrites that parent or auto-restores the already-moved file; both need manual repair, and the hive remains in error until the mismatch is resolved
 - A dangling child parent is never cleared, including with `auto_fix_dangling_refs` enabled, and the child is not moved; the same missing-parent error is reported with either setting
+- Skips directory enforcement for an ID with an unloadable copy and descendants linked through it, even if another copy is readable; invalid parent links also block descendants. See [load failures and reference safety](validation.md#validation-rules)
+- Refuses a directory move that would carry a discovered ticket off its existing ID path, including inside an ancestor's directory, with `move_target_conflict` naming the protected file
 - Reads the valid `parent` field from ticket frontmatter
 - Verifies ticket directory is located under parent's directory
 - If misplaced, automatically moves ticket directory (and all children) to correct location

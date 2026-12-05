@@ -1,6 +1,6 @@
 # Ticket Index
 
-*Generated: 2026-11-23 15:08:25*
+*Generated: 2026-12-04 20:10:50*
 
 <details><summary id="b-qi9">Full Regression Test [b.qi9] <code>pupa</code></summary>
 
@@ -719,6 +719,11 @@
 <div id="t2-qi9-h5-iq" style="margin-left:1em">
 
 [Run integration.sh and confirm exit 0](b.qi9/t1.qi9.h5/t2.qi9.h5.iq/t2.qi9.h5.iq.md) [t2.qi9.h5.iq] `unknown`
+
+</div>
+<div id="t2-qi9-h5-jm" style="margin-left:1em">
+
+[Sanitizer preserves links to unloadable tickets](b.qi9/t1.qi9.h5/t2.qi9.h5.jm/t2.qi9.h5.jm.md) [t2.qi9.h5.jm] `pupa`
 
 </div>
 <div id="t2-qi9-h5-1g" style="margin-left:1em">
