@@ -2,6 +2,7 @@
 
 This module implements search-based filtering of tickets using exact match
 and regex patterns. All search terms in a stage are combined with AND logic.
+Two different id= terms never match; use id~ alternation for several known tickets.
 """
 
 import operator
@@ -27,6 +28,7 @@ class SearchExecutor:
     Supports filtering by:
     - type= (exact match on issue_type)
     - id= (exact match on ticket ID)
+    - id~ (regex match on ticket ID)
     - status= (exact match on status field)
     - title~ (regex match on title)
     - tag~ (regex match on any tag)
@@ -84,6 +86,14 @@ class SearchExecutor:
         if id_value in tickets:
             return {id_value}
         return set()
+
+    def filter_by_id_regex(self, tickets: dict[str, dict[str, Any]], regex_pattern: str) -> set[str]:
+        """Filter ticket IDs using case-insensitive regex search, like the other regex terms."""
+        try:
+            pattern = re.compile(regex_pattern, re.IGNORECASE)
+        except re.error as e:
+            raise re.error(f"Invalid regex pattern '{regex_pattern}': {e}") from e
+        return {ticket_id for ticket_id in tickets if pattern.search(ticket_id)}
 
     def filter_by_parent(self, tickets: dict[str, dict[str, Any]], parent_value: str) -> set[str]:
         """Filter tickets by exact match on parent field.
@@ -295,10 +305,12 @@ class SearchExecutor:
                     raise ValueError(f"Unknown exact match term: {term_name}")
 
             elif tilde_pos != -1:
-                # Regex match terms: title~, tag~, hive~ ("~" comes before any "=")
+                # Regex match terms: id~, title~, tag~, hive~ ("~" comes before any "=")
                 term_name, regex_pattern = term.split("~", 1)
 
-                if term_name == "title":
+                if term_name == "id":
+                    matching_ids = self.filter_by_id_regex(tickets, regex_pattern)
+                elif term_name == "title":
                     matching_ids = self.filter_by_title_regex(tickets, regex_pattern)
                 elif term_name == "tag":
                     matching_ids = self.filter_by_tag_regex(tickets, regex_pattern)

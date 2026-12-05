@@ -28,9 +28,12 @@ RELATED FILES:
 - test_multi_hive_query.py: Multi-hive query filtering
 """
 
+import asyncio
+import json
 from pathlib import Path
 
 import pytest
+from fastmcp import Client
 
 from src.config import GLOBAL_SCHEMA_VERSION, check_query_name_conflict, resolve_named_query
 from src.mcp_query_ops import (
@@ -40,6 +43,7 @@ from src.mcp_query_ops import (
     _execute_named_query,
     _list_named_queries,
 )
+from src.mcp_server import mcp
 from tests.conftest import build_query, write_global_queries, write_scoped_config
 from tests.test_constants import (
     HIVE_BACKEND,
@@ -1038,7 +1042,8 @@ class TestResponseFormatBranching:
         assert "ticket_ids" not in result
         assert result["query_name"] == "q_with_report"
 
-    async def test_named_query_config_roundtrip_with_projection(self, isolated_bees_env):
+    @pytest.mark.parametrize("term", ["type=bee", "id~^b[.]rtp$"])
+    async def test_named_query_config_roundtrip_with_projection(self, isolated_bees_env, term):
         """Named query stored with report field executes and returns projected rows."""
         from tests.helpers import write_ticket_file
 
@@ -1050,7 +1055,7 @@ class TestResponseFormatBranching:
         # Store query with report via _add_named_query
         _add_named_query(
             "rtrip",
-            "stages:\n- ['type=bee']\nreport:\n- title\n- ticket_status",
+            f"stages:\n- ['{term}']\nreport:\n- title\n- ticket_status",
             scope="global",
             resolved_root=helper.base_path,
         )
@@ -1255,3 +1260,57 @@ class TestPriorityQueries:
         stored = load_global_config()["queries"]["prio_rt"]
         assert stored["stages"] == [["priority>=0", "priority<5"]]
         assert stored["report"] == ["priority"]
+
+
+@pytest.mark.parametrize("transport", ["cli", "mcp"])
+@pytest.mark.parametrize(
+    "stage,expected_ids",
+    [
+        pytest.param(['id~^(b[.]aaa|b[.]bbb)$'], ["b.aaa", "b.bbb"], id="select_two"),
+        pytest.param(['id~^(b[.]aaa|b[.]bbb)$', 'status=open'], ["b.aaa"], id="and_filter"),
+        pytest.param(['id~^b[.]missing$'], [], id="no_matches"),
+        pytest.param(['id=b.aaa', 'id=b.bbb'], [], id="different_exact_ids"),
+    ],
+)
+def test_multi_id_report(transport, stage, expected_ids, isolated_bees_env, cli_runner):
+    """CLI and the registered MCP tool return only the selected IDs and projected fields."""
+    import yaml
+
+    helper = isolated_bees_env
+    hive = helper.create_hive("test")
+    helper.write_config()
+    for ticket_id, title, status in [
+        ("b.aaa", "Alpha", "open"), ("b.bbb", "Beta", "closed"), ("b.ccc", "Other", "open")
+    ]:
+        helper.create_ticket(hive, ticket_id, "bee", title, status=status, body="Do not project this body")
+    query_yaml = yaml.safe_dump({"stages": [stage], "report": ["title", "ticket_status"]})
+    if transport == "cli":
+        stdout, exit_code = cli_runner(["execute-freeform-query", "--query-yaml", query_yaml])
+        assert exit_code == 0, stdout
+        result = json.loads(stdout)
+    else:
+        async def call_mcp():
+            async with Client(mcp, roots=[helper.base_path.as_uri()]) as client:
+                return await client.call_tool("execute_freeform_query", {"query_yaml": query_yaml})
+
+        response = asyncio.run(call_mcp())
+        assert not response.is_error
+        result = response.data
+    expected = {
+        "b.aaa": {"ticket_id": "b.aaa", "title": "Alpha", "ticket_status": "open"},
+        "b.bbb": {"ticket_id": "b.bbb", "title": "Beta", "ticket_status": "closed"},
+    }
+    assert result["status"] == "success"
+    assert result["tickets"] == [expected[ticket_id] for ticket_id in expected_ids]
+    assert result["result_count"] == len(expected_ids)
+    assert "ticket_ids" not in result
+
+
+@pytest.mark.parametrize("term", ["id~", "id~[unclosed"])
+async def test_bad_id_regex_is_parse_error(isolated_bees_env, term):
+    helper = isolated_bees_env
+    helper.create_hive("test")
+    helper.write_config()
+    result = await _execute_freeform_query(f"stages:\n- ['{term}']")
+    assert result["status"] == "error"
+    assert result["error_type"] == "parse_error"

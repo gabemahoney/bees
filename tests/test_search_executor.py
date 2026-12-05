@@ -3,11 +3,11 @@ Unit tests for search query execution.
 
 PURPOSE:
 Tests the SearchExecutor that filters tickets based on search terms
-(type=, id=, title~, tag~, status=, etc.).
+(type=, id=, id~, title~, tag~, status=, etc.).
 
 SCOPE - Tests that belong here:
 - SearchExecutor: Search term evaluation
-- Search term types: exact match (type=, id=), regex (title~, tag~)
+- Search term types: exact match (type=, id=), regex (id~, title~, tag~)
 - Field filtering: type, id, title, description, tags, status
 - Regex pattern matching
 - AND logic (all terms must match)
@@ -369,6 +369,35 @@ class TestFilterByPriority:
         """Invalid stored values match no priority term (a boolean is not 1 or 0, none is not 'invalid')."""
         tickets = {"b.bad": {"id": "b.bad", "priority": stored}}
         assert executor.filter_by_priority(tickets, term) == set()
+
+
+@pytest.mark.parametrize(
+    "terms,expected",
+    [
+        pytest.param([r"id~^(b\.aaa|t1\.aaa\.bb)$"], {"b.aaa", "t1.aaa.bb"}, id="anchored_alternation"),
+        pytest.param(["id~AAA"], {"b.aaa", "t1.aaa.bb", "b.aaaa", "bXaaa"}, id="case_insensitive_substring"),
+        pytest.param(["id~missing"], set(), id="no_match"),
+        pytest.param([r"id~^b\.aaa$", "status=open"], {"b.aaa"}, id="and_status"),
+        pytest.param([r"id~^b\.aaa$", "type=t1"], set(), id="and_type_mismatch"),
+        pytest.param(["id=b.aaa", "id=t1.aaa.bb"], set(), id="different_exact_ids"),
+        pytest.param(["id=b.aaa", "id=b.aaa"], {"b.aaa"}, id="same_exact_id"),
+        pytest.param(["id~a=b"], set(), id="equals_in_regex"),
+    ],
+)
+def test_id_regex_selection(executor, terms, expected):
+    """ID regexes search dictionary keys, retain AND semantics and allow precise selection."""
+    tickets = {
+        "b.aaa": {"issue_type": "bee", "status": "open"},
+        "t1.aaa.bb": {"issue_type": "t1", "status": "closed"},
+        "b.aaaa": {"issue_type": "bee", "status": "open"},
+        "bXaaa": {"issue_type": "bee", "status": "open"},
+    }
+    assert executor.execute(tickets, terms) == expected
+
+
+def test_invalid_id_regex(executor):
+    with pytest.raises(re.error, match="Invalid regex pattern"):
+        executor.execute({"b.aaa": {}}, ["id~[unclosed"])
 
 
 class TestExecute:

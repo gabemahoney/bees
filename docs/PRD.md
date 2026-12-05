@@ -804,6 +804,12 @@ Stage 1 searches, stage 2 traverses to children, stage 3 filters the children.
 
 Queries are passed as a single string (`--query-yaml` on the CLI, `query_yaml` on MCP tools and in `undertaker_schedule`) and parsed with `yaml.safe_load` as-is; escape sequences such as a literal `\n` are not interpreted. Documentation and help show queries on one line in YAML flow style so they work as one single-quoted shell argument. A term containing `,` `[` `]` `{` `}` `:` or `#` must be double-quoted, e.g. `["title~p[0-4]"]`. YAML double quotes treat a backslash as an escape, so each regex backslash inside them is written twice: `["title~\\[bug\\]"]` is the regex `\[bug\]` (literal brackets); the single-backslash form `["title~\[bug\]"]` is a YAML parse error.
 
+Terms in one stage AND together, so two different `id=` terms never match. To select several known tickets, use `id~` alternation with anchors and literal dots, keeping the `report` projection:
+
+```bash
+bees execute-freeform-query --query-yaml '{stages: [["id~^(b[.]aaa|b[.]bbb)$"]], report: [title, ticket_status]}'
+```
+
 ### 12.2 Search Terms
 
 | Term | Description |
@@ -811,6 +817,7 @@ Queries are passed as a single string (`--query-yaml` on the CLI, `query_yaml` o
 | `type=bee` | Exact match on ticket type |
 | `type=t1` | Exact match on tier type |
 | `id=b.abc` | Exact match on ticket ID |
+| `id~REGEX` | Regex search on ticket ID (case-insensitive, like `title~`, `tag~` and `hive~`) |
 | `status=pupa` | Exact match on status |
 | `parent=b.abc` | Exact match on parent field |
 | `guid=abc...` | Exact match on GUID |
@@ -842,7 +849,7 @@ Priority term rules:
 
 ### 12.4 Stage Rules
 
-- All terms within a stage are **ANDed**
+- All terms within a stage are **ANDed**; two different `id=` terms never match. Use `id~` alternation to select several known tickets
 - A stage must be **pure**: either all search terms OR a single graph traversal term
 - **Cannot mix** search and graph terms within a single stage
 - Empty result at any stage **short-circuits** (returns empty immediately)
@@ -1877,6 +1884,9 @@ Args:
 ### `add_named_query`
 Register a named query for reuse. See execute_freeform_query for query syntax.
 
+Terms in one stage AND together, so two different id= terms never match.
+Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
+
 The query YAML may include an optional "report" key (list of field names). When present, execute_named_query returns "tickets" (list of dicts, one per match, holding ticket_id plus the listed fields) instead of "ticket_ids" (list of strings). ticket_id is always included and should not be listed.
 
 Reportable fields: children, created_at, down_dependencies, guid, hive, parent, priority, schema_version, tags, ticket_status, ticket_type, title, up_dependencies
@@ -1905,6 +1915,9 @@ Args:
 ### `execute_freeform_query`
 Execute a YAML query pipeline without saving it.
 
+Terms in one stage AND together, so two different id= terms never match.
+Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
+
 The query must be a YAML dict with a "stages" key and an optional "report" key. Each stage is a list of terms. Stages execute sequentially — results from stage N are passed into stage N+1 as the working set to filter or traverse.
 
 Example (one line, YAML flow style): `{stages: [[type=bee, status=pupa], [children]]}`
@@ -1918,6 +1931,7 @@ Search stages — filter tickets (AND logic within stage):
 - `title~<regex>` — regex match on title
 - `tag~<regex>` — regex match on any tag
 - `id=<ticket_id>` — exact match on ticket ID
+- `id~<regex>` — regex match on ticket ID (case-insensitive)
 - `parent=<ticket_id>` — exact match on parent
 - `guid=<guid>` — exact match on GUID
 - `hive=<name>` — exact match on hive name
@@ -2310,6 +2324,9 @@ usage: bees add-named-query --query-name NAME --query-yaml YAML
 
 Save a query for reuse; run it later with execute-named-query.
 
+Terms in one stage AND together, so two different id= terms never match.
+Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
+
 The query is a YAML dict with a 'stages' key and an optional 'report' key,
 written the same way as for execute-freeform-query (run
 execute-freeform-query -h for every search and graph term). Example:
@@ -2333,6 +2350,8 @@ Report (optional) — same section as execute-freeform-query (below)
                         Pass it as one single-quoted argument in YAML flow style, e.g.:
                           '{stages: [[type=bee, status=pupa], [children]]}'
                           '{stages: [[type=bee, status=pupa]], report: [title, ticket_status]}'
+                        Terms in one stage AND together, so two different id= terms never match.
+                        Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
   --scope {global,repo} Where to store: "global" (all repos) or "repo". Default: global
 ```
 
@@ -2350,6 +2369,9 @@ usage: bees execute-named-query --query-name NAME
 usage: bees execute-freeform-query --query-yaml YAML
 
 Execute a YAML query pipeline against tickets.
+
+Terms in one stage AND together, so two different id= terms never match.
+Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
 
 The query must be a YAML dict with a 'stages' key and an optional 'report' key.
 Pass the query as one single-quoted argument in YAML flow style:
@@ -2375,6 +2397,8 @@ Report (optional) — return ticket fields instead of bare IDs:
                         Pass it as one single-quoted argument in YAML flow style, e.g.:
                           '{stages: [[type=bee, status=pupa], [children]]}'
                           '{stages: [[type=bee, status=pupa]], report: [title, ticket_status]}'
+                        Terms in one stage AND together, so two different id= terms never match.
+                        Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
 ```
 
 ### `bees delete-named-query`

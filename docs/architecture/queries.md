@@ -14,7 +14,7 @@ The Query Parser (`src/query_parser.py`) validates dict-based query structures b
 
 **Responsibilities**:
 - Parse dict query structure (`{"stages": [...], "report": [...]}`) into validated stages and an optional report list
-- Validate search terms (type=, id=, status=, title~, tag~, parent=, guid=, hive=, hive~, priority terms)
+- Validate search terms (type=, id=, id~, status=, title~, tag~, parent=, guid=, hive=, hive~, priority terms)
 - Validate graph terms (children, parent, up_dependencies, down_dependencies)
 - Enforce stage purity (no mixing search and graph terms)
 - Validate regex patterns are compilable
@@ -32,9 +32,9 @@ A term that contains `,` `[` `]` `{` `}` `:` or `#` must be double-quoted inside
 
 ### Query Help Surfaces
 
-Callers learn the query language from five places: `bees execute-freeform-query -h`, `bees add-named-query -h`, `bees sting`, and the MCP `execute_freeform_query` and `add_named_query` tool descriptions. Each one documents `report`, lists the reportable and non-reportable fields, shows both example queries above, and carries the priority term reference (see Priority Terms).
+Callers learn the query language from five places: `bees execute-freeform-query -h`, `bees add-named-query -h`, `bees sting`, and the MCP `execute_freeform_query` and `add_named_query` tool descriptions. Each one states that terms in one stage AND together, two different `id=` terms never match, and `id~` alternation selects several known tickets. Each one documents `report`, lists the reportable and non-reportable fields, shows both example queries above, and carries the priority term reference (see Priority Terms).
 
-`src/query_parser.py` is the single source for that content: `VALID_REPORT_FIELDS`, `NON_REPORTABLE_FIELDS`, `QUERY_YAML_EXAMPLE`, `REPORT_QUERY_YAML_EXAMPLE` and `PRIORITY_TERMS_HELP`. The priority reference is defined once, in `PRIORITY_TERMS_HELP`, and all five surfaces are built from that one constant: the CLI help and the `sting` reference include it directly, and the MCP tool descriptions are filled from it (and from `VALID_REPORT_FIELDS`) by the `_inject_query_help` decorator in `src/mcp_server.py`, which replaces placeholders in the tool docstrings at import time. The priority reference is never written out by hand on any of those five surfaces. The MCP help tool (`get_help` in `src/mcp_help.py`) is not one of the five and is not built from the constants: it writes the priority terms by hand in both of its QUERIES sections, the `get_help` docstring and the `concepts` string. The constant holds no runnable `bees ...` example line, so the example-running test is unaffected. `tests/test_query_help.py` checks all five surfaces against the constants and runs every CLI example as written. When adding or removing a reportable field, change the constants only. Changing the priority reference means changing `PRIORITY_TERMS_HELP` and also updating both QUERIES sections in `src/mcp_help.py` by hand, because nothing keeps them in step with the constant. Changing a query example also means changing the MCP docstrings, which still write the examples by hand.
+`src/query_parser.py` is the single source for the report and priority content: `VALID_REPORT_FIELDS`, `NON_REPORTABLE_FIELDS`, `QUERY_YAML_EXAMPLE`, `REPORT_QUERY_YAML_EXAMPLE` and `PRIORITY_TERMS_HELP`. The priority reference is defined once, in `PRIORITY_TERMS_HELP`, and all five surfaces are built from that one constant: the CLI help and the `sting` reference include it directly, and the MCP tool descriptions are filled from it (and from `VALID_REPORT_FIELDS`) by the `_inject_query_help` decorator in `src/mcp_server.py`, which replaces placeholders in the tool docstrings at import time. The priority reference is never written out by hand on any of those five surfaces. The MCP help tool (`get_help` in `src/mcp_help.py`) is not one of the five and is not built from the constants: it writes the priority terms by hand in both of its QUERIES sections, the `get_help` docstring and the `concepts` string. The constant holds no runnable `bees ...` example line, so the example-running test is unaffected. `tests/test_query_help.py` checks all five surfaces against the constants and runs every CLI example as written. When adding or removing a reportable field, change the constants only. Changing the priority reference means changing `PRIORITY_TERMS_HELP` and also updating both QUERIES sections in `src/mcp_help.py` by hand, because nothing keeps them in step with the constant. Changing a query example also means changing the MCP docstrings, which still write the examples by hand.
 
 **Mixed versions**: Bees 0.8.4 and earlier do not know `priority`. They drop it whenever they rewrite a ticket, their linter reports it as `disallowed_field`, and they cannot run a saved named query that uses priority terms, because their parser does not recognize the terms. A named query that uses priority terms is therefore only safe on a hive where every machine and agent runs a version that knows priority.
 
@@ -56,6 +56,7 @@ Two pieces of query help are not built from the constants and are checked separa
 **Search Terms** (filtering):
 - `type=` - Exact match on ticket type (bee, t1, t2, etc.)
 - `id=` - Exact match on ticket ID (e.g., `id=b.amx` or `id=t1.amx.12`)
+- `id~` - Case-insensitive regex search on ticket IDs (dictionary keys), like `title~`, `tag~` and `hive~`
 - `status=` - Exact match on ticket status
 - `title~` - Regex match on title field
 - `tag~` - Regex match on any tag
@@ -107,6 +108,8 @@ A priority term is `priority`, then a comparison operator, then a value. It filt
 
 ### AND/OR Semantics
 
+Terms in one stage AND together, so two different `id=` terms never match. Use `id~` alternation to select several known tickets, e.g. `{stages: [["id~^(b[.]aaa|b[.]bbb)$"]], report: [title, ticket_status]}`. Anchors and literal dots exclude longer IDs and children unless explicitly included. Like the other regex terms, matching is case-insensitive and uses regex search; empty and invalid patterns are rejected during validation.
+
 **Within a stage** (AND logic):
 - All terms must match for a ticket to pass
 - Example: `[type=t1, tag~beta]` finds t1 tickets AND tagged with beta
@@ -153,6 +156,7 @@ The Search Executor (`src/search_executor.py`) implements in-memory filtering of
 8. **filter_by_title_regex(tickets, regex_pattern)** - Case-insensitive regex match on `title` field
 9. **filter_by_tag_regex(tickets, regex_pattern)** - Case-insensitive regex match on ANY tag in `tags` array
 10. **filter_by_priority(tickets, term)** - Integer comparison or unset match on the `priority` field (see Priority Terms)
+11. **filter_by_id_regex(tickets, regex_pattern)** - Case-insensitive regex search on ticket IDs
 
 ### Execute Method AND Logic
 

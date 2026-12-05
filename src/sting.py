@@ -73,6 +73,8 @@ Run bees --version (or -V) to print the installed bees-md version as JSON.
 Queries: pass --query-yaml as one single-quoted YAML flow-style argument, e.g.
   bees execute-freeform-query --query-yaml '{QUERY_YAML_EXAMPLE}'
   bees execute-freeform-query --query-yaml '{REPORT_QUERY_YAML_EXAMPLE}'
+Terms in one stage AND together, so two different id= terms never match.
+Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
 Without report, a query returns "ticket_ids". With report, it returns "tickets": one dict
 per match with ticket_id plus the listed fields.
 Reportable fields: {", ".join(sorted(VALID_REPORT_FIELDS))}

@@ -985,6 +985,9 @@ async def add_named_query(
 ) -> dict[str, Any]:
     """Register a named query for reuse. See execute_freeform_query for query syntax.
 
+    Terms in one stage AND together, so two different id= terms never match.
+    Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
+
     The query YAML may include an optional "report" key (list of field names).
     When present, execute_named_query will return "tickets" (list of dicts, one
     per match, holding ticket_id plus the listed fields) instead of "ticket_ids"
@@ -1069,12 +1072,16 @@ async def execute_freeform_query(
     Double-quote a term that contains , [ ] { } : or #, e.g. ["title~p[0-4]"].
     Inside double quotes, write each regex backslash twice: ["title~\\[bug\\]"].
 
+    Terms in one stage AND together, so two different id= terms never match.
+    Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
+
     Search stages — filter tickets (AND logic within stage):
         type=bee | type=t1 | type=t2 ...   exact match on ticket type
         status=<value>                      exact match on status
         title~<regex>                       regex match on title
         tag~<regex>                         regex match on any tag
         id=<ticket_id>                      exact match on ticket ID
+        id~<regex>                          regex match on ticket ID (case-insensitive)
         parent=<ticket_id>                  exact match on parent
         guid=<guid>                         exact match on GUID
         hive=<name>                         exact match on hive name

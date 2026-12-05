@@ -1487,7 +1487,32 @@ test_query_hive_filter() {
     if [ "$has_qb3" != "False" ]; then
         fail_test "Query hive filter" "Hive B ticket found in hive A query"
     fi
-    pass_test "Query hive filter"
+    # Terms in one stage AND together; id~ alternation selects several known IDs.
+    # Use [.] for literal dots and quote the term for YAML's flow sequence.
+    local pattern="^(${QB1//./[.]}|${QB2//./[.]})$"
+    capture_cmd bees execute-freeform-query --query-yaml \
+        "{stages: [[\"id~$pattern\"]], report: [title, ticket_status]}"
+    if [ "$CMD_EXIT" -ne 0 ] || [ "$(check_json "$CMD_OUT" "d.get('tickets') == sorted([{'ticket_id':'$QB1','title':'Worker Bee','ticket_status':'worker'},{'ticket_id':'$QB2','title':'Pupa Bee','ticket_status':'pupa'}], key=lambda t:t['ticket_id']) and d.get('result_count') == 2 and 'ticket_ids' not in d")" != "True" ]; then
+        fail_test "Query ID alternation report" "Expected exactly two projected tickets: $CMD_OUT"
+    fi
+    capture_cmd bees execute-freeform-query --query-yaml \
+        "{stages: [[\"id~$pattern\", status=worker]]}"
+    if [ "$CMD_EXIT" -ne 0 ] || [ "$(check_json "$CMD_OUT" "d.get('ticket_ids') == ['$QB1']")" != "True" ]; then
+        fail_test "Query ID regex AND status" "Expected only Worker Bee: $CMD_OUT"
+    fi
+    capture_cmd bees execute-freeform-query --query-yaml \
+        "{stages: [[id=$QB1, id=$QB2]], report: [title, ticket_status]}"
+    if [ "$CMD_EXIT" -ne 0 ] || [ "$(check_json "$CMD_OUT" "d.get('tickets') == [] and d.get('result_count') == 0")" != "True" ]; then
+        fail_test "Query different exact IDs AND together" "Expected empty success: $CMD_OUT"
+    fi
+    local term
+    for term in 'id~' 'id~[unclosed'; do
+        capture_cmd bees execute-freeform-query --query-yaml "{stages: [[\"$term\"]]}"
+        if [ "$CMD_EXIT" -eq 0 ] || [ "$(check_json "$CMD_OUT" "d.get('error_type') == 'parse_error'")" != "True" ]; then
+            fail_test "Query invalid ID regex" "Expected parse_error for $term: $CMD_OUT"
+        fi
+    done
+    pass_test "Query hive filter and ID selection"
 }
 
 test_query_up_deps() {

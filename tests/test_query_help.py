@@ -130,6 +130,15 @@ def test_help_documents_priority_terms_and_reportable_priority(cli_runner, query
     assert "priority" in _listed_fields(text, "Reportable fields:")
 
 
+@pytest.mark.parametrize("surface", CLI_SURFACES + MCP_SURFACES)
+def test_help_explains_multi_id_selection(cli_runner, query_env, surface):
+    """Every query help surface explains conjunction and ID regex alternation."""
+    text = " ".join(_surface_text(cli_runner, surface).split())
+    assert "Terms in one stage AND together" in text
+    assert "two different id= terms never match" in text
+    assert "id~ alternation to select several known tickets" in text
+
+
 @pytest.mark.parametrize("surface", CLI_SURFACES)
 def test_help_examples_run_as_written(cli_runner, pupa_tickets, surface):
     """Every query example in the rendered help is one shell argument and runs as written."""

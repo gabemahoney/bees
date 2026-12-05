@@ -9,7 +9,7 @@ SCOPE - Tests that belong here:
 - QueryParser: Parsing dict query structures
 - Query syntax validation (stage structure, term format)
 - Stage type detection (search vs graph)
-- Term parsing (type=, id=, title~, tag~, parent, children, etc.)
+- Term parsing (type=, id=, id~, title~, tag~, parent, children, etc.)
 - QueryValidationError: Query validation error handling
 - Report field validation (non-string, empty, unknown and non-reportable entries)
 - Stage purity enforcement (no mixing search and graph in one stage)
@@ -100,6 +100,9 @@ class TestSearchTermValidation:
             pytest.param([["type=t1"]], id="type_t1"),
             pytest.param([["type=t2"]], id="type_t2"),
             pytest.param([[f"id={TICKET_ID_TEST_BEE}"]], id="valid_id"),
+            pytest.param([[r"id~^(b\.aaa|t1\.aaa\.bb)$"]], id="id_alternation"),
+            pytest.param([["id~aaa"]], id="id_substring"),
+            pytest.param([["id~a=b"]], id="id_regex_with_eq"),
             pytest.param([["title~test"]], id="title_simple"),
             pytest.param([["title~^(?!.*preview).*"]], id="title_negative_lookahead"),
             pytest.param([["tag~open"]], id="tag_simple"),
@@ -133,6 +136,8 @@ class TestSearchTermValidation:
             pytest.param([["type=invalid"]], "Invalid type", id="invalid_type_value"),
             pytest.param([["type="]], "type= term missing value", id="empty_type_value"),
             pytest.param([["id="]], "id= term missing value", id="empty_id_value"),
+            pytest.param([["id~"]], "id~ term missing regex pattern", id="empty_id_regex"),
+            pytest.param([["id~[unclosed"]], "Invalid regex pattern", id="invalid_id_regex"),
             pytest.param([["title~"]], "title~ term missing regex pattern", id="empty_title_regex"),
             pytest.param([["title~[unclosed"]], "Invalid regex pattern", id="invalid_title_regex"),
             pytest.param([["tag~"]], "tag~ term missing regex pattern", id="empty_tag_regex"),

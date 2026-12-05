@@ -131,11 +131,13 @@ class QueryParser:
 
     A query is a list of stages evaluated sequentially as a pipeline.
     Each stage is a list of terms that are ANDed together.
+    Two different id= terms never match; use id~ alternation for several known tickets.
     Stages can be either Search stages or Graph stages, but not mixed.
 
     Search terms:
     - type=<value>
     - id=<value>
+    - id~<regex>
     - status=<value>
     - title~<regex>
     - tag~<regex>
@@ -158,6 +160,7 @@ class QueryParser:
     SEARCH_TERMS = {
         "type=",
         "id=",
+        "id~",
         "status=",
         "title~",
         "tag~",
@@ -366,8 +369,8 @@ class QueryParser:
                 raise QueryValidationError(f"Stage {stage_idx}: hive~ term missing regex pattern")
             self._validate_regex_pattern(pattern, "hive~", stage_idx)
 
-        elif term.startswith("title~") or term.startswith("tag~"):
-            prefix_len = 6 if term.startswith("title~") else 4  # title~ is 6, tag~ is 4
+        elif term.startswith(("title~", "tag~", "id~")):
+            prefix_len = term.index("~") + 1
             pattern = term[prefix_len:]
             if not pattern:
                 raise QueryValidationError(f"Stage {stage_idx}: {term[:prefix_len]} term missing regex pattern")

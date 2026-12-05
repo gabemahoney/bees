@@ -994,7 +994,9 @@ _QUERY_YAML_HELP = (
     'YAML dict with a "stages" key and an optional "report" key.\n'
     "Pass it as one single-quoted argument in YAML flow style, e.g.:\n"
     f"  '{QUERY_YAML_EXAMPLE}'\n"
-    f"  '{REPORT_QUERY_YAML_EXAMPLE}'"
+    f"  '{REPORT_QUERY_YAML_EXAMPLE}'\n"
+    "Terms in one stage AND together, so two different id= terms never match.\n"
+    "Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$."
 )
 
 # The priority search terms, shared by execute-freeform-query and add-named-query help.
@@ -1293,6 +1295,7 @@ def build_parser():
             "  title~<regex>                       regex match on title\n"
             "  tag~<regex>                         regex match on any tag\n"
             "  id=<ticket_id>                      exact match on ticket ID\n"
+            "  id~<regex>                          regex match on ticket ID (case-insensitive)\n"
             "  parent=<ticket_id>                  exact match on parent\n"
             "  guid=<guid>                         exact match on GUID\n"
             "  hive=<name>                         exact match on hive name\n"

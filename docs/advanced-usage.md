@@ -232,7 +232,7 @@ When running bees as an HTTP server, the undertaker can also be scheduled to run
 
 ## Named Queries
 
-Queries can be saved by name and reused across sessions. Tell your LLM to create a named query with a name and a YAML query pipeline. Once registered, you can ask your LLM to run it by name. To limit a query to certain hives, put a `hive=` or `hive~` term in it.
+Queries can be saved by name and reused across sessions. Tell your LLM to create a named query with a name and a YAML query pipeline. Once registered, you can ask your LLM to run it by name. To limit a query to certain hives, put a `hive=` or `hive~` term in it. Terms in one stage AND together, so two different `id=` terms never match; use `id~` alternation to select several known tickets.
 
 ## Configuration
 
@@ -698,12 +698,19 @@ bees execute-freeform-query --query-yaml '{stages: [[type=bee, status=pupa], [ch
 
 Double-quote a term that contains `,` `[` `]` `{` `}` `:` or `#`, e.g. `'{stages: [["title~p[0-4]"]]}'`. Inside double quotes, write each regex backslash twice, e.g. `'{stages: [["title~\\[bug\\]"]]}'` matches titles containing a literal `[bug]`.
 
+Terms in one stage AND together, so two different `id=` terms never match. To select several known tickets, use `id~` alternation with anchors and literal dots, keeping the `report` projection:
+
+```bash
+bees execute-freeform-query --query-yaml '{stages: [["id~^(b[.]aaa|b[.]bbb)$"]], report: [title, ticket_status]}'
+```
+
 ### Search Terms
 
 | Term | Match |
 |------|-------|
 | `type=VALUE` | Exact match on ticket type (`bee`, `t1`, `t2`, etc.) |
 | `id=VALUE` | Exact match on ticket ID |
+| `id~REGEX` | Regex search on ticket ID (case-insensitive, like `title~`, `tag~` and `hive~`) |
 | `status=VALUE` | Exact match on status |
 | `parent=VALUE` | Exact match on parent ticket ID |
 | `guid=VALUE` | Exact match on ticket GUID |
