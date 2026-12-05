@@ -1577,6 +1577,11 @@ def main():
     # and activate in-memory override before dispatch.
     # serve handles this itself in handle_serve().
     if args.func != handle_serve:
+        # Handle records without lastResort's stderr output; retain caller-installed
+        # handlers (e.g. log capture). serve configures its own file logging.
+        root_logger = logging.getLogger()
+        if not any(isinstance(handler, logging.NullHandler) for handler in root_logger.handlers):
+            root_logger.addHandler(logging.NullHandler())
         if getattr(args, "config", None) and getattr(args, "test_config", None) is not None:
             parser.error("Error: --config and --test-config are mutually exclusive.")
         if getattr(args, "config", None):

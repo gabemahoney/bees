@@ -345,6 +345,8 @@ argparse dispatches each subcommand (`create-ticket`, `show-ticket`, `update-tic
 
 Output is always written as JSON to stdout. Errors are JSON on stdout, except an oversized `--body` or `--chunk` (rejected on stderr, see above) and an unloadable config under `bees sting`. This keeps CLI output pipeable and machine-readable with no mixed-stream surprises. `main()` catches an unloadable `~/.bees/config.json` for every subcommand and prints the `config_load_error` dict with exit 1; nothing was saved. `bees sting`, a session hook, instead writes `bees sting: <message>` to stderr, prints nothing to stdout and exits 1, so Claude Code shows the message while session start still proceeds (see [Unloadable Config File](configuration.md#unloadable-config-file)).
 
+Non-`serve` commands install a root NullHandler before dispatch, discarding otherwise unhandled log records instead of letting Python's fallback handler write them to stderr. They create no log file, including with `--config` or `--test-config`. Existing handlers installed by an in-process caller remain in place. Explicit stderr diagnostics are unaffected; `serve` continues to configure file logging to `~/.bees/mcp.log`.
+
 The CLI handlers call the same core functions used by the MCP adapter layer (`_create_ticket`, `_show_ticket`, `_update_ticket`, `_delete_ticket`, `_get_types`, `_set_types`). There is no separate CLI business logic — the CLI is a different entry point into the same shared implementation.
 
 ## Server Startup and CLI Integration

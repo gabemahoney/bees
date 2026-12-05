@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Non-`serve` CLI commands now discard unhandled log records instead of duplicating warnings and JSON errors on stderr; no CLI log file is created (b.58p).
 - `sanitize-hive` now reports parent/ID mismatches, including null or empty child parents, instead of moving tickets or adding invalid child backlinks; `auto_fix_dangling_refs` no longer clears parents and only removes dangling dependency links (b.gww).
 
 ## 0.9.5 (2026-12-02)

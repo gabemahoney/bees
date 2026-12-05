@@ -1116,6 +1116,33 @@ def _run_cli_subprocess(argv, cwd):
     )
 
 
+@pytest.mark.parametrize("argv,error_type", [
+    (["execute-freeform-query", "--query-yaml", "{stages: [[type=bee"], "parse_error"),
+    (["add-named-query", "--query-name", "qq", "--query-yaml", "{stages: [[type=bee",
+      "--scope", "repo"], "parse_error"),
+    (["create-ticket", "--ticket-type", "bee", "--title", "x", "--hive", "nosuchhive"], "hive_not_found"),
+    (["abandon-hive", "--hive", "nosuchhive"], "hive_not_found"),
+    (["create-ticket", "--ticket-type", "t1", "--title", "x", "--hive", "hone",
+      "--parent", "b.zzz"], "invalid_parent"),
+])
+def test_logged_cli_errors_have_empty_stderr(tmp_path, argv, error_type):
+    """b.58p: fresh CLI processes must not leak logger records through lastResort."""
+    config = tmp_path / "config.json"
+    setup = _run_cli_subprocess([
+        "colonize-hive", "--name", "hone", "--path", str(tmp_path / "hone"),
+        "--child-tiers", '{"t1": ["Task", "Tasks"]}', "--config", str(config),
+    ], tmp_path)
+    assert setup.returncode == 0, setup.stdout + setup.stderr
+
+    result = _run_cli_subprocess([*argv, "--config", str(config)], tmp_path)
+
+    assert result.returncode == 1
+    payload = json.loads(result.stdout)
+    assert payload["status"] == "error"
+    assert payload["error_type"] == error_type
+    assert result.stderr == ""
+
+
 @pytest.mark.parametrize(
     "argv,message",
     [
