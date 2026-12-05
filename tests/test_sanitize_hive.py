@@ -24,6 +24,7 @@ import json
 import os
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -44,6 +45,74 @@ MISPLACED_CHILD = [
     ("", "b.par", {"children": ["t1.par.aa"]}),
     ("misplaced", "t1.par.aa", {"type": "t1", "parent": "b.par"}),
 ]
+
+
+@pytest.mark.parametrize("empty", [False, True])
+@pytest.mark.parametrize("failure_order", [None, "before", "after"])
+async def test_sanitize_reuses_target_scan(isolated_bees_env, monkeypatch, empty, failure_order):
+    """b.vur: scan/read the target once, including an empty target and a failed scope map."""
+    helper = isolated_bees_env
+    if failure_order == "before":
+        helper.create_hive("broken")
+    target = helper.create_hive("target")
+    if failure_order == "after":
+        helper.create_hive("broken")
+    helper.write_config()
+    if not empty:
+        write_ticket_file(target, "b.abc")
+    scans, reads = [], []
+    original_scan = src.linter.TicketScanner.scan_all_with_paths
+    original_read = src.linter.read_ticket
+
+    def scan(scanner):
+        scans.append(scanner.hive_name)
+        if scanner.hive_name == "broken":
+            raise OSError("scope hive unreadable")
+        yield from original_scan(scanner)
+
+    def read(ticket_id, **kwargs):
+        reads.append(kwargs["file_path"])
+        return original_read(ticket_id, **kwargs)
+
+    monkeypatch.setattr(src.linter.TicketScanner, "scan_all_with_paths", scan)
+    monkeypatch.setattr(src.linter, "read_ticket", read)
+    result = await _sanitize_hive("target")
+
+    assert result["status"] == "success"
+    failures = [error for error in result["errors_remaining"] if error["error_type"] == "hive_load_failure"]
+    assert len(failures) == (failure_order is not None)
+    if failures:
+        assert failures[0]["message"] == "Hive 'broken' failed to load: scope hive unreadable"
+    assert scans.count("target") == 1
+    assert reads == ([] if empty else [target / "b.abc" / "b.abc.md"])
+
+
+def test_linter_without_supplied_scan_reads_again_each_run(tmp_path):
+    """b.vur: watcher and other ordinary run() callers still get a fresh scan."""
+    write_ticket_file(tmp_path, "b.abc")
+    linter = Linter(str(tmp_path))
+    with patch.object(linter.scanner, "scan_all_with_paths", wraps=linter.scanner.scan_all_with_paths) as scan:
+        linter.run(detect_only=True)
+        write_ticket_file(tmp_path, "b.def")
+        linter.run(detect_only=True)
+    assert scan.call_count == 2
+    assert {ticket.id for ticket in linter.scanner.scan_all()} == {"b.abc", "b.def"}
+
+
+async def test_sanitize_reused_scan_retains_duplicate_ids(isolated_bees_env):
+    """The scope map collapses IDs, but the reused linter input must retain both files."""
+    helper = isolated_bees_env
+    target = helper.create_hive("target")
+    helper.write_config()
+    write_ticket_file(target, "b.abc")
+    write_ticket_file(target / "misplaced", "b.abc")
+
+    result = await _sanitize_hive("target")
+
+    duplicates = [error for error in result["errors_remaining"] if error["error_type"] == "duplicate_id"]
+    assert [(error["ticket_id"], error["message"]) for error in duplicates] == [
+        ("b.abc", "Duplicate ticket ID 'b.abc' found (also in bee)"),
+    ]
 
 
 def _files(directory: Path) -> dict[str, bytes]:

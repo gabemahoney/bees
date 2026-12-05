@@ -11,7 +11,7 @@ import shutil
 import tempfile
 import time
 from collections.abc import Generator
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +36,14 @@ from src.writer import write_ticket_file
 logger = logging.getLogger(__name__)
 
 DISALLOWED_FIELDS = {"owner", "description", "created_by", "updated_at", "bees_version", "ticket_status"}
+
+
+@dataclass
+class TicketScan:
+    """One completed hive scan, retaining duplicate IDs, paths and foreign subtrees."""
+
+    ticket_path_pairs: list[tuple[Ticket, Path]]
+    foreign_subtrees: list[ForeignSubtree]
 
 
 class TicketScanner:
@@ -201,7 +209,7 @@ class Linter:
         self._extra_foreign_ticket_roots = dict(foreign_ticket_roots or {})
         self._foreign_ticket_roots: dict[str, Path] = dict(self._extra_foreign_ticket_roots)
 
-    def run(self, detect_only: bool = False) -> LinterReport:
+    def run(self, detect_only: bool = False, *, scan: TicketScan | None = None) -> LinterReport:
         """Run linter validation on all tickets.
 
         Scans all tickets, runs validation checks, and collects errors
@@ -211,6 +219,8 @@ class Linter:
             detect_only: If True, skip enforce_directory_structure to avoid any
                 disk writes. Use this when you only want to detect problems
                 without modifying the filesystem. (default: False)
+            scan: Completed scan of this hive to reuse, including an empty scan.
+                When omitted, scan the filesystem afresh on every run.
 
         Returns:
             LinterReport containing all validation errors found
@@ -220,13 +230,15 @@ class Linter:
         logger.info("Starting linter scan")
 
         # Load all tickets into a list for multiple passes (with paths for per-ticket validation)
-        ticket_path_pairs = list(self.scanner.scan_all_with_paths())
+        if scan is None:
+            scan = TicketScan(list(self.scanner.scan_all_with_paths()), list(self.scanner.foreign_subtrees.values()))
+        ticket_path_pairs = scan.ticket_path_pairs
         tickets = [t for t, _ in ticket_path_pairs]
         ticket_count = len(tickets)
         # Last one wins for a duplicate ID, matching the ticket maps the validators build
         self._ticket_paths = {t.id: p for t, p in ticket_path_pairs}
         self._unwritten_ids = set()
-        self._foreign_subtrees = [replace(subtree) for subtree in self.scanner.foreign_subtrees.values()]
+        self._foreign_subtrees = [replace(subtree) for subtree in scan.foreign_subtrees]
         self._foreign_roots = [subtree.root for subtree in self._foreign_subtrees]
         own_ticket_roots: dict[str, Path] = {}
         for subtree in self._foreign_subtrees:

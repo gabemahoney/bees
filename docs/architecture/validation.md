@@ -274,8 +274,9 @@ The linter validates ticket structure and relationships through a two-phase scan
 - Cycle detection in both blocking dependencies and hierarchical relationships
 
 *Cross-Scope Ticket Map*:
-- Before running dangling reference checks, the linter builds `all_scope_ticket_map`: a flat map of ticket ID → ticket covering every ticket in every in-scope hive
+- Before running the linter, `sanitize_hive` builds `all_scope_ticket_map`: a flat map of ticket ID → ticket covering every ticket in every in-scope hive. It retains the target hive's completed scan with file paths, duplicate-ID entries and foreign subtrees, and passes it to the linter to avoid reading that hive's tickets again. An empty completed scan is reused too; standalone `Linter.run()` callers scan afresh by default
 - If any hive fails to load during map construction, the linter records a `hive_load_failure` error and skips all dangling reference detection for that run — a partial map would produce false-positive `dangling_*` errors
+- Map construction stops scanning further hives after a load failure. If the target was already scanned, its completed scan is still reused; otherwise the linter scans it itself
 - When map construction succeeds, `dangling_dependency` and `dangling_parent` checks use this map to distinguish valid cross-hive refs from truly missing refs
 
 **Hive Validation**:
@@ -368,7 +369,7 @@ A hive may sit inside another hive's directory, e.g. hive `plans` at `Ideas/Plan
 - **Boundary**: a directory below the hive root starts another hive when it holds its own `.hive/` directory or is the root of a hive registered in any scope (see [storage.md](storage.md#nested-hives))
 - **Pruned walks**: TicketScanner and directory enforcement's path-map builder use `iter_ticket_files_deep()`; it and empty-directory cleanup walk through `walk_hive()`, which stops at that boundary. The nested hive's tickets get no `unknown_tier`, `invalid_tier_parent` or other errors from the enclosing hive's config, and no fixes
 - **Move guard**: if a planned directory move would cross the boundary, carry a nested hive along with the ticket's directory, or go into an existing target directory that holds one, directory enforcement skips it and reports `cross_hive_move_blocked` (see Directory Structure Enforcement)
-- **Cross-hive references**: `sanitize_hive` builds `all_scope_ticket_map` by scanning each in-scope hive on its own, so the tickets of a nested hive registered in scope resolve like any other hive's. The tickets of a nested hive that is not registered in scope (e.g. one marked only by `.hive/`) are not in the map: a reference to one of them from the enclosing hive is reported as dangling, and is removed when `auto_fix_dangling_refs: true` only if it is a dependency link. A child parent is never cleared
+- **Cross-hive references**: `sanitize_hive` builds `all_scope_ticket_map` by scanning each in-scope hive on its own and reuses the target hive's scan for linting, so the tickets of a nested hive registered in scope resolve like any other hive's. The tickets of a nested hive that is not registered in scope (e.g. one marked only by `.hive/`) are not in the map: a reference to one of them from the enclosing hive is reported as dangling, and is removed when `auto_fix_dangling_refs: true` only if it is a dependency link. A child parent is never cleared
 - **Rationale**: the nested hive has its own tiers, status values and layout. Linting its tickets against the enclosing hive's config would flag tiers the enclosing hive does not define as `unknown_tier`, and directory enforcement would move the nested hive's bees to the enclosing hive's root, out of their own hive
 
 ### Foreign Ticket Subtrees

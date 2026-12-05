@@ -1147,7 +1147,7 @@ async def _sanitize_hive(hive_name: str, resolved_root: Path | None = None) -> d
     if conflict_error is not None:
         return conflict_error
 
-    from .linter import Linter, TicketScanner
+    from .linter import Linter, TicketScan, TicketScanner
 
     # Normalize hive name
     normalized = normalize_hive_name(hive_name)
@@ -1187,13 +1187,17 @@ async def _sanitize_hive(hive_name: str, resolved_root: Path | None = None) -> d
     # so a reference to one of them in any hive is reported rather than cleared as dangling
     foreign_ticket_roots: dict[str, Path] = {}
     hive_load_errors = []
+    target_scan: TicketScan | None = None
     for scan_hive_name, scan_hive_config in config.hives.items():
         if all_scope_ticket_map is None:
             continue
         scan_hive_path = Path(scan_hive_config.path)
         try:
             scanner = TicketScanner(str(scan_hive_path), scan_hive_name)
-            for ticket in scanner.scan_all():
+            ticket_path_pairs = list(scanner.scan_all_with_paths())
+            if scan_hive_name == normalized:
+                target_scan = TicketScan(ticket_path_pairs, list(scanner.foreign_subtrees.values()))
+            for ticket, _path in ticket_path_pairs:
                 all_scope_ticket_map[ticket.id] = ticket
             for subtree in scanner.foreign_subtrees.values():
                 for ticket_id in subtree.ticket_ids:
@@ -1221,7 +1225,9 @@ async def _sanitize_hive(hive_name: str, resolved_root: Path | None = None) -> d
             foreign_ticket_roots=foreign_ticket_roots,
         )
 
-        report = linter.run()
+        # If a scope hive failed before the target was visited, run() still
+        # scans the target itself; otherwise reuse its completed scan.
+        report = linter.run(scan=target_scan)
 
         # Build response with fixes and errors
         fixes_applied = [
