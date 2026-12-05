@@ -94,9 +94,18 @@ async def test_healthy_hive_succeeds_when_other_hive_corrupt(isolated_bees_env):
 async def test_sanitize_hive_resolves_corruption(isolated_bees_env):
     """_sanitize_hive fixes the orphaned-ticket corruption and reports is_corrupt=False."""
     _make_corrupt_hive(isolated_bees_env)
+    before = await _show_ticket([TICKET_ID_CORRUPT_BEE])
+    assert before["tickets"][0]["children"] == []
+
     result = await _sanitize_hive(HIVE_BACKEND)
+
     assert result["status"] == "success"
     assert result["is_corrupt"] is False
+    shown = await _show_ticket([TICKET_ID_CORRUPT_BEE, TICKET_ID_CORRUPT_TASK])
+    assert shown["not_found"] == [] and shown["errors"] == []
+    tickets = {ticket["ticket_id"]: ticket for ticket in shown["tickets"]}
+    assert tickets[TICKET_ID_CORRUPT_BEE]["children"] == [TICKET_ID_CORRUPT_TASK]
+    assert tickets[TICKET_ID_CORRUPT_TASK]["parent"] == TICKET_ID_CORRUPT_BEE
 
 
 async def test_show_ticket_succeeds_on_hive_with_orphaned_task(isolated_bees_env):

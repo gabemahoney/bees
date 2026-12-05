@@ -517,13 +517,12 @@ This is a **global-only** setting — it cannot be set at scope or hive level.
 
 ### auto_fix_dangling_refs
 
-Boolean flag (default `false`) that controls whether `sanitize-hive` automatically removes dangling dependency and parent references. When `true`, `sanitize-hive` rewrites ticket files to remove references to non-existent tickets and records each fix in the response. When `false` (default), dangling references are only reported as errors.
+Boolean flag (default `false`) that controls whether `sanitize-hive` automatically removes dangling dependency links. When `true`, `sanitize-hive` removes non-existent IDs from `up_dependencies` and `down_dependencies` and records each fix in the response. When `false` (default), dangling dependency links are only reported. The option never clears a child's parent: a dangling parent produces the same error with either setting, and the child is not moved.
 
 This is a **global-only** setting — it cannot be set at scope or hive level.
 
 Each fix is recorded in `fixes_applied` in the `sanitize-hive` response:
 - `remove_dangling_dependency`: A non-existent ID was removed from `up_dependencies` or `down_dependencies`
-- `clear_dangling_parent`: A non-existent parent ID was cleared (set to null)
 
 `fixes_applied` lists only fixes written to disk. If a ticket file can't be written, its fixes are reported in `errors_remaining` as `fix_not_applied` instead.
 
@@ -634,6 +633,8 @@ bees abandon-hive --hive backend [--scope <pattern>]
 bees rename-hive --old-name old_name --new-name new_name
 bees sanitize-hive --hive backend
 ```
+
+Sanitize reports `parent_id_mismatch` when a child's frontmatter `parent` is missing, null, empty or contradicts the parent encoded in its ID. The message names the ticket, both parents and the correction: manually restore `parent:` to the ID-encoded parent. If the file is already off its ID path, the message names the current and expected paths; restore the location manually too. Sanitize never rewrites the contradictory parent or auto-repairs an already-moved mismatched ticket, and keeps reporting the error on every run until corrected. It skips directory moves and `add_child` backlinks driven by that parent, by a parent on a bee (`bee_has_parent`), or by a wrong-tier parent (`invalid_tier_parent`).
 
 ## Resolver Registry
 

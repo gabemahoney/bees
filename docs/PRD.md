@@ -349,7 +349,7 @@ hive level → scope level → global level → hardcoded default
 | Flag | Type | Default | Effect |
 |------|------|---------|--------|
 | `delete_with_dependencies` | bool | `false` | When deleting a ticket, also clean up dependency backlinks in surviving tickets |
-| `auto_fix_dangling_refs` | bool | `false` | Linter auto-removes dangling references during sanitize |
+| `auto_fix_dangling_refs` | bool | `false` | Linter auto-removes dangling dependency links during sanitize; never clears parents |
 | `mermaid_charts` | bool | `true` | Include mermaid dependency graphs in generated index.md |
 
 ### 6.6 Atomic Config Writes
@@ -1264,8 +1264,10 @@ Returns:
 | `invalid_status` | error | No | Status not in configured `status_values` |
 | `unknown_tier` | error | No | Undefined tier type for hive |
 | `invalid_tier_parent` | error | No | Parent is wrong tier for child |
-| `orphaned_ticket` | error | Yes (set parent) | Child references missing parent |
-| `dangling_parent` | error | Conditional* | Parent not found in any hive |
+| `bee_has_parent` | error | No | Bee has a parent, although bees must be at the hive root |
+| `parent_id_mismatch` | error | No | Child's frontmatter parent is missing, null, empty or contradicts the parent encoded in its ID; message names both parents and the required correction, plus an off-ID-path file location when present |
+| `orphaned_ticket` | error | Backlink only | Child references missing parent, or existing parent omits child from `children`; only the missing backlink is auto-fixed |
+| `dangling_parent` | error | No | Parent not found in any hive; never cleared, and the child is not moved |
 | `invalid_parent_id` | error | No | Parent field has invalid format |
 | `invalid_child_id` | error | No | Child ID format invalid |
 | `invalid_child_type` | error | No | Child type doesn't match tier expectations |
@@ -1283,17 +1285,17 @@ Returns:
 | `fix_not_applied` | error | No | An auto-fix's ticket write failed, or an earlier write of that ticket failed in the same run (it is not written again); the fix is not in `fixes_applied` |
 | `hive_load_failure` | — | No | Failed to load a hive; skips dangling checks |
 
-*Conditional: `dangling_dependency` and `dangling_parent` are auto-fixed only when `auto_fix_dangling_refs: true` in global config.
+*Conditional: `dangling_dependency` is auto-fixed only when `auto_fix_dangling_refs: true` in global config. The option affects only dependency links; a child's parent is never cleared. Dependency references found only in a foreign subtree are never cleared either.
 
 ### 19.3 Auto-Fix Categories
 
-1. **Directory structure enforcement** (always enabled): moves misplaced ticket directories to correct location based on frontmatter `parent` field, checking parents before their children, merging into an existing target directory and never deleting anything (a ticket misplaced inside its own expected directory is moved up, not lost; a parent misplaced inside its child's directory moves out first, and both settle in one run); never into or out of a nested hive, carrying one along, or into an existing target directory that holds one; never touches a foreign subtree (ticket files in another ticket's folder under a non-ticket directory), which moves along with its owner
-2. **Bidirectional field repair** (when `auto_fix=True`): `add_child`, `add_down_dependency`, `add_up_dependency`
-3. **Dangling reference removal** (when `auto_fix_dangling_refs: true`): `remove_dangling_dependency`, `clear_dangling_parent`
+1. **Directory structure enforcement** (always enabled): moves misplaced ticket directories to correct location based on valid frontmatter `parent` links, checking parents before their children, merging into an existing target directory and never deleting anything (a ticket misplaced inside its own expected directory is moved up, not lost; a parent misplaced inside its child's directory moves out first, and both settle in one run); never into or out of a nested hive, carrying one along, or into an existing target directory that holds one; never touches a foreign subtree (ticket files in another ticket's folder under a non-ticket directory), which moves along with its owner
+2. **Bidirectional field repair** (when `auto_fix=True`): `add_child`, `add_down_dependency`, `add_up_dependency`. Neither `add_child` nor `move_directory` follows a parent link flagged `parent_id_mismatch`, `bee_has_parent` or `invalid_tier_parent`.
+3. **Dangling dependency removal** (when `auto_fix_dangling_refs: true`): `remove_dangling_dependency`. A dangling child parent is reported with the same error as when the option is off; the parent is preserved and the child is not moved.
 
 ### 19.4 Source of Truth
 
-Frontmatter (`parent`, `children`) is authoritative; filesystem structure is derived. The linter auto-corrects filesystem misplacements based on frontmatter.
+Frontmatter (`parent`, `children`) describes relationships; a child's immutable parent is encoded in its ID (§4.4). The linter auto-corrects filesystem misplacements when the parent link agrees with that ID and the tier rules. A missing, null, empty or contradictory child parent produces `parent_id_mismatch` on every run; sanitize never rewrites it or reports the hive clean while the error remains. Restore `parent:` to the ID-encoded parent manually. If the file has already been moved off its ID path, the message names its current and expected paths; restore its location manually too. Sanitize does not auto-repair that damage.
 
 ---
 
@@ -1619,7 +1621,7 @@ Phases 1, 2, 5 and 6 are numbered in order from 1; the LLM-run Phases 3 and 4 fr
 | 10 | Index Generation | all hives and specific hive |
 | 11 | Undertaker | archive via YAML/named query, cemetery naming, exclusion |
 | 12 | Move Bee | cross-hive, ID preserved, reject non-bee, skip-at-dest, compatibility, --force |
-| 13 | Sanitizer | clean hive ok, auto-fix bidirectional, disallowed fields, dangling, auto_fix_dangling_refs |
+| 13 | Sanitizer | clean hive ok, auto-fix bidirectional, disallowed fields, parent/ID mismatches including null/empty parents, dangling parents preserved, auto_fix_dangling_refs for dependencies only |
 | 14 | Error Handling | all errors as clean JSON (no tracebacks), correct error_types |
 | 15 | Test Config Mode | ephemeral empty, inline JSON, file-based, never writes real config |
 | 16 | Setup Command | install/remove sting hooks, global and project, idempotent |

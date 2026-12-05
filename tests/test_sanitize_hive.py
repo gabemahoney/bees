@@ -12,6 +12,7 @@ SCOPE - Tests that belong here:
 - Linter directory enforcement and empty ticket dir cleanup on the enclosing hive, including a move whose
   target directory is, or holds, another hive, and one whose ticket directory holds another hive
 - fixes_applied against disk: failed writes, no rewrite of a ticket whose write failed, a fix to a misplaced ticket
+- An absent child parent is reported without a write, even with dangling-reference cleanup enabled
 - A non-integer priority: reported in errors_remaining, never auto-fixed (b.1zh)
 
 SCOPE - Tests that DON'T belong here:
@@ -241,12 +242,12 @@ FIX_CASES = [
         id="remove_dangling_dependency",
     ),
     pytest.param(
-        "clear_dangling_parent",
-        "t1.zzz.bc",
-        [("", "t1.zzz.bc", {"type": "t1", "parent": "b.zzz"})],
-        "parent",
         None,
-        id="clear_dangling_parent",
+        "t1.zzz.bc",
+        [("b.zzz", "t1.zzz.bc", {"type": "t1", "parent": "b.zzz"})],
+        "parent",
+        "b.zzz",
+        id="report_dangling_parent",
     ),
 ]
 
@@ -268,11 +269,12 @@ class TestFixesAppliedMatchDisk:
     async def test_fix_listed_only_when_written(
         self, backend, monkeypatch, fix_type, target, tickets, field, expected, write_fails
     ):
-        """A written fix is listed and is on disk; a failed one is a fix_not_applied error, file unchanged."""
+        """Fixes match disk; failed writes and absent child parents are errors with unchanged files."""
         for subdir, ticket_id, fields in tickets:
             write_ticket_file(backend / subdir, ticket_id, **fields)
         target_file = next(backend.rglob(f"{target}.md"))
         before = target_file.read_bytes()
+        files_before = _files(backend)
         if write_fails:
             real_write = src.linter.write_ticket_file
 
@@ -289,6 +291,17 @@ class TestFixesAppliedMatchDisk:
         not_applied = [
             e for e in result["errors_remaining"] if e["error_type"] == "fix_not_applied" and e["ticket_id"] == target
         ]
+        if fix_type is None:
+            assert result["status"] == "error", result
+            assert result["is_corrupt"] is True
+            assert result["fixes_applied"] == []
+            assert [(e["ticket_id"], e["error_type"]) for e in result["errors_remaining"]] == [
+                (target, "dangling_parent")
+            ]
+            assert not_applied == []
+            assert _files(backend) == files_before
+            assert getattr(read_ticket(target, file_path=target_file), field) == expected
+            return
         if write_fails:
             assert not listed
             assert len(not_applied) == 1

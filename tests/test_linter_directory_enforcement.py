@@ -20,7 +20,7 @@ from src.reader import read_ticket
 from src.repo_context import repo_root_context
 from tests.conftest import write_scoped_config
 from tests.helpers import fail_nth_move, write_ticket_file
-from tests.test_constants import TICKET_ID_LINTER_CHILD1, TICKET_ID_LINTER_CHILD_SUBTASK
+from tests.test_constants import LINTER_CHILD1_ID, LINTER_GRANDCHILD_ID
 
 
 def _tree(root: Path) -> dict[str, bytes | None]:
@@ -213,11 +213,11 @@ class TestEnforceDirectoryStructureChildren:
         )
 
         # Create bee at hive root
-        write_ticket_file(hive_path, "b.Amx", title="Parent Bee", type="bee", children=[TICKET_ID_LINTER_CHILD1])
-        bee_dir = hive_path / "b.Amx"
+        write_ticket_file(hive_path, "b.abc", title="Parent Bee", type="bee", children=[LINTER_CHILD1_ID])
+        bee_dir = hive_path / "b.abc"
 
         # Create child under parent (correct location)
-        write_ticket_file(bee_dir, TICKET_ID_LINTER_CHILD1, title="Child Task", type="t1", parent="b.Amx")
+        write_ticket_file(bee_dir, LINTER_CHILD1_ID, title="Child Task", type="t1", parent="b.abc")
 
         linter = Linter(str(hive_path), hive_name="test_hive")
         with repo_root_context(repo_root):
@@ -228,7 +228,7 @@ class TestEnforceDirectoryStructureChildren:
         assert len(move_fixes) == 0
 
         # Child should still be under parent
-        assert (bee_dir / TICKET_ID_LINTER_CHILD1 / f"{TICKET_ID_LINTER_CHILD1}.md").exists()
+        assert (bee_dir / LINTER_CHILD1_ID / f"{LINTER_CHILD1_ID}.md").exists()
 
     def test_child_not_under_parent_moved(self, tmp_path, mock_global_bees_dir, monkeypatch):
         """Child ticket not under parent should be moved to correct location."""
@@ -248,12 +248,12 @@ class TestEnforceDirectoryStructureChildren:
         )
 
         # Create bee at hive root
-        write_ticket_file(hive_path, "b.Amx", title="Parent Bee", type="bee", children=[TICKET_ID_LINTER_CHILD1])
-        bee_dir = hive_path / "b.Amx"
+        write_ticket_file(hive_path, "b.abc", title="Parent Bee", type="bee", children=[LINTER_CHILD1_ID])
+        bee_dir = hive_path / "b.abc"
 
         # Create child in wrong location (at hive root instead of under parent)
-        write_ticket_file(hive_path, TICKET_ID_LINTER_CHILD1, title="Child Task", type="t1", parent="b.Amx")
-        wrong_child_dir = hive_path / TICKET_ID_LINTER_CHILD1
+        write_ticket_file(hive_path, LINTER_CHILD1_ID, title="Child Task", type="t1", parent="b.abc")
+        wrong_child_dir = hive_path / LINTER_CHILD1_ID
 
         linter = Linter(str(hive_path), hive_name="test_hive")
         with repo_root_context(repo_root):
@@ -262,12 +262,12 @@ class TestEnforceDirectoryStructureChildren:
         # Should report a directory move
         move_fixes = [f for f in report.fixes if f.fix_type == "move_directory"]
         assert len(move_fixes) == 1
-        assert move_fixes[0].ticket_id == TICKET_ID_LINTER_CHILD1
+        assert move_fixes[0].ticket_id == LINTER_CHILD1_ID
         assert "parent" in move_fixes[0].description.lower()
 
         # Child should now be under parent
-        assert (bee_dir / TICKET_ID_LINTER_CHILD1 / f"{TICKET_ID_LINTER_CHILD1}.md").exists()
-        assert not (wrong_child_dir / f"{TICKET_ID_LINTER_CHILD1}.md").exists()
+        assert (bee_dir / LINTER_CHILD1_ID / f"{LINTER_CHILD1_ID}.md").exists()
+        assert not (wrong_child_dir / f"{LINTER_CHILD1_ID}.md").exists()
 
     def test_child_under_wrong_parent_moved_to_correct_parent(self, tmp_path, mock_global_bees_dir, monkeypatch):
         """Child under wrong parent should be moved to correct parent."""
@@ -287,15 +287,15 @@ class TestEnforceDirectoryStructureChildren:
         )
 
         # Create two bees at hive root
-        write_ticket_file(hive_path, "b.Amx", title="Parent Bee 1", type="bee", children=[TICKET_ID_LINTER_CHILD1])
-        bee1_dir = hive_path / "b.Amx"
+        write_ticket_file(hive_path, "b.abc", title="Parent Bee 1", type="bee", children=[LINTER_CHILD1_ID])
+        bee1_dir = hive_path / "b.abc"
 
-        write_ticket_file(hive_path, "b.Bny", title="Parent Bee 2", type="bee", children=[])
-        bee2_dir = hive_path / "b.Bny"
+        write_ticket_file(hive_path, "b.def", title="Parent Bee 2", type="bee", children=[])
+        bee2_dir = hive_path / "b.def"
 
         # Create child under wrong parent (bee2 instead of bee1)
-        write_ticket_file(bee2_dir, TICKET_ID_LINTER_CHILD1, title="Child Task", type="t1", parent="b.Amx")
-        _wrong_parent_child_dir = bee2_dir / TICKET_ID_LINTER_CHILD1
+        write_ticket_file(bee2_dir, LINTER_CHILD1_ID, title="Child Task", type="t1", parent="b.abc")
+        _wrong_parent_child_dir = bee2_dir / LINTER_CHILD1_ID
 
         linter = Linter(str(hive_path), hive_name="test_hive")
         with repo_root_context(repo_root):
@@ -304,11 +304,11 @@ class TestEnforceDirectoryStructureChildren:
         # Should report a directory move
         move_fixes = [f for f in report.fixes if f.fix_type == "move_directory"]
         assert len(move_fixes) == 1
-        assert move_fixes[0].ticket_id == TICKET_ID_LINTER_CHILD1
+        assert move_fixes[0].ticket_id == LINTER_CHILD1_ID
 
         # Child should now be under correct parent (bee1)
-        assert (bee1_dir / TICKET_ID_LINTER_CHILD1 / f"{TICKET_ID_LINTER_CHILD1}.md").exists()
-        assert not (bee2_dir / TICKET_ID_LINTER_CHILD1 / f"{TICKET_ID_LINTER_CHILD1}.md").exists()
+        assert (bee1_dir / LINTER_CHILD1_ID / f"{LINTER_CHILD1_ID}.md").exists()
+        assert not (bee2_dir / LINTER_CHILD1_ID / f"{LINTER_CHILD1_ID}.md").exists()
 
 
 class TestEnforceDirectoryStructurePreservesChildren:
@@ -335,31 +335,31 @@ class TestEnforceDirectoryStructurePreservesChildren:
         )
 
         # Create bee at hive root
-        write_ticket_file(hive_path, "b.Amx", title="Parent Bee", type="bee", children=[TICKET_ID_LINTER_CHILD1])
-        bee_dir = hive_path / "b.Amx"
+        write_ticket_file(hive_path, "b.abc", title="Parent Bee", type="bee", children=[LINTER_CHILD1_ID])
+        bee_dir = hive_path / "b.abc"
 
         # Create child in wrong location with its own grandchild
         wrong_parent_dir = hive_path / "wrong"
         wrong_parent_dir.mkdir(parents=True)
         write_ticket_file(
             wrong_parent_dir,
-            TICKET_ID_LINTER_CHILD1,
+            LINTER_CHILD1_ID,
             title="Child Task",
             type="t1",
-            parent="b.Amx",
-            children=[TICKET_ID_LINTER_CHILD_SUBTASK],
+            parent="b.abc",
+            children=[LINTER_GRANDCHILD_ID],
         )
-        wrong_child_dir = wrong_parent_dir / TICKET_ID_LINTER_CHILD1
+        wrong_child_dir = wrong_parent_dir / LINTER_CHILD1_ID
 
         # Create grandchild under child
         write_ticket_file(
             wrong_child_dir,
-            TICKET_ID_LINTER_CHILD_SUBTASK,
+            LINTER_GRANDCHILD_ID,
             title="Grandchild Subtask",
             type="t2",
-            parent=TICKET_ID_LINTER_CHILD1,
+            parent=LINTER_CHILD1_ID,
         )
-        _grandchild_dir = wrong_child_dir / TICKET_ID_LINTER_CHILD_SUBTASK
+        _grandchild_dir = wrong_child_dir / LINTER_GRANDCHILD_ID
 
         linter = Linter(str(hive_path), hive_name="test_hive")
         with repo_root_context(repo_root):
@@ -370,11 +370,11 @@ class TestEnforceDirectoryStructurePreservesChildren:
         assert len(move_fixes) >= 1
 
         # Child should now be under parent
-        assert (bee_dir / TICKET_ID_LINTER_CHILD1 / f"{TICKET_ID_LINTER_CHILD1}.md").exists()
+        assert (bee_dir / LINTER_CHILD1_ID / f"{LINTER_CHILD1_ID}.md").exists()
 
         # Grandchild should still be under child (preserved during move)
         assert (
-            bee_dir / TICKET_ID_LINTER_CHILD1 / TICKET_ID_LINTER_CHILD_SUBTASK / f"{TICKET_ID_LINTER_CHILD_SUBTASK}.md"
+            bee_dir / LINTER_CHILD1_ID / LINTER_GRANDCHILD_ID / f"{LINTER_GRANDCHILD_ID}.md"
         ).exists()
 
 
@@ -399,8 +399,8 @@ class TestEnforceDirectoryStructureEdgeCases:
         )
 
         # Create child without parent existing
-        write_ticket_file(hive_path, TICKET_ID_LINTER_CHILD1, title="Orphan Task", type="t1", parent="b.MISSING")
-        _child_dir = hive_path / TICKET_ID_LINTER_CHILD1
+        write_ticket_file(hive_path, LINTER_CHILD1_ID, title="Orphan Task", type="t1", parent="b.abc")
+        _child_dir = hive_path / LINTER_CHILD1_ID
 
         linter = Linter(str(hive_path), hive_name="test_hive")
         with repo_root_context(repo_root):
@@ -408,7 +408,7 @@ class TestEnforceDirectoryStructureEdgeCases:
 
         # Should not crash, should skip enforcement
         move_fixes = [
-            f for f in report.fixes if f.fix_type == "move_directory" and f.ticket_id == TICKET_ID_LINTER_CHILD1
+            f for f in report.fixes if f.fix_type == "move_directory" and f.ticket_id == LINTER_CHILD1_ID
         ]
         assert len(move_fixes) == 0
 

@@ -191,6 +191,17 @@ TICKET_ID_LINTER_TIER1 = "t1.t1a.bc"  # Tier 1 task (period-separated: 3+2 chars
 TICKET_ID_LINTER_TIER2 = "t1.t2a.bc"  # Tier 2 task (invalid hierarchy) (period-separated: 3+2 chars)
 TICKET_ID_LINTER_TIER3 = "t1.t3a.bc"  # Tier 3 task (invalid hierarchy) (period-separated: 3+2 chars)
 
+# ID-consistent hierarchies for linter relationship and directory fixtures under b.abc.
+LINTER_TASK_ID = "t1.abc.ab"
+LINTER_SUBTASK_ID = "t2.abc.ab.cd"
+LINTER_CHILD1_ID = "t1.abc.bc"
+LINTER_CHILD2_ID = "t1.abc.de"
+LINTER_CHILD3_ID = "t1.abc.fg"
+LINTER_GRANDCHILD_ID = "t2.abc.bc.cd"
+LINTER_TIER1_ID = "t1.abc.ta"
+LINTER_TIER2_ID = "t2.abc.ta.tb"
+LINTER_TIER3_ID = "t3.abc.ta.tb.tc"
+
 # Dangling reference detection testing (IDs that must never exist in any test hive)
 DANGLING_BEE_ID = "b.zzz"   # Non-existent bee ID for dangling detection tests
 
@@ -398,7 +409,7 @@ TICKET_ID_MOVE_BEE_2 = "b.mv2"  # Child-ticket move-bee test ticket
 # Corruption Handling Test IDs
 # ============================================================================
 TICKET_ID_CORRUPT_BEE = "b.zx9"    # Valid bee ID for corruption handling tests
-TICKET_ID_CORRUPT_TASK = "t1.ab3.ca"  # Valid t1 ID for corruption handling tests (period-separated: 3+2 chars)
+TICKET_ID_CORRUPT_TASK = "t1.zx9.ca"  # Child of TICKET_ID_CORRUPT_BEE for missing-backlink corruption tests
 
 # ============================================================================
 # Batch Update Tag Constants

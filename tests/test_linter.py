@@ -14,30 +14,31 @@ import pytest
 
 from src.linter import Linter, TicketScanner
 from src.linter_report import LinterReport, ValidationError
+from src.reader import read_ticket
 from src.repo_context import repo_root_context
 from tests.conftest import write_multi_scope_config
-from tests.helpers import make_ticket, write_ticket_file
+from tests.helpers import make_ticket, tree_snapshot, write_ticket_file
 from tests.test_constants import (
     DANGLING_BEE_ID,
     GUID_EXAMPLE_T1,
     HIVE_BACKEND,
     INVALID_PRIORITY_FRONTMATTER,
+    LINTER_CHILD1_ID,
+    LINTER_CHILD2_ID,
+    LINTER_CHILD3_ID,
+    LINTER_GRANDCHILD_ID,
+    LINTER_SUBTASK_ID,
+    LINTER_TASK_ID,
+    LINTER_TIER1_ID,
+    LINTER_TIER2_ID,
+    LINTER_TIER3_ID,
     SCOPE_PATTERN_EXACT_CHILD,
     SCOPE_PATTERN_WILDCARD_PARENT,
     TICKET_ID_ABC,
-    TICKET_ID_LINTER_CHILD1,
-    TICKET_ID_LINTER_CHILD2,
-    TICKET_ID_LINTER_CHILD3,
-    TICKET_ID_LINTER_CHILD_SUBTASK,
     TICKET_ID_LINTER_DEP_A,
     TICKET_ID_LINTER_DEP_B,
     TICKET_ID_LINTER_DUP,
     TICKET_ID_LINTER_PARENT_TASK,
-    TICKET_ID_LINTER_SUBTASK_MAIN,
-    TICKET_ID_LINTER_TASK_MAIN,
-    TICKET_ID_LINTER_TIER1,
-    TICKET_ID_LINTER_TIER2,
-    TICKET_ID_LINTER_TIER3,
     TICKET_ID_LINTER_VALID,
     TICKET_ID_NONEXISTENT,
     TICKET_ID_T1,
@@ -91,6 +92,13 @@ def _make_subdirs(tmp_path, *names):
     return dirs
 
 
+def _write_task_with_ancestry(root, ticket_id, **fields):
+    """Write a t1 and its ID-encoded bee, with a backlink, into a fresh lineage."""
+    parent_id = f"b.{ticket_id.split('.')[1]}"
+    write_ticket_file(root, parent_id, children=[ticket_id])
+    return write_ticket_file(root / parent_id, ticket_id, type="t1", parent=parent_id, **fields)
+
+
 class TestTicketScanner:
     """Tests for TicketScanner class."""
 
@@ -115,26 +123,26 @@ class TestTicketScanner:
         write_ticket_file(tmp_path, TICKET_ID_ABC, title="Test Epic", type="bee", body="Epic description.")
         write_ticket_file(
             tmp_path / TICKET_ID_ABC,
-            TICKET_ID_LINTER_TASK_MAIN,
+            LINTER_TASK_ID,
             title="Test Task",
             type="t1",
             parent=TICKET_ID_ABC,
             body="Task description.",
         )
         write_ticket_file(
-            tmp_path / TICKET_ID_ABC / TICKET_ID_LINTER_TASK_MAIN,
-            TICKET_ID_LINTER_SUBTASK_MAIN,
+            tmp_path / TICKET_ID_ABC / LINTER_TASK_ID,
+            LINTER_SUBTASK_ID,
             title="Test Subtask",
             type="t2",
-            parent=TICKET_ID_LINTER_TASK_MAIN,
+            parent=LINTER_TASK_ID,
             body="Subtask description.",
         )
 
         tickets = list(TicketScanner(str(tmp_path)).scan_all())
         assert len(tickets) == 3
         assert any(t.id == TICKET_ID_ABC and t.type == "bee" for t in tickets)
-        assert any(t.id == TICKET_ID_LINTER_TASK_MAIN and t.type == "t1" for t in tickets)
-        assert any(t.id == TICKET_ID_LINTER_SUBTASK_MAIN and t.type == "t2" for t in tickets)
+        assert any(t.id == LINTER_TASK_ID and t.type == "t1" for t in tickets)
+        assert any(t.id == LINTER_SUBTASK_ID and t.type == "t2" for t in tickets)
 
     def test_scan_all_excludes_evicted_directory(self, tmp_path):
         """Scanner should not yield tickets inside evicted/ subdirectory."""
@@ -411,7 +419,7 @@ class TestBidirectionalValidation:
         write_ticket_file(tmp_path, TICKET_ID_ABC, title="Parent Epic", children=[], body="Parent.")
         write_ticket_file(
             tmp_path / TICKET_ID_ABC,
-            TICKET_ID_LINTER_TASK_MAIN,
+            LINTER_TASK_ID,
             title="Child Task",
             type="t1",
             parent=TICKET_ID_ABC,
@@ -424,12 +432,12 @@ class TestBidirectionalValidation:
         assert "does not list" in errors[0].message
 
     def test_asymmetric_policy_parent_lists_child_without_backlink_no_error(self, tmp_path):
-        """Parent lists child but child missing parent field → NO error (asymmetric policy)."""
+        """A missing parent does not trigger an orphaned_parent backlink error (asymmetric policy)."""
         write_ticket_file(
-            tmp_path, TICKET_ID_ABC, title="Parent Epic", children=[TICKET_ID_LINTER_TASK_MAIN], body="Parent."
+            tmp_path, TICKET_ID_ABC, title="Parent Epic", children=[LINTER_TASK_ID], body="Parent."
         )
         write_ticket_file(
-            tmp_path / TICKET_ID_ABC, TICKET_ID_LINTER_TASK_MAIN, title="Child Task", type="t1", body="Child."
+            tmp_path / TICKET_ID_ABC, LINTER_TASK_ID, title="Child Task", type="t1", body="Child."
         )
 
         report = Linter(str(tmp_path)).run()
@@ -443,23 +451,23 @@ class TestBidirectionalValidation:
             tmp_path,
             TICKET_ID_ABC,
             title="Parent",
-            children=[TICKET_ID_LINTER_CHILD1, TICKET_ID_LINTER_CHILD2, TICKET_ID_LINTER_CHILD3],
+            children=[LINTER_CHILD1_ID, LINTER_CHILD2_ID, LINTER_CHILD3_ID],
             body="Parent.",
         )
         write_ticket_file(
             tmp_path / TICKET_ID_ABC,
-            TICKET_ID_LINTER_CHILD1,
+            LINTER_CHILD1_ID,
             title="Child 1",
             type="t1",
             parent=TICKET_ID_ABC,
             body="Child 1.",
         )
         write_ticket_file(
-            tmp_path / TICKET_ID_ABC, TICKET_ID_LINTER_CHILD2, title="Child 2", type="t1", body="Child 2."
+            tmp_path / TICKET_ID_ABC, LINTER_CHILD2_ID, title="Child 2", type="t1", body="Child 2."
         )  # Missing parent
         write_ticket_file(
             tmp_path / TICKET_ID_ABC,
-            TICKET_ID_LINTER_CHILD3,
+            LINTER_CHILD3_ID,
             title="Child 3",
             type="t1",
             parent=TICKET_ID_ABC,
@@ -480,15 +488,15 @@ class TestBidirectionalValidation:
     )
     def test_orphaned_dependencies(self, tmp_path, error_type, upstream_down_deps, downstream_up_deps):
         """Should detect orphaned dependencies in both directions."""
-        up_kwargs = {"title": "Upstream", "type": "t1", "body": "Up."}
+        up_kwargs = {"title": "Upstream", "body": "Up."}
         if upstream_down_deps:
             up_kwargs["down_dependencies"] = upstream_down_deps
-        write_ticket_file(tmp_path, TICKET_ID_LINTER_DEP_A, **up_kwargs)
+        _write_task_with_ancestry(tmp_path, TICKET_ID_LINTER_DEP_A, **up_kwargs)
 
-        down_kwargs = {"title": "Downstream", "type": "t1", "body": "Down."}
+        down_kwargs = {"title": "Downstream", "body": "Down."}
         if downstream_up_deps:
             down_kwargs["up_dependencies"] = downstream_up_deps
-        write_ticket_file(tmp_path, TICKET_ID_LINTER_DEP_B, **down_kwargs)
+        _write_task_with_ancestry(tmp_path, TICKET_ID_LINTER_DEP_B, **down_kwargs)
 
         report = Linter(str(tmp_path)).run()
         errors = report.get_errors(error_type=error_type)
@@ -505,17 +513,18 @@ class TestBidirectionalValidation:
     )
     def test_validate_parent_field(self, tmp_path, parent_id, expected_error):
         """validate_parent_field should check parent ID format and existence."""
+        child_id = f"t1.{parent_id[2:]}.ab" if parent_id == TICKET_ID_NONEXISTENT else LINTER_TASK_ID
         # Create parent bee if testing valid case (with bidirectional relationship)
         if parent_id == TICKET_ID_ABC:
             write_ticket_file(
-                tmp_path, TICKET_ID_ABC, title="Valid Parent", children=[TICKET_ID_LINTER_TASK_MAIN], body="Parent."
+                tmp_path, TICKET_ID_ABC, title="Valid Parent", children=[LINTER_TASK_ID], body="Parent."
             )
 
         # Create child in appropriate location to avoid directory moves
         child_dir = tmp_path / parent_id if parent_id == TICKET_ID_ABC else tmp_path
         write_ticket_file(
             child_dir,
-            TICKET_ID_LINTER_TASK_MAIN,
+            child_id,
             title="Child Task",
             type="t1",
             parent=parent_id,
@@ -525,7 +534,7 @@ class TestBidirectionalValidation:
         report = Linter(str(tmp_path)).run()
 
         if expected_error:
-            errors = report.get_errors(error_type=expected_error, ticket_id=TICKET_ID_LINTER_TASK_MAIN)
+            errors = report.get_errors(error_type=expected_error, ticket_id=child_id)
             assert len(errors) >= 1
             if expected_error == "invalid_parent_id":
                 assert any("invalid parent ID format" in e.message for e in errors)
@@ -533,8 +542,8 @@ class TestBidirectionalValidation:
                 assert any("non-existent parent" in e.message or "does not list" in e.message for e in errors)
         else:
             # Valid parent - no errors (both parent exists AND bidirectional relationship is valid)
-            parent_errors = report.get_errors(error_type="invalid_parent_id", ticket_id=TICKET_ID_LINTER_TASK_MAIN)
-            orphaned_errors = report.get_errors(error_type="orphaned_ticket", ticket_id=TICKET_ID_LINTER_TASK_MAIN)
+            parent_errors = report.get_errors(error_type="invalid_parent_id", ticket_id=child_id)
+            orphaned_errors = report.get_errors(error_type="orphaned_ticket", ticket_id=child_id)
             assert len(parent_errors) == 0
             assert len(orphaned_errors) == 0
 
@@ -555,9 +564,9 @@ class TestBidirectionalValidation:
         [
             pytest.param("INVALID-ID", "t1", "invalid_child_id", id="invalid_child_id_format"),
             pytest.param(
-                TICKET_ID_LINTER_SUBTASK_MAIN, "t2", "invalid_child_type", id="invalid_child_type_bee_expects_t1"
+                LINTER_SUBTASK_ID, "t2", "invalid_child_type", id="invalid_child_type_bee_expects_t1"
             ),
-            pytest.param(TICKET_ID_LINTER_TASK_MAIN, "t1", None, id="valid_child_type"),
+            pytest.param(LINTER_TASK_ID, "t1", None, id="valid_child_type"),
         ],
     )
     def test_validate_children_field(self, tmp_path, child_id, child_type, expected_error):
@@ -567,7 +576,7 @@ class TestBidirectionalValidation:
             write_ticket_file(tmp_path, TICKET_ID_ABC, title="Parent Bee", children=[child_id], body="Parent.")
 
             # Create child if valid ID
-            if child_id == TICKET_ID_LINTER_TASK_MAIN or child_id == TICKET_ID_LINTER_SUBTASK_MAIN:
+            if child_id == LINTER_TASK_ID or child_id == LINTER_SUBTASK_ID:
                 write_ticket_file(
                     tmp_path / TICKET_ID_ABC,
                     child_id,
@@ -596,7 +605,7 @@ class TestBidirectionalValidation:
                 child_id_errors = report.get_errors(error_type="invalid_child_id", ticket_id=TICKET_ID_ABC)
                 child_type_errors = report.get_errors(error_type="invalid_child_type", ticket_id=TICKET_ID_ABC)
                 tier_parent_errors = report.get_errors(
-                    error_type="invalid_tier_parent", ticket_id=TICKET_ID_LINTER_TASK_MAIN
+                    error_type="invalid_tier_parent", ticket_id=LINTER_TASK_ID
                 )
                 assert len(child_id_errors) == 0
                 assert len(child_type_errors) == 0
@@ -626,14 +635,13 @@ class TestBidirectionalValidation:
         """validate_up_dependencies_field should check ID format."""
         # Create upstream ticket (if valid ID)
         if dependency_id == TICKET_ID_LINTER_DEP_B:
-            write_ticket_file(tmp_path, TICKET_ID_LINTER_DEP_B, title="Upstream", type="t1", body="Up.")
+            _write_task_with_ancestry(tmp_path, TICKET_ID_LINTER_DEP_B, title="Upstream", body="Up.")
 
         # Create downstream ticket with up_dependency
-        write_ticket_file(
+        _write_task_with_ancestry(
             tmp_path,
             TICKET_ID_LINTER_DEP_A,
             title="Downstream",
-            type="t1",
             up_dependencies=[dependency_id],
             body="Down.",
         )
@@ -660,11 +668,11 @@ class TestBidirectionalValidation:
         """validate_down_dependencies_field should check ID format."""
         # Create downstream ticket (if valid ID)
         if dependency_id == TICKET_ID_LINTER_DEP_A:
-            write_ticket_file(tmp_path, TICKET_ID_LINTER_DEP_A, title="Downstream", type="t1", body="Down.")
+            _write_task_with_ancestry(tmp_path, TICKET_ID_LINTER_DEP_A, title="Downstream", body="Down.")
 
         # Create upstream ticket with down_dependency
-        write_ticket_file(
-            tmp_path, TICKET_ID_LINTER_DEP_B, title="Upstream", type="t1", down_dependencies=[dependency_id], body="Up."
+        _write_task_with_ancestry(
+            tmp_path, TICKET_ID_LINTER_DEP_B, title="Upstream", down_dependencies=[dependency_id], body="Up."
         )
 
         report = Linter(str(tmp_path)).run()
@@ -681,11 +689,12 @@ class TestBidirectionalValidation:
     def test_validate_up_dependencies_cross_type(self, tmp_path):
         """Bee with up_dependency pointing to t1 ticket → cross_type_dependency error."""
         # Create t1 ticket (upstream)
-        write_ticket_file(tmp_path, TICKET_ID_LINTER_TASK_MAIN, title="Upstream T1", type="t1", body="T1 task.")
+        _write_task_with_ancestry(tmp_path, LINTER_TASK_ID, title="Upstream T1", body="T1 task.")
 
         # Create bee ticket with up_dependency pointing to t1 (type mismatch)
         write_ticket_file(
-            tmp_path, TICKET_ID_ABC, title="Bee", up_dependencies=[TICKET_ID_LINTER_TASK_MAIN], body="Bee."
+            tmp_path, TICKET_ID_ABC, title="Bee", children=[LINTER_TASK_ID],
+            up_dependencies=[LINTER_TASK_ID], body="Bee."
         )
 
         report = Linter(str(tmp_path)).run()
@@ -693,18 +702,19 @@ class TestBidirectionalValidation:
         errors = report.get_errors(error_type="cross_type_dependency", ticket_id=TICKET_ID_ABC)
         assert len(errors) == 1
         assert "types must match" in errors[0].message
-        assert TICKET_ID_LINTER_TASK_MAIN in errors[0].message
+        assert LINTER_TASK_ID in errors[0].message
         assert "type bee" in errors[0].message
         assert "type t1" in errors[0].message
 
     def test_validate_down_dependencies_cross_type(self, tmp_path):
         """Bee with down_dependency pointing to t1 ticket → cross_type_dependency error."""
         # Create t1 ticket (downstream)
-        write_ticket_file(tmp_path, TICKET_ID_LINTER_TASK_MAIN, title="Downstream T1", type="t1", body="T1 task.")
+        _write_task_with_ancestry(tmp_path, LINTER_TASK_ID, title="Downstream T1", body="T1 task.")
 
         # Create bee ticket with down_dependency pointing to t1 (type mismatch)
         write_ticket_file(
-            tmp_path, TICKET_ID_ABC, title="Bee", down_dependencies=[TICKET_ID_LINTER_TASK_MAIN], body="Bee."
+            tmp_path, TICKET_ID_ABC, title="Bee", children=[LINTER_TASK_ID],
+            down_dependencies=[LINTER_TASK_ID], body="Bee."
         )
 
         report = Linter(str(tmp_path)).run()
@@ -712,7 +722,7 @@ class TestBidirectionalValidation:
         errors = report.get_errors(error_type="cross_type_dependency", ticket_id=TICKET_ID_ABC)
         assert len(errors) == 1
         assert "types must match" in errors[0].message
-        assert TICKET_ID_LINTER_TASK_MAIN in errors[0].message
+        assert LINTER_TASK_ID in errors[0].message
         assert "type bee" in errors[0].message
         assert "type t1" in errors[0].message
 
@@ -752,13 +762,13 @@ class TestBidirectionalValidation:
         """Verify asymmetric policy: child→parent enforced, parent→child NOT enforced."""
         parent_kwargs = {"title": "Parent", "body": "Parent."}
         if parent_lists_child:
-            parent_kwargs["children"] = [TICKET_ID_LINTER_TASK_MAIN]
+            parent_kwargs["children"] = [LINTER_TASK_ID]
         write_ticket_file(tmp_path, TICKET_ID_ABC, **parent_kwargs)
 
         child_kwargs = {"title": "Child", "type": "t1", "body": "Child."}
         if child_lists_parent:
             child_kwargs["parent"] = TICKET_ID_ABC
-        write_ticket_file(tmp_path / TICKET_ID_ABC, TICKET_ID_LINTER_TASK_MAIN, **child_kwargs)
+        write_ticket_file(tmp_path / TICKET_ID_ABC, LINTER_TASK_ID, **child_kwargs)
 
         report = Linter(str(tmp_path)).run()
 
@@ -767,7 +777,7 @@ class TestBidirectionalValidation:
             assert len(errors) == 1
             assert "does not list" in errors[0].message
         else:
-            # No errors expected
+            # No backlink errors expected; a missing parent can still have an ID-consistency error.
             orphaned_errors = report.get_errors(error_type="orphaned_ticket")
             orphaned_parent_errors = report.get_errors(error_type="orphaned_parent")
             assert len(orphaned_errors) == 0
@@ -775,8 +785,8 @@ class TestBidirectionalValidation:
 
     def test_edge_case_self_reference(self, tmp_path):
         """Self-referencing ticket has no errors under asymmetric policy."""
-        write_ticket_file(
-            tmp_path, TICKET_ID_LINTER_DEP_A, title="Self Reference", type="t1", children=[TICKET_ID_LINTER_DEP_A]
+        _write_task_with_ancestry(
+            tmp_path, TICKET_ID_LINTER_DEP_A, title="Self Reference", children=[TICKET_ID_LINTER_DEP_A]
         )
 
         report = Linter(str(tmp_path)).run()
@@ -810,8 +820,8 @@ class TestTierHierarchyValidation:
             pytest.param(
                 {"t1": {}},
                 [
-                    (TICKET_ID_ABC, {"title": "Bee", "children": [TICKET_ID_LINTER_TIER1]}),
-                    (TICKET_ID_LINTER_TIER1, {"title": "T1", "type": "t1", "parent": TICKET_ID_ABC}),
+                    (TICKET_ID_ABC, {"title": "Bee", "children": [LINTER_TIER1_ID]}),
+                    (LINTER_TIER1_ID, {"title": "T1", "type": "t1", "parent": TICKET_ID_ABC}),
                 ],
                 0,
                 id="valid_two_tier",
@@ -819,12 +829,12 @@ class TestTierHierarchyValidation:
             pytest.param(
                 {"t1": {}, "t2": {}},
                 [
-                    (TICKET_ID_ABC, {"title": "Bee", "children": [TICKET_ID_LINTER_TIER1]}),
+                    (TICKET_ID_ABC, {"title": "Bee", "children": [LINTER_TIER1_ID]}),
                     (
-                        TICKET_ID_LINTER_TIER1,
-                        {"title": "T1", "type": "t1", "parent": TICKET_ID_ABC, "children": [TICKET_ID_LINTER_TIER2]},
+                        LINTER_TIER1_ID,
+                        {"title": "T1", "type": "t1", "parent": TICKET_ID_ABC, "children": [LINTER_TIER2_ID]},
                     ),
-                    (TICKET_ID_LINTER_TIER2, {"title": "T2", "type": "t2", "parent": TICKET_ID_LINTER_TIER1}),
+                    (LINTER_TIER2_ID, {"title": "T2", "type": "t2", "parent": LINTER_TIER1_ID}),
                 ],
                 0,
                 id="valid_three_tier",
@@ -832,8 +842,8 @@ class TestTierHierarchyValidation:
             pytest.param(
                 {"t1": {}, "t2": {}},
                 [
-                    (TICKET_ID_LINTER_TIER2, {"title": "T2", "type": "t2", "children": [TICKET_ID_LINTER_TIER1]}),
-                    (TICKET_ID_LINTER_TIER1, {"title": "T1", "type": "t1", "parent": TICKET_ID_LINTER_TIER2}),
+                    (LINTER_TIER2_ID, {"title": "T2", "type": "t2", "children": [LINTER_TIER1_ID]}),
+                    (LINTER_TIER1_ID, {"title": "T1", "type": "t1", "parent": LINTER_TIER2_ID}),
                 ],
                 1,
                 id="invalid_t2_parent_of_t1",
@@ -841,8 +851,8 @@ class TestTierHierarchyValidation:
             pytest.param(
                 {"t1": {}, "t2": {}},
                 [
-                    (TICKET_ID_ABC, {"title": "Bee", "children": [TICKET_ID_LINTER_TIER2]}),
-                    (TICKET_ID_LINTER_TIER2, {"title": "T2", "type": "t2", "parent": TICKET_ID_ABC}),
+                    (TICKET_ID_ABC, {"title": "Bee", "children": [LINTER_TIER2_ID]}),
+                    (LINTER_TIER2_ID, {"title": "T2", "type": "t2", "parent": TICKET_ID_ABC}),
                 ],
                 1,
                 id="invalid_t2_expects_t1_not_bee",
@@ -850,21 +860,21 @@ class TestTierHierarchyValidation:
             pytest.param(
                 {"t1": {}, "t2": {}, "t3": {}},
                 [
-                    (TICKET_ID_ABC, {"title": "Bee", "children": [TICKET_ID_LINTER_TIER1]}),
+                    (TICKET_ID_ABC, {"title": "Bee", "children": [LINTER_TIER1_ID]}),
                     (
-                        TICKET_ID_LINTER_TIER1,
-                        {"title": "T1", "type": "t1", "parent": TICKET_ID_ABC, "children": [TICKET_ID_LINTER_TIER2]},
+                        LINTER_TIER1_ID,
+                        {"title": "T1", "type": "t1", "parent": TICKET_ID_ABC, "children": [LINTER_TIER2_ID]},
                     ),
                     (
-                        TICKET_ID_LINTER_TIER2,
+                        LINTER_TIER2_ID,
                         {
                             "title": "T2",
                             "type": "t2",
-                            "parent": TICKET_ID_LINTER_TIER1,
-                            "children": [TICKET_ID_LINTER_TIER3],
+                            "parent": LINTER_TIER1_ID,
+                            "children": [LINTER_TIER3_ID],
                         },
                     ),
-                    (TICKET_ID_LINTER_TIER3, {"title": "T3", "type": "t3", "parent": TICKET_ID_LINTER_TIER2}),
+                    (LINTER_TIER3_ID, {"title": "T3", "type": "t3", "parent": LINTER_TIER2_ID}),
                 ],
                 0,
                 id="valid_four_tier",
@@ -962,9 +972,9 @@ class TestLinterReport:
         assert not report.is_corrupt()
 
         report.add_error(TICKET_ID_ABC, "id_format", "Error 1", severity="error")
-        report.add_error(TICKET_ID_LINTER_TASK_MAIN, "duplicate_id", "Error 2", severity="error")
+        report.add_error(LINTER_TASK_ID, "duplicate_id", "Error 2", severity="error")
         report.add_error(TICKET_ID_ABC, "missing_parent", "Error 3", severity="error")
-        report.add_error(TICKET_ID_LINTER_SUBTASK_MAIN, "minor", "Warning", severity="warning")
+        report.add_error(LINTER_SUBTASK_ID, "minor", "Warning", severity="warning")
 
         assert len(report.get_errors()) == 4
         assert report.is_corrupt()  # Has errors (not just warnings)
@@ -1001,7 +1011,7 @@ class TestLinterReport:
         """Should convert report to dict and valid JSON."""
         report = LinterReport()
         report.add_error(TICKET_ID_ABC, "id_format", "Error 1", severity="error")
-        report.add_error(TICKET_ID_LINTER_TASK_MAIN, "minor", "Warning 1", severity="warning")
+        report.add_error(LINTER_TASK_ID, "minor", "Warning 1", severity="warning")
 
         result = report.to_dict()
         assert result["is_corrupt"] is True
@@ -1015,8 +1025,8 @@ class TestLinterReport:
         """Should return summary statistics."""
         report = LinterReport()
         report.add_error(TICKET_ID_ABC, "id_format", "Error 1", severity="error")
-        report.add_error(TICKET_ID_LINTER_TASK_MAIN, "id_format", "Error 2", severity="error")
-        report.add_error(TICKET_ID_LINTER_SUBTASK_MAIN, "duplicate_id", "Error 3", severity="error")
+        report.add_error(LINTER_TASK_ID, "id_format", "Error 2", severity="error")
+        report.add_error(LINTER_SUBTASK_ID, "duplicate_id", "Error 3", severity="error")
         report.add_error(TICKET_ID_ABC, "minor", "Warning", severity="warning")
 
         summary = report.get_summary()
@@ -1033,7 +1043,7 @@ class TestLinterReport:
         # Report with errors
         report = LinterReport()
         report.add_error(TICKET_ID_ABC, "id_format", "Invalid format", severity="error")
-        report.add_error(TICKET_ID_LINTER_SUBTASK_MAIN, "duplicate_id", "Duplicate", severity="error")
+        report.add_error(LINTER_SUBTASK_ID, "duplicate_id", "Duplicate", severity="error")
         markdown = report.to_markdown()
         assert "CORRUPT" in markdown
         assert TICKET_ID_ABC in markdown
@@ -1073,10 +1083,10 @@ class TestLinterValidateHivePrefix:
 
         write_ticket_file(tickets_dir, TICKET_ID_ABC, title="Correct Prefix", type="bee", status="open")
         # Create hierarchical structure for test ticket
-        task_dir = tickets_dir / TICKET_ID_LINTER_TASK_MAIN
+        task_dir = tickets_dir / LINTER_TASK_ID
         task_dir.mkdir(parents=True, exist_ok=True)
-        (task_dir / f"{TICKET_ID_LINTER_TASK_MAIN}.md").write_text(f"""---
-id: {TICKET_ID_LINTER_TASK_MAIN}
+        (task_dir / f"{LINTER_TASK_ID}.md").write_text(f"""---
+id: {LINTER_TASK_ID}
 schema_version: '1.1'
 type: bee
 title: Wrong Prefix
@@ -1101,7 +1111,7 @@ class TestLinterAutoFixMode:
         write_ticket_file(tickets_dir, TICKET_ID_ABC, title="Parent Epic", type="bee", status="open", children=[])
         write_ticket_file(
             tickets_dir,
-            TICKET_ID_LINTER_TASK_MAIN,
+            LINTER_TASK_ID,
             title="Child Task",
             type="t1",
             status="open",
@@ -1118,16 +1128,15 @@ class TestLinterAutoFixMode:
         """Test that auto-fix mode tracks all fixes in report."""
         repo_root, tickets_dir, hive_name = hive_env
 
-        write_ticket_file(
+        _write_task_with_ancestry(
             tickets_dir,
-            TICKET_ID_ABC,
+            TICKET_ID_LINTER_DEP_A,
             title="Task A",
-            type="t1",
             status="open",
-            up_dependencies=[TICKET_ID_LINTER_TASK_MAIN],
+            up_dependencies=[TICKET_ID_LINTER_DEP_B],
         )
-        write_ticket_file(
-            tickets_dir, TICKET_ID_LINTER_TASK_MAIN, title="Task B", type="t1", status="open", down_dependencies=[]
+        _write_task_with_ancestry(
+            tickets_dir, TICKET_ID_LINTER_DEP_B, title="Task B", status="open", down_dependencies=[]
         )
 
         linter = Linter(tickets_dir=str(tickets_dir), hive_name=HIVE_BACKEND, auto_fix=True)
@@ -1156,13 +1165,13 @@ class TestDirectoryStructureEnforcement:
             TICKET_ID_ABC,
             title="Parent Bee",
             status="open",
-            children=[TICKET_ID_LINTER_CHILD1, TICKET_ID_LINTER_CHILD2],
+            children=[LINTER_CHILD1_ID, LINTER_CHILD2_ID],
         )
 
         # Create child1 in correct location (under TICKET_ID_ABC)
         write_ticket_file(
             tickets_dir / TICKET_ID_ABC,
-            TICKET_ID_LINTER_CHILD1,
+            LINTER_CHILD1_ID,
             title="Child 1",
             type="t1",
             status="open",
@@ -1171,12 +1180,12 @@ class TestDirectoryStructureEnforcement:
 
         # Create child2 in WRONG location (at hive root instead of under parent)
         write_ticket_file(
-            tickets_dir, TICKET_ID_LINTER_CHILD2, title="Child 2", type="t1", status="open", parent=TICKET_ID_ABC
+            tickets_dir, LINTER_CHILD2_ID, title="Child 2", type="t1", status="open", parent=TICKET_ID_ABC
         )
 
         # Verify initial state: child2 is at wrong location
-        wrong_location = tickets_dir / TICKET_ID_LINTER_CHILD2 / f"{TICKET_ID_LINTER_CHILD2}.md"
-        correct_location = tickets_dir / TICKET_ID_ABC / TICKET_ID_LINTER_CHILD2 / f"{TICKET_ID_LINTER_CHILD2}.md"
+        wrong_location = tickets_dir / LINTER_CHILD2_ID / f"{LINTER_CHILD2_ID}.md"
+        correct_location = tickets_dir / TICKET_ID_ABC / LINTER_CHILD2_ID / f"{LINTER_CHILD2_ID}.md"
         assert wrong_location.exists()
         assert not correct_location.exists()
 
@@ -1186,7 +1195,7 @@ class TestDirectoryStructureEnforcement:
 
         # Verify fix was applied
         move_fixes = [
-            f for f in report.fixes if f.fix_type == "move_directory" and f.ticket_id == TICKET_ID_LINTER_CHILD2
+            f for f in report.fixes if f.fix_type == "move_directory" and f.ticket_id == LINTER_CHILD2_ID
         ]
         assert len(move_fixes) == 1
         assert "under parent" in move_fixes[0].description.lower()
@@ -1201,11 +1210,11 @@ class TestDirectoryStructureEnforcement:
 
         # Create parent bee and child in correct location
         write_ticket_file(
-            tickets_dir, TICKET_ID_ABC, title="Parent Bee", status="open", children=[TICKET_ID_LINTER_CHILD1]
+            tickets_dir, TICKET_ID_ABC, title="Parent Bee", status="open", children=[LINTER_CHILD1_ID]
         )
         write_ticket_file(
             tickets_dir / TICKET_ID_ABC,
-            TICKET_ID_LINTER_CHILD1,
+            LINTER_CHILD1_ID,
             title="Child 1",
             type="t1",
             status="open",
@@ -1218,12 +1227,12 @@ class TestDirectoryStructureEnforcement:
 
         # Verify no move fixes applied for child1
         move_fixes = [
-            f for f in report.fixes if f.fix_type == "move_directory" and f.ticket_id == TICKET_ID_LINTER_CHILD1
+            f for f in report.fixes if f.fix_type == "move_directory" and f.ticket_id == LINTER_CHILD1_ID
         ]
         assert len(move_fixes) == 0
 
         # Verify no errors related to child1
-        child_errors = [e for e in report.errors if e.ticket_id == TICKET_ID_LINTER_CHILD1]
+        child_errors = [e for e in report.errors if e.ticket_id == LINTER_CHILD1_ID]
         assert len(child_errors) == 0
 
     def test_nested_subtree_moved_as_unit(self, hive_env):
@@ -1231,44 +1240,44 @@ class TestDirectoryStructureEnforcement:
         repo_root, tickets_dir, hive_name = hive_env
 
         # Create 3-level hierarchy: bee → child → grandchild
-        write_ticket_file(tickets_dir, TICKET_ID_ABC, title="Bee", status="open", children=[TICKET_ID_LINTER_CHILD1])
+        write_ticket_file(tickets_dir, TICKET_ID_ABC, title="Bee", status="open", children=[LINTER_CHILD1_ID])
 
         # Create child at WRONG location (hive root) with its own child
         write_ticket_file(
             tickets_dir,
-            TICKET_ID_LINTER_CHILD1,
+            LINTER_CHILD1_ID,
             title="Child",
             type="t1",
             status="open",
             parent=TICKET_ID_ABC,
-            children=[TICKET_ID_LINTER_CHILD_SUBTASK],
+            children=[LINTER_GRANDCHILD_ID],
         )
 
         # Create grandchild under misplaced child
         write_ticket_file(
-            tickets_dir / TICKET_ID_LINTER_CHILD1,
-            TICKET_ID_LINTER_CHILD_SUBTASK,
+            tickets_dir / LINTER_CHILD1_ID,
+            LINTER_GRANDCHILD_ID,
             title="Grandchild",
             type="t2",
             status="open",
-            parent=TICKET_ID_LINTER_CHILD1,
+            parent=LINTER_CHILD1_ID,
         )
 
         # Verify initial state
-        wrong_child_location = tickets_dir / TICKET_ID_LINTER_CHILD1 / f"{TICKET_ID_LINTER_CHILD1}.md"
+        wrong_child_location = tickets_dir / LINTER_CHILD1_ID / f"{LINTER_CHILD1_ID}.md"
         wrong_grandchild_location = (
             tickets_dir
-            / TICKET_ID_LINTER_CHILD1
-            / TICKET_ID_LINTER_CHILD_SUBTASK
-            / f"{TICKET_ID_LINTER_CHILD_SUBTASK}.md"
+            / LINTER_CHILD1_ID
+            / LINTER_GRANDCHILD_ID
+            / f"{LINTER_GRANDCHILD_ID}.md"
         )
-        correct_child_location = tickets_dir / TICKET_ID_ABC / TICKET_ID_LINTER_CHILD1 / f"{TICKET_ID_LINTER_CHILD1}.md"
+        correct_child_location = tickets_dir / TICKET_ID_ABC / LINTER_CHILD1_ID / f"{LINTER_CHILD1_ID}.md"
         correct_grandchild_location = (
             tickets_dir
             / TICKET_ID_ABC
-            / TICKET_ID_LINTER_CHILD1
-            / TICKET_ID_LINTER_CHILD_SUBTASK
-            / f"{TICKET_ID_LINTER_CHILD_SUBTASK}.md"
+            / LINTER_CHILD1_ID
+            / LINTER_GRANDCHILD_ID
+            / f"{LINTER_GRANDCHILD_ID}.md"
         )
 
         assert wrong_child_location.exists()
@@ -1287,7 +1296,7 @@ class TestDirectoryStructureEnforcement:
 
         # Verify only one move fix (for the parent directory)
         move_fixes = [
-            f for f in report.fixes if f.fix_type == "move_directory" and f.ticket_id == TICKET_ID_LINTER_CHILD1
+            f for f in report.fixes if f.fix_type == "move_directory" and f.ticket_id == LINTER_CHILD1_ID
         ]
         assert len(move_fixes) == 1
 
@@ -1343,18 +1352,18 @@ class TestDirectoryStructureEnforcement:
             TICKET_ID_ABC,
             title="Parent",
             status="open",
-            children=[TICKET_ID_LINTER_CHILD1, TICKET_ID_LINTER_CHILD2, TICKET_ID_LINTER_CHILD3],
+            children=[LINTER_CHILD1_ID, LINTER_CHILD2_ID, LINTER_CHILD3_ID],
         )
 
         # Create 3 children, all at WRONG locations
         write_ticket_file(
-            tickets_dir, TICKET_ID_LINTER_CHILD1, title="Child 1", type="t1", status="open", parent=TICKET_ID_ABC
+            tickets_dir, LINTER_CHILD1_ID, title="Child 1", type="t1", status="open", parent=TICKET_ID_ABC
         )
         write_ticket_file(
-            tickets_dir, TICKET_ID_LINTER_CHILD2, title="Child 2", type="t1", status="open", parent=TICKET_ID_ABC
+            tickets_dir, LINTER_CHILD2_ID, title="Child 2", type="t1", status="open", parent=TICKET_ID_ABC
         )
         write_ticket_file(
-            tickets_dir, TICKET_ID_LINTER_CHILD3, title="Child 3", type="t1", status="open", parent=TICKET_ID_ABC
+            tickets_dir, LINTER_CHILD3_ID, title="Child 3", type="t1", status="open", parent=TICKET_ID_ABC
         )
 
         # Run linter once
@@ -1364,12 +1373,12 @@ class TestDirectoryStructureEnforcement:
         # Verify all 3 children were moved
         move_fixes = [f for f in report.fixes if f.fix_type == "move_directory"]
         moved_tickets = {f.ticket_id for f in move_fixes}
-        assert TICKET_ID_LINTER_CHILD1 in moved_tickets
-        assert TICKET_ID_LINTER_CHILD2 in moved_tickets
-        assert TICKET_ID_LINTER_CHILD3 in moved_tickets
+        assert LINTER_CHILD1_ID in moved_tickets
+        assert LINTER_CHILD2_ID in moved_tickets
+        assert LINTER_CHILD3_ID in moved_tickets
 
         # Verify all are now in correct locations
-        for child_id in [TICKET_ID_LINTER_CHILD1, TICKET_ID_LINTER_CHILD2, TICKET_ID_LINTER_CHILD3]:
+        for child_id in [LINTER_CHILD1_ID, LINTER_CHILD2_ID, LINTER_CHILD3_ID]:
             correct_path = tickets_dir / TICKET_ID_ABC / child_id / f"{child_id}.md"
             assert correct_path.exists()
 
@@ -1392,7 +1401,7 @@ class TestBidirectionalRepairHierarchical:
         # Create child that correctly lists parent (child references parent but parent doesn't reference child)
         write_ticket_file(
             tickets_dir / TICKET_ID_ABC,
-            TICKET_ID_LINTER_CHILD1,
+            LINTER_CHILD1_ID,
             title="Child",
             type="t1",
             status="open",
@@ -1407,18 +1416,18 @@ class TestBidirectionalRepairHierarchical:
         add_child_fixes = [f for f in report.fixes if f.fix_type == "add_child"]
         assert len(add_child_fixes) == 1
         assert add_child_fixes[0].ticket_id == TICKET_ID_ABC
-        assert TICKET_ID_LINTER_CHILD1 in add_child_fixes[0].description
+        assert LINTER_CHILD1_ID in add_child_fixes[0].description
 
     def test_asymmetric_policy_parent_lists_child_no_auto_fix(self, hive_env):
         """Parent listing child without backlink → NO auto-fix (asymmetric policy)."""
         repo_root, tickets_dir, hive_name = hive_env
 
         # Create parent with child in children array
-        write_ticket_file(tickets_dir, TICKET_ID_ABC, title="Parent", status="open", children=[TICKET_ID_LINTER_CHILD1])
+        write_ticket_file(tickets_dir, TICKET_ID_ABC, title="Parent", status="open", children=[LINTER_CHILD1_ID])
 
         # Create child WITHOUT parent field (parent references child but child doesn't reference parent)
         write_ticket_file(
-            tickets_dir / TICKET_ID_ABC, TICKET_ID_LINTER_CHILD1, title="Child", type="t1", status="open"
+            tickets_dir / TICKET_ID_ABC, LINTER_CHILD1_ID, title="Child", type="t1", status="open"
         )
 
         # Run linter with auto-fix
@@ -1441,7 +1450,7 @@ class TestBidirectionalRepairHierarchical:
         write_ticket_file(tickets_dir, TICKET_ID_ABC, title="Parent Bee", status="open", children=[])
         write_ticket_file(
             tickets_dir / TICKET_ID_ABC,
-            TICKET_ID_LINTER_CHILD1,
+            LINTER_CHILD1_ID,
             title="Child 1",
             type="t1",
             status="open",
@@ -1449,19 +1458,19 @@ class TestBidirectionalRepairHierarchical:
         )
 
         # Create second parent-child pair: parent has child in array, child missing parent field (NOT auto-fixable)
-        write_ticket_file(
+        missing_parent_child = "t2.tsk.ab.cd"
+        second_parent = _write_task_with_ancestry(
             tickets_dir,
             TICKET_ID_LINTER_PARENT_TASK,
             title="Parent Task",
-            type="t1",
             status="open",
-            children=[TICKET_ID_LINTER_CHILD2],
+            children=[missing_parent_child],
         )
         write_ticket_file(
-            tickets_dir / TICKET_ID_LINTER_PARENT_TASK,
-            TICKET_ID_LINTER_CHILD2,
+            second_parent.parent,
+            missing_parent_child,
             title="Child 2",
-            type="t1",
+            type="t2",
             status="open",
         )
 
@@ -1484,14 +1493,13 @@ class TestBidirectionalRepairHierarchical:
         repo_root, tickets_dir, hive_name = hive_env
 
         # Create two tasks: downstream has up_dep, upstream missing down_dep
-        write_ticket_file(
-            tickets_dir, TICKET_ID_LINTER_DEP_A, title="Upstream", type="t1", status="open", down_dependencies=[]
+        _write_task_with_ancestry(
+            tickets_dir, TICKET_ID_LINTER_DEP_A, title="Upstream", status="open", down_dependencies=[]
         )
-        write_ticket_file(
+        _write_task_with_ancestry(
             tickets_dir,
             TICKET_ID_LINTER_DEP_B,
             title="Downstream",
-            type="t1",
             status="open",
             up_dependencies=[TICKET_ID_LINTER_DEP_A],
         )
@@ -1511,16 +1519,15 @@ class TestBidirectionalRepairHierarchical:
         repo_root, tickets_dir, hive_name = hive_env
 
         # Create two tasks: upstream has down_dep, downstream missing up_dep
-        write_ticket_file(
+        _write_task_with_ancestry(
             tickets_dir,
             TICKET_ID_LINTER_DEP_A,
             title="Upstream",
-            type="t1",
             status="open",
             down_dependencies=[TICKET_ID_LINTER_DEP_B],
         )
-        write_ticket_file(
-            tickets_dir, TICKET_ID_LINTER_DEP_B, title="Downstream", type="t1", status="open", up_dependencies=[]
+        _write_task_with_ancestry(
+            tickets_dir, TICKET_ID_LINTER_DEP_B, title="Downstream", status="open", up_dependencies=[]
         )
 
         # Run linter with auto-fix
@@ -1585,7 +1592,7 @@ class TestReferenceMaterialsFieldValidation:
         """t1 ticket without reference_materials field has no validation error (only bees require it)."""
         repo_root, tickets_dir, hive_name = hive_env
 
-        write_ticket_file(tickets_dir, TICKET_ID_LINTER_TASK_MAIN, title="Task Without Reference Materials", type="t1")
+        _write_task_with_ancestry(tickets_dir, LINTER_TASK_ID, title="Task Without Reference Materials")
 
         report = Linter(str(tickets_dir), hive_name=hive_name).run()
         errors = report.get_errors(error_type="missing_reference_materials_field")
@@ -1627,23 +1634,25 @@ class TestSanitizeHiveIntegration:
         repo_root, tickets_dir, hive_name = hive_env
 
         # Error condition 1: Misplaced child directory (at hive root instead of under parent)
-        write_ticket_file(tickets_dir, TICKET_ID_ABC, title="Parent", status="open", children=[TICKET_ID_LINTER_CHILD1])
+        write_ticket_file(tickets_dir, TICKET_ID_ABC, title="Parent", status="open", children=[LINTER_CHILD1_ID])
         write_ticket_file(
-            tickets_dir, TICKET_ID_LINTER_CHILD1, title="Child", type="t1", status="open", parent=TICKET_ID_ABC
+            tickets_dir, LINTER_CHILD1_ID, title="Child", type="t1", status="open", parent=TICKET_ID_ABC
         )
+        wrong_child_location = tickets_dir / LINTER_CHILD1_ID / f"{LINTER_CHILD1_ID}.md"
+        assert wrong_child_location.is_file()
 
         # Error condition 2: Orphaned dependency (missing backlink)
-        write_ticket_file(
-            tickets_dir, TICKET_ID_LINTER_DEP_A, title="Upstream", type="t1", status="open", down_dependencies=[]
+        upstream_path = _write_task_with_ancestry(
+            tickets_dir, TICKET_ID_LINTER_DEP_A, title="Upstream", status="open", down_dependencies=[]
         )
-        write_ticket_file(
+        _write_task_with_ancestry(
             tickets_dir,
             TICKET_ID_LINTER_DEP_B,
             title="Downstream",
-            type="t1",
             status="open",
             up_dependencies=[TICKET_ID_LINTER_DEP_A],
         )
+        assert read_ticket(TICKET_ID_LINTER_DEP_A, file_path=upstream_path).down_dependencies == []
 
         # Run sanitize_hive
         result = await _sanitize_hive(hive_name)
@@ -1658,9 +1667,12 @@ class TestSanitizeHiveIntegration:
         assert "move_directory" in fix_types
         assert "add_down_dependency" in fix_types
 
-        # Verify directory was moved (this fix actually works since it's not using write_ticket_file)
-        correct_child_location = tickets_dir / TICKET_ID_ABC / TICKET_ID_LINTER_CHILD1 / f"{TICKET_ID_LINTER_CHILD1}.md"
+        # Verify the directory move and dependency backlink were persisted.
+        correct_child_location = tickets_dir / TICKET_ID_ABC / LINTER_CHILD1_ID / f"{LINTER_CHILD1_ID}.md"
         assert correct_child_location.exists()
+        assert not wrong_child_location.exists()
+        upstream = read_ticket(TICKET_ID_LINTER_DEP_A, file_path=upstream_path)
+        assert upstream.down_dependencies == [TICKET_ID_LINTER_DEP_B]
 
     @pytest.mark.asyncio
     async def test_sanitize_hive_no_errors_no_fixes(self, hive_env):
@@ -1670,10 +1682,10 @@ class TestSanitizeHiveIntegration:
         repo_root, tickets_dir, hive_name = hive_env
 
         # Create properly structured tickets
-        write_ticket_file(tickets_dir, TICKET_ID_ABC, title="Parent", status="open", children=[TICKET_ID_LINTER_CHILD1])
+        write_ticket_file(tickets_dir, TICKET_ID_ABC, title="Parent", status="open", children=[LINTER_CHILD1_ID])
         write_ticket_file(
             tickets_dir / TICKET_ID_ABC,
-            TICKET_ID_LINTER_CHILD1,
+            LINTER_CHILD1_ID,
             title="Child",
             type="t1",
             status="open",
@@ -1770,9 +1782,9 @@ class TestPerHiveLinterValidation:
         write_ticket_file(hive_paths["hive1"] / "b.abc", "t2.xyz.ab.cd", title="Invalid T2", type="t2", parent="b.abc")
 
         write_ticket_file(hive_paths["hive2"], "b.def", title="Hive2 Bee")
-        write_ticket_file(hive_paths["hive2"] / "b.def", "t1.ghi.ab", title="Valid T1", type="t1", parent="b.def")
+        write_ticket_file(hive_paths["hive2"] / "b.def", "t1.def.ab", title="Valid T1", type="t1", parent="b.def")
         write_ticket_file(
-            hive_paths["hive2"] / "b.def" / "t1.ghi.ab", "t2.jkm.ab.cd", title="Valid T2", type="t2", parent="t1.ghi.ab"
+            hive_paths["hive2"] / "b.def" / "t1.def.ab", "t2.def.ab.cd", title="Valid T2", type="t2", parent="t1.def.ab"
         )
 
         # Mock load_bees_config to return our custom config
@@ -1812,27 +1824,27 @@ class TestPerHiveLinterValidation:
         )
 
         # hive1: Create t1 with t1 parent (invalid - t1 should have bee parent)
-        write_ticket_file(hive_paths["hive1"], "b.abc", title="Hive1 Bee", children=["t1.xyz.ab"])
+        write_ticket_file(hive_paths["hive1"], "b.abc", title="Hive1 Bee", children=["t1.abc.ab"])
         write_ticket_file(
             hive_paths["hive1"] / "b.abc",
-            "t1.xyz.ab",
+            "t1.abc.ab",
             title="T1 Parent",
             type="t1",
             parent="b.abc",
             children=["t1.def.ab"],
         )
-        # Invalid: t1.def.ab has t1.xyz.ab as parent (should be bee)
+        # Invalid: t1.def.ab has t1.abc.ab as parent (should be bee)
         write_ticket_file(
-            hive_paths["hive1"] / "b.abc" / "t1.xyz.ab", "t1.def.ab", title="T1 Child", type="t1", parent="t1.xyz.ab"
+            hive_paths["hive1"] / "b.abc" / "t1.abc.ab", "t1.def.ab", title="T1 Child", type="t1", parent="t1.abc.ab"
         )
 
         # hive2: Create valid hierarchy (bee -> t1 -> t2)
-        write_ticket_file(hive_paths["hive2"], "b.ghi", title="Hive2 Bee", children=["t1.jkm.ab"])
+        write_ticket_file(hive_paths["hive2"], "b.ghi", title="Hive2 Bee", children=["t1.ghi.ab"])
         write_ticket_file(
-            hive_paths["hive2"] / "b.ghi", "t1.jkm.ab", title="T1", type="t1", parent="b.ghi", children=["t2.mno.ab.cd"]
+            hive_paths["hive2"] / "b.ghi", "t1.ghi.ab", title="T1", type="t1", parent="b.ghi", children=["t2.ghi.ab.cd"]
         )
         write_ticket_file(
-            hive_paths["hive2"] / "b.ghi" / "t1.jkm.ab", "t2.mno.ab.cd", title="T2", type="t2", parent="t1.jkm.ab"
+            hive_paths["hive2"] / "b.ghi" / "t1.ghi.ab", "t2.ghi.ab.cd", title="T2", type="t2", parent="t1.ghi.ab"
         )
 
         # Mock load_bees_config to return our custom config
@@ -1868,17 +1880,17 @@ class TestPerHiveLinterValidation:
         # Create bee (valid) and t1 ticket (invalid for bees-only hive)
         write_ticket_file(hive_paths["hive_bees_only"], "b.abc", title="Valid Bee")
         write_ticket_file(
-            hive_paths["hive_bees_only"] / "b.abc", "t1.xyz.ab", title="Invalid T1", type="t1", parent="b.abc"
+            hive_paths["hive_bees_only"] / "b.abc", "t1.abc.ab", title="Invalid T1", type="t1", parent="b.abc"
         )
 
         # Mock load_bees_config to return our custom config
         with patch("src.config.load_bees_config", return_value=config):
             report = Linter(str(hive_paths["hive_bees_only"]), hive_name="hive_bees_only").run()
 
-        # Should have error for t1.xyz.ab (unknown_tier)
+        # Should have error for t1.abc.ab (unknown_tier)
         tier_errors = report.get_errors(error_type="unknown_tier")
         assert len(tier_errors) == 1
-        assert tier_errors[0].ticket_id == "t1.xyz.ab"
+        assert tier_errors[0].ticket_id == "t1.abc.ab"
         assert "not defined in child_tiers" in tier_errors[0].message
 
     def test_hive_without_child_tiers_falls_back_to_global(self, tmp_path, monkeypatch):
@@ -1897,7 +1909,7 @@ class TestPerHiveLinterValidation:
         # Create tickets: bee and t1 (should be valid via global fallback)
         write_ticket_file(hive_paths["hive_fallback"], "b.abc", title="Fallback Bee")
         write_ticket_file(
-            hive_paths["hive_fallback"] / "b.abc", "t1.xyz.ab", title="Fallback T1", type="t1", parent="b.abc"
+            hive_paths["hive_fallback"] / "b.abc", "t1.abc.ab", title="Fallback T1", type="t1", parent="b.abc"
         )
 
         # Mock load_bees_config to return our custom config
@@ -2118,7 +2130,7 @@ Test body."""
         from src.models import Ticket
 
         # A t1 ticket with invalid reference_materials should be ignored
-        ticket = Ticket(id=TICKET_ID_LINTER_TASK_MAIN, type="t1", title="Test", reference_materials="invalid")
+        ticket = Ticket(id=LINTER_TASK_ID, type="t1", title="Test", reference_materials="invalid")
         linter = Linter(str(tmp_path))
         report = LinterReport()
 
@@ -2221,15 +2233,17 @@ class TestDisallowedFieldsDetection:
 class TestPriorityFieldValidation:
     """Priority is an optional integer on every tier; a present non-integer is one invalid_field_type error (b.1zh)."""
 
-    @pytest.fixture(params=[("bee", TICKET_ID_ABC), ("t1", TICKET_ID_LINTER_TASK_MAIN)], ids=["bee", "t1"])
+    @pytest.fixture(params=[("bee", TICKET_ID_ABC), ("t1", LINTER_TASK_ID)], ids=["bee", "t1"])
     def lint_priority(self, request, tmp_path):
         """Lint one ticket of the tier with the given raw priority YAML (None = no key); return its priority errors."""
         ticket_type, ticket_id = request.param
 
         def run(raw=None):
-            write_ticket_file(
-                tmp_path, ticket_id, type=ticket_type, raw_fields={} if raw is None else {"priority": raw}
-            )
+            fields = {"raw_fields": {} if raw is None else {"priority": raw}}
+            if ticket_type == "t1":
+                _write_task_with_ancestry(tmp_path, ticket_id, **fields)
+            else:
+                write_ticket_file(tmp_path, ticket_id, type=ticket_type, **fields)
             report = Linter(str(tmp_path)).run()
             assert report.get_errors(error_type="disallowed_field", ticket_id=ticket_id) == []
             return [
@@ -2630,7 +2644,7 @@ class TestDanglingReferenceDetection:
         helper.write_config(child_tiers={"t1": ["Task", "Tasks"]})
 
         write_ticket_file(
-            backend_dir, TICKET_ID_LINTER_TASK_MAIN, title="Task With Dangling Parent",
+            backend_dir, f"t1.{DANGLING_BEE_ID[2:]}.ab", title="Task With Dangling Parent",
             type="t1", parent=DANGLING_BEE_ID,
         )
 
@@ -2717,8 +2731,9 @@ class TestAutoFixDanglingRefs:
         assert DANGLING_BEE_ID not in ticket_path.read_text()
 
     @pytest.mark.asyncio
-    async def test_auto_fix_enabled_clears_dangling_parent(self, isolated_bees_env):
-        """auto_fix_dangling_refs: true + dangling parent → clear_dangling_parent fix; parent cleared."""
+    @pytest.mark.parametrize("cleanup_enabled", [False, True], ids=["cleanup_off", "cleanup_on"])
+    async def test_dangling_parent_is_preserved_with_cleanup_setting(self, isolated_bees_env, cleanup_enabled):
+        """An absent encoded parent remains an error on both runs, regardless of dependency cleanup (option Y)."""
         from src.mcp_hive_ops import _sanitize_hive
 
         helper = isolated_bees_env
@@ -2727,19 +2742,30 @@ class TestAutoFixDanglingRefs:
 
         config_path = helper.global_bees_dir / "config.json"
         config_data = json.loads(config_path.read_text())
-        config_data["auto_fix_dangling_refs"] = True
+        config_data["auto_fix_dangling_refs"] = cleanup_enabled
         config_path.write_text(json.dumps(config_data))
 
+        ticket_id = f"t1.{DANGLING_BEE_ID[2:]}.ab"
         ticket_path = write_ticket_file(
-            backend_dir, TICKET_ID_LINTER_TASK_MAIN, title="Task With Dangling Parent",
+            backend_dir / DANGLING_BEE_ID, ticket_id, title="Task With Dangling Parent",
             type="t1", parent=DANGLING_BEE_ID,
         )
+        before = tree_snapshot(backend_dir)
 
-        result = await _sanitize_hive("backend")
+        for run_number in (1, 2):
+            result = await _sanitize_hive("backend")
 
-        fix_types = [f["fix_type"] for f in result["fixes_applied"]]
-        assert "clear_dangling_parent" in fix_types
-        assert DANGLING_BEE_ID not in ticket_path.read_text()
+            parent_errors = [error for error in result["errors_remaining"] if error["ticket_id"] == ticket_id]
+            assert [error["error_type"] for error in parent_errors] == ["dangling_parent"], (run_number, result)
+            assert parent_errors[0]["severity"] == "error"
+            assert all(value in parent_errors[0]["message"] for value in (ticket_id, DANGLING_BEE_ID))
+            assert result["status"] == "error"
+            assert result["is_corrupt"] is True
+            fix_types = {fix["fix_type"] for fix in result["fixes_applied"]}
+            assert not fix_types & {"clear_dangling_parent", "move_directory", "add_child"}
+            assert ticket_path.is_file()
+            assert read_ticket(ticket_id, file_path=ticket_path).parent == DANGLING_BEE_ID
+            assert tree_snapshot(backend_dir) == before, f"Run {run_number} changed the missing-parent ticket or tree"
 
     @pytest.mark.asyncio
     async def test_auto_fix_hive_level_only_no_fix(self, isolated_bees_env):
@@ -2931,9 +2957,9 @@ class TestValidatePathMatchesId:
     """Tests for SR-7.3 path/ID consistency validation (validate_path_matches_id)."""
 
     def test_consistent_path_and_id_no_errors(self, hive_env):
-        """Ticket with directory t1.xyz.ab/ and frontmatter id: t1.xyz.ab produces no path_id_mismatch."""
+        """A ticket whose directory and filename match its ID produces no path_id_mismatch."""
         repo_root, tickets_dir, hive_name = hive_env
-        write_ticket_file(tickets_dir, TICKET_ID_LINTER_TASK_MAIN, title="Task", type="t1")
+        _write_task_with_ancestry(tickets_dir, LINTER_TASK_ID, title="Task")
 
         linter = Linter(str(tickets_dir), hive_name=hive_name)
         report = linter.run()
@@ -2975,10 +3001,10 @@ class TestValidatePathMatchesId:
         """validate_path_matches_id flags mismatch when filename stem doesn't match ticket id."""
         linter = Linter(str(tmp_path))
         report = LinterReport()
-        ticket = make_ticket(id=TICKET_ID_LINTER_TASK_MAIN, type="t1", title="Task")
+        ticket = make_ticket(id=LINTER_TASK_ID, type="t1", title="Task")
 
         # File in correct directory but with wrong filename stem
-        file_path = tmp_path / TICKET_ID_LINTER_TASK_MAIN / "wrongname.md"
+        file_path = tmp_path / LINTER_TASK_ID / "wrongname.md"
         linter.validate_path_matches_id(ticket, report, file_path)
 
         errors = report.get_errors(error_type="path_id_mismatch")

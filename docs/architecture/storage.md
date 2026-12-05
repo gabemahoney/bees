@@ -241,9 +241,9 @@ Bees uses hierarchical storage where each ticket is a directory containing its m
 
 - **Human-navigable structure**: Parent-child relationships visible from filesystem itself
 - **Natural organization**: Directory nesting mirrors ticket ownership hierarchy
-- **Source of truth principle**: Frontmatter is authoritative for relationships; filesystem structure is derived
-- **Auto-maintained structure**: Linter, outside detect-only mode, enforces correct directory locations based on frontmatter
-- **Accidental move recovery**: File manager accidents are auto-corrected on next linter run
+- **Source of truth principle**: Filesystem placement follows valid, ID-consistent parent links; see [Source of Truth Principle](#source-of-truth-principle)
+- **Auto-maintained structure**: Linter, outside detect-only mode, enforces correct directory locations for parent links that agree with the ticket ID and tier rules
+- **Accidental move recovery**: File manager accidents are auto-corrected on next linter run when parent links remain valid
 
 ### Implementation
 
@@ -410,20 +410,23 @@ A ticket's folder can hold arbitrary content, e.g. a test fixture with its own `
 
 ## Source of Truth Principle
 
-### Frontmatter is Authoritative
+### Frontmatter and ID Consistency
 
-**Design Decision**: YAML frontmatter fields (`parent`, `children`) are the authoritative source for all ticket relationships. Filesystem structure is derived from frontmatter, not the reverse.
+**Design Decision**: YAML frontmatter fields (`parent`, `children`) describe ticket relationships, and filesystem structure is derived from valid parent links. A child's immutable parent is encoded in its ID; `parent` must agree with `parent_id_from_ticket_id()`. An edited `parent` cannot override that ID or authorize reparenting.
 
 **Rationale**:
-- **Single source of truth**: Prevents conflicts between frontmatter and filesystem location
+- **ID consistency**: Keeps frontmatter relationships and directory placement compatible with ID-based lookups
 - **Programmatic access**: Relationships can be queried without filesystem traversal
 - **Validation simplicity**: Linter can detect and correct misplaced tickets automatically
-- **Recovery from accidents**: Manual file moves are auto-corrected on next linter run
+- **Recovery from accidents**: Manual file moves are auto-corrected on next linter run when parent links remain valid
 
 ### Linter Enforcement
 
-Outside detect-only mode, the linter's `enforce_directory_structure()` method ensures filesystem matches frontmatter:
-- Reads `parent` field from ticket frontmatter (authoritative source)
+Outside detect-only mode, the linter's `enforce_directory_structure()` method ensures filesystem matches valid frontmatter parent links:
+- Skips `move_directory` and parent backlink repair (`add_child`) for tickets flagged `parent_id_mismatch`, `bee_has_parent` or `invalid_tier_parent`
+- Reports `parent_id_mismatch` on every run when a child's frontmatter parent is missing, null, empty or contradicts its ID, naming both parents and the required `parent:` correction. If the file is already off its ID path, the message names its current and expected locations too. Sanitize never rewrites that parent or auto-restores the already-moved file; both need manual repair, and the hive remains in error until the mismatch is resolved
+- A dangling child parent is never cleared, including with `auto_fix_dangling_refs` enabled, and the child is not moved; the same missing-parent error is reported with either setting
+- Reads the valid `parent` field from ticket frontmatter
 - Verifies ticket directory is located under parent's directory
 - If misplaced, automatically moves ticket directory (and all children) to correct location
 - For bees (no parent), verifies directory is at hive root level
@@ -514,14 +517,16 @@ When creating new tickets:
 
 ### Type Information
 
-Read ticket type from YAML frontmatter, not from filesystem location. Frontmatter is the authoritative source for all ticket metadata.
+Read ticket type from the YAML frontmatter `type` field, not from filesystem location.
 
 ### Directory Structure Enforcement
 
-Trust the linter to maintain correct directory structure. Do not manually move ticket directories. If a ticket is misplaced:
+For a misplaced ticket with valid parent links, let the linter restore its directory structure:
 - Linter will auto-detect on next run (`sanitize_hive`; the watcher is not started by the CLI or MCP server)
 - Linter will move ticket directory (and all children) to correct location
 - Run `generate_index` afterwards to refresh `index.md`
+
+For `parent_id_mismatch`, restore `parent:` to the ID-encoded parent named in the error. If the message also reports an off-ID-path file, restore that location manually; sanitize leaves this damage in place and continues reporting it on subsequent runs.
 
 ### Hive Recovery
 

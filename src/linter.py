@@ -19,11 +19,12 @@ from src import cache
 from src.builtin_resolvers import BUILTIN_RESOLVER_NAMES
 from src.config import BeesConfig, load_resolver_registry, resolve_child_tiers_for_hive, resolve_status_values_for_hive
 from src.constants import GUID_LENGTH, ID_CHARSET
-from src.id_utils import generate_guid, is_ticket_id, is_valid_ticket_id
+from src.id_utils import generate_guid, is_ticket_id, is_valid_ticket_id, parent_id_from_ticket_id
 from src.linter_report import LinterReport, ValidationError
 from src.models import Ticket
 from src.paths import (
     ForeignSubtree,
+    compute_ticket_path,
     find_foreign_subtrees,
     hive_crossing_reason,
     iter_ticket_files_deep,
@@ -171,8 +172,9 @@ class Linter:
             auto_fix: If True, attempt to automatically fix detected problems (default: False)
             all_scope_ticket_map: Map of all ticket IDs to Ticket objects across all hives
                 in the current repo scope. None if any hive failed to load.
-            auto_fix_dangling_refs: If True, automatically remove dangling dependency/parent
-                references instead of reporting them as errors (default: False)
+            auto_fix_dangling_refs: If True, automatically remove dangling dependency
+                references instead of reporting them as errors (default: False).
+                Dangling parent references are always reported and never cleared.
             foreign_ticket_roots: Ticket ID -> root of the foreign subtree holding it, for the
                 foreign subtrees of the other hives in scope (see TicketScanner.foreign_subtrees).
                 A reference to one of these is reported, never cleared, like one into this hive's
@@ -883,25 +885,40 @@ class Linter:
         ticket: Ticket,
         report: LinterReport,
         ticket_map: dict[str, Ticket],
-        modified_tickets: set | None = None,
     ) -> None:
-        """Validate parent field format and existence.
+        """Validate parent field format, ID consistency and existence.
 
         Args:
             ticket: Ticket to validate
             report: LinterReport to collect errors into
             ticket_map: Map of ticket IDs to Ticket objects
-            modified_tickets: Optional set to accumulate IDs of tickets modified by auto-fix
         """
         # Skip if ticket is a bee (bees have no parent)
         if ticket.type == "bee":
             return
 
-        # Skip if ticket has no parent field
-        if not ticket.parent:
-            return
-
         parent_id = ticket.parent
+
+        if self._has_parent_id_mismatch(ticket):
+            encoded_parent = parent_id_from_ticket_id(ticket.id)
+            message = (
+                f"Ticket '{ticket.id}' has frontmatter parent '{parent_id}', but its ID encodes "
+                f"parent '{encoded_parent}'. Set 'parent: {encoded_parent}' to restore the ID-encoded parent."
+            )
+            ticket_path = self._ticket_paths.get(ticket.id)
+            expected_path = compute_ticket_path(ticket.id, Path(self.tickets_dir))
+            if ticket_path is not None and ticket_path.resolve() != expected_path.resolve():
+                message += f" The file '{ticket_path}' sits off its ID path '{expected_path}'; restore it manually."
+            report.add_error(
+                ticket_id=ticket.id,
+                error_type="parent_id_mismatch",
+                message=message,
+                severity="error",
+            )
+
+        # Missing child parents are mismatches too; skip format/existence checks only after reporting them.
+        if not parent_id:
+            return
 
         # Validate parent ID format
         if not is_valid_ticket_id(parent_id):
@@ -917,14 +934,6 @@ class Linter:
         if self.all_scope_ticket_map is not None and parent_id not in self.all_scope_ticket_map:
             if parent_id in self._foreign_ticket_roots:
                 self._report_ref_in_foreign_subtree(ticket, "dangling_parent", "parent", parent_id, report)
-            elif self.auto_fix_dangling_refs and modified_tickets is not None:
-                ticket.parent = None
-                modified_tickets.add(ticket.id)
-                report.add_fix(
-                    ticket_id=ticket.id,
-                    fix_type="clear_dangling_parent",
-                    description=f"Cleared dangling parent reference '{parent_id}' from ticket '{ticket.id}'",
-                )
             else:
                 report.add_error(
                     ticket_id=ticket.id,
@@ -946,6 +955,15 @@ class Linter:
                 message=f"Ticket '{ticket.id}' references non-existent parent: '{parent_id}'",
                 severity="error",
             )
+
+    @staticmethod
+    def _has_parent_id_mismatch(ticket: Ticket) -> bool:
+        """Whether a child's parent contradicts its valid, hierarchical ticket ID."""
+        return (
+            ticket.type != "bee"
+            and is_valid_ticket_id(ticket.id)
+            and ticket.parent != parent_id_from_ticket_id(ticket.id)
+        )
 
     def _report_ref_in_foreign_subtree(
         self, ticket: Ticket, error_type: str, field: str, ref_id: str, report: LinterReport
@@ -1231,41 +1249,10 @@ class Linter:
 
         for ticket in tickets:
             # Validate parent field format and existence
-            self.validate_parent_field(ticket, report, ticket_map, modified_tickets)
+            self.validate_parent_field(ticket, report, ticket_map)
 
             # Validate children field format and types
             self.validate_children_field(ticket, report, ticket_map)
-
-            # Check if ticket has a parent
-            if ticket.parent:
-                parent_id = ticket.parent
-                parent_ticket = ticket_map.get(parent_id)
-
-                if not parent_ticket:
-                    # Parent ticket doesn't exist (handled by validate_parent_field)
-                    continue
-
-                # Verify parent lists this ticket in its children
-                if ticket.id not in (parent_ticket.children or []):
-                    if self.auto_fix:
-                        # Auto-fix: Add this ticket to parent's children
-                        if parent_ticket.children is None:
-                            parent_ticket.children = []
-                        parent_ticket.children.append(ticket.id)
-                        modified_tickets.add(parent_id)
-                        report.add_fix(
-                            ticket_id=parent_id,
-                            fix_type="add_child",
-                            description=f"Added '{ticket.id}' to children of '{parent_id}'",
-                        )
-                    else:
-                        report.add_error(
-                            ticket_id=ticket.id,
-                            error_type="orphaned_ticket",
-                            message=f"Ticket '{ticket.id}' lists '{parent_id}' as parent, "
-                            f"but '{parent_id}' does not list '{ticket.id}' in its children",
-                            severity="error",
-                        )
 
         # Validate tier hierarchy (parent type matches config expectations)
         # Load config to get child_tiers
@@ -1297,6 +1284,46 @@ class Linter:
                                 ),
                                 severity="error",
                             )
+
+        invalid_parent_ids = {
+            error.ticket_id
+            for error in report.errors
+            if error.error_type in {"bee_has_parent", "parent_id_mismatch", "invalid_tier_parent"}
+        }
+        for ticket in tickets:
+            if ticket.type == "bee" or ticket.id in invalid_parent_ids:
+                continue
+
+            # Check if ticket has a parent
+            if ticket.parent:
+                parent_id = ticket.parent
+                parent_ticket = ticket_map.get(parent_id)
+
+                if not parent_ticket:
+                    # Parent ticket doesn't exist (handled by validate_parent_field)
+                    continue
+
+                # Verify parent lists this ticket in its children
+                if ticket.id not in (parent_ticket.children or []):
+                    if self.auto_fix:
+                        # Auto-fix: Add this ticket to parent's children
+                        if parent_ticket.children is None:
+                            parent_ticket.children = []
+                        parent_ticket.children.append(ticket.id)
+                        modified_tickets.add(parent_id)
+                        report.add_fix(
+                            ticket_id=parent_id,
+                            fix_type="add_child",
+                            description=f"Added '{ticket.id}' to children of '{parent_id}'",
+                        )
+                    else:
+                        report.add_error(
+                            ticket_id=ticket.id,
+                            error_type="orphaned_ticket",
+                            message=f"Ticket '{ticket.id}' lists '{parent_id}' as parent, "
+                            f"but '{parent_id}' does not list '{ticket.id}' in its children",
+                            severity="error",
+                        )
 
         # Write modified tickets back to filesystem
         if self.auto_fix and modified_tickets:
@@ -1482,8 +1509,10 @@ class Linter:
         the parent's own move, e.g. a bee misplaced inside its child's directory
         moves out before the child is checked.
 
-        This is a core enforcement rule that always auto-moves misplaced tickets.
-        Frontmatter is the source of truth; filesystem structure is derived from it.
+        This rule auto-moves misplaced tickets only when their parent links are valid.
+        A parent contradicting the ticket ID, a parent on a bee, or an invalid
+        parent tier is reported without moving the ticket or rewriting its parent.
+        Otherwise frontmatter is the source of truth for the directory structure.
         A move never deletes anything: an existing target directory is merged
         into, and a move that would nest the target inside the ticket's own
         directory or overwrite an entry of the target is reported as a
@@ -1510,8 +1539,19 @@ class Linter:
 
         hive_path = Path(self.tickets_dir)
         ticket_paths: dict[str, Path] | None = None
+        invalid_parent_ids = {
+            error.ticket_id
+            for error in report.errors
+            if error.error_type in {"bee_has_parent", "parent_id_mismatch", "invalid_tier_parent"}
+        }
 
         for ticket in self._order_parents_first(tickets, ticket_map):
+            if (
+                ticket.id in invalid_parent_ids
+                or self._has_parent_id_mismatch(ticket)
+                or (ticket.type == "bee" and ticket.parent is not None)
+            ):
+                continue
             try:
                 if ticket_paths is None:
                     ticket_paths = self._build_enforcement_path_map()

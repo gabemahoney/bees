@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `sanitize-hive` now reports parent/ID mismatches, including null or empty child parents, instead of moving tickets or adding invalid child backlinks; `auto_fix_dangling_refs` no longer clears parents and only removes dangling dependency links (b.gww).
+
 ## 0.9.5 (2026-12-02)
 
 - Add exact ticket-body find-and-replace through MCP `edit_ticket_body` and CLI `edit-ticket-body`, with optional replace-all, no-write match errors and a concurrent-change check (b.bgu).
