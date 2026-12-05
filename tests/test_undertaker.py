@@ -22,7 +22,7 @@ SCOPE - Tests that DON'T belong here:
 
 RELATED FILES:
 - test_pipeline.py: Query pipeline used by undertaker
-- test_paths.py: find_ticket_file used in Phase 1
+- test_paths.py: strict ticket discovery used in Phase 1
 """
 
 import json
@@ -33,6 +33,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from src import cache
+from src import paths as ticket_paths
 from src.config import BeesConfig, HiveConfig
 from src.constants import ID_CHARSET
 from src.mcp_undertaker import UndertakerScheduler, _undertaker
@@ -60,6 +61,71 @@ def _make_guid(short_id: str) -> str:
 
 class TestUndertaker:
     """Tests for _undertaker async function."""
+
+    async def test_mixed_matches_use_bounded_hive_walks(self, isolated_bees_env, monkeypatch):
+        """b.7mt: locating mixed matches costs one walk, with unchanged archive results."""
+        helper = isolated_bees_env
+        hive = helper.create_hive("test_hive")
+        helper.write_config(child_tiers={"t1": ["Task", "Tasks"]})
+        helper.create_ticket(hive, "b.abc", "bee", "Archive", guid=_make_guid("abc"), status="done")
+        helper.create_ticket(hive / "b.abc", "t1.abc.aa", "t1", "Cascade", parent="b.abc",
+                             guid=_make_guid("abcaa"), status="done")
+        helper.create_ticket(hive, "b.def", "bee", "Keep", guid=_make_guid("def"), status="open")
+        for suffix in ("aa", "bb", "cc"):
+            helper.create_ticket(hive / "b.def", f"t1.def.{suffix}", "t1", "Skip", parent="b.def",
+                                 guid=_make_guid("def" + suffix), status="done")
+        walks = []
+        original = ticket_paths.walk_hive
+
+        def counted_walk(root, *args, **kwargs):
+            if Path(root) == hive:
+                walks.append(root)
+            return original(root, *args, **kwargs)
+
+        monkeypatch.setattr(ticket_paths, "walk_hive", counted_walk)
+        result = await _undertaker("test_hive", query_yaml="{stages: [[status=done]]}")
+
+        assert result == {
+            "status": "success", "archived_count": 2,
+            "archived_guids": [_make_guid("abc"), _make_guid("abcaa")],
+            "cascaded": ["t1.abc.aa"], "skipped": ["t1.def.aa", "t1.def.bb", "t1.def.cc"],
+        }
+        # One query scan and one location scan, independent of the five matched IDs.
+        assert len(walks) <= 2
+
+    @pytest.mark.parametrize("missing_bee", [False, True])
+    async def test_absent_and_duplicate_match_paths(self, isolated_bees_env, missing_bee):
+        """First bee path wins; a surviving duplicate child stays skipped; absent children cascade."""
+        helper = isolated_bees_env
+        hive = helper.create_hive("test_hive")
+        helper.write_config(child_tiers={"t1": ["Task", "Tasks"]})
+        for bee in ("b.abc", "b.def"):
+            helper.create_ticket(hive, bee, "bee", "Bee", guid=_make_guid(bee[2:]))
+        # A second bee and child path survive inside the unselected bee.
+        helper.create_ticket(hive / "b.def", "b.abc", "bee", "Duplicate Bee", guid=_make_guid("xyz"))
+        for directory in (hive / "b.abc", hive / "b.def"):
+            helper.create_ticket(directory, "t1.abc.aa", "t1", "Duplicate child", parent="b.abc",
+                                 guid=_make_guid("abcaa"))
+        bee_id = "b.zzz" if missing_bee else "b.abc"
+        matches = {bee_id, "t1.abc.aa", "t1.zzz.aa"}
+        with patch("src.mcp_undertaker.PipelineEvaluator") as evaluator:
+            evaluator.return_value.execute_query.return_value = matches
+            evaluator.return_value.tickets = {tid: {"hive": "test_hive"} for tid in matches}
+            result = await _undertaker("test_hive", query_yaml="{stages: [[type=bee]]}")
+
+        if missing_bee:
+            assert result == {
+                "status": "error", "error_type": "ticket_not_found",
+                "message": "Phase 1 failed: directory for bee 'b.zzz' not found in hive.",
+            }
+            assert not (hive / "cemetery").exists()
+            assert (hive / "b.abc").exists()
+        else:
+            assert result["archived_count"] == 2
+            assert result["cascaded"] == ["t1.zzz.aa"]
+            assert result["skipped"] == ["t1.abc.aa"]
+            assert not (hive / "b.abc").exists()
+        assert (hive / "b.def" / "b.abc" / "b.abc.md").exists()
 
     async def test_happy_path_archives_bee_and_children(self, isolated_bees_env):
         """Bee with 2 child tasks: all 3 archived, guids collected, originals removed."""
@@ -190,7 +256,7 @@ class TestUndertaker:
         [
             pytest.param("PipelineEvaluator.execute_query", {"side_effect": RuntimeError("failed")},
                          "execution_error", id="query_execution"),
-            pytest.param("find_ticket_file", {"return_value": None}, "ticket_not_found", id="missing_bee"),
+            pytest.param("iter_ticket_files", {"return_value": iter(())}, "ticket_not_found", id="missing_bee"),
             pytest.param("shutil.move", {"side_effect": OSError("failed")}, "execution_error", id="move"),
         ],
     )

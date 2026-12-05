@@ -76,7 +76,7 @@ from .config import (
 )
 from .id_utils import is_ticket_id, normalize_hive_name
 from .index_generator import generate_index
-from .paths import find_ticket_file, hive_crossing_reason, walk_hive
+from .paths import hive_crossing_reason, iter_ticket_files, walk_hive
 from .pipeline import PipelineEvaluator
 from .queen_write import queen_write_scope
 from .query_parser import QueryParser, QueryValidationError
@@ -193,20 +193,27 @@ def _undertaker_core(
     # ── Step 4: Phase 1 — atomic mv ─────────────────────────────────────
     cemetery_dir = hive_path / "cemetery"
 
+    # Locate matches in one strict walk, retaining traversal order and duplicate
+    # paths: bees use the first match, while any surviving non-bee copy is skipped.
+    match_paths: dict[str, list[Path]] = {}
+    for ticket_file in iter_ticket_files(hive_path):
+        if ticket_file.stem in result_ids:
+            match_paths.setdefault(ticket_file.stem, []).append(ticket_file)
+
     # Locate every bee and refuse before anything is created or moved if a
     # move would carry another hive or put a bee inside one, or if its
     # cemetery target already exists: shutil.move would nest the bee inside it
     bee_dirs: list[tuple[str, Path]] = []  # (bee_id, bee_dir)
     for bee_id in bee_ids:
-        ticket_file = find_ticket_file(hive_path, bee_id)
-        if not ticket_file:
+        paths = match_paths.get(bee_id)
+        if not paths:
             return {
                 "status": "error",
                 "error_type": "ticket_not_found",
                 "message": f"Phase 1 failed: directory for bee '{bee_id}' not found in hive.",
             }
 
-        bee_dir = ticket_file.parent
+        bee_dir = paths[0].parent
         dest = cemetery_dir / bee_dir.name
         reason = hive_crossing_reason(hive_path, bee_dir, dest)
         if reason is None and (dest.exists() or dest.is_symlink()):
@@ -222,11 +229,11 @@ def _undertaker_core(
     cemetery_dir.mkdir(exist_ok=True)
 
     # Record bee directory paths before moving so we can detect cascade-moved children
-    bee_dir_paths: list[Path] = []  # absolute paths of moved bee directories
+    bee_dir_paths: set[Path] = set()
 
     moved_bees: list[tuple[str, Path]] = []  # (bee_id, cemetery_dest)
     for bee_id, bee_dir in bee_dirs:
-        bee_dir_paths.append(bee_dir.resolve())
+        bee_dir_paths.add(bee_dir)
         dest = cemetery_dir / bee_dir.name
         # Check again just before the move: the target can appear after the
         # pre-check (another run), and shutil.move would nest the bee inside it
@@ -247,14 +254,15 @@ def _undertaker_core(
             }
 
     # ── Step 4b: Separate cascaded children from truly skipped ──────────
-    # Non-bee IDs that lived inside a moved bee directory were cascade-moved,
-    # not skipped. Check by seeing if the non-bee ticket's file was under
-    # one of the moved bee directories.
+    # Check the pre-move paths against moved directories without rescanning.
+    # With duplicate IDs, any copy outside those directories keeps the ID live.
     cascaded: list[str] = []
     skipped: list[str] = []
     for tid in non_bee_ids:
-        ticket_file = find_ticket_file(hive_path, tid)
-        if ticket_file is None:
+        if not any(
+            bee_dir_paths.isdisjoint(ticket_file.parents)
+            for ticket_file in match_paths.get(tid, [])
+        ):
             # Ticket no longer exists in the live hive — it was cascade-moved
             # with its parent bee directory.
             cascaded.append(tid)

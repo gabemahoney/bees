@@ -73,6 +73,8 @@ The cemetery is an archive for tickets that have been retired by the undertaker.
 
 The cemetery lives at `{hive_root}/cemetery/`. The undertaker moves each archived bee's directory tree into it whole (phase 1, to `cemetery/<bee directory name>`), then renames each ticket's directory and file in that tree from `{tier}.{shortID}` to `{tier}.{guid}` (phase 2). Archived tickets therefore keep the hierarchical layout under GUID names, e.g. `cemetery/b.{guid}/b.{guid}.md` with a child at `cemetery/b.{guid}/t1.{guid}/t1.{guid}.md`. A ticket whose rename is skipped (no guid, an unreadable ticket, or a failed rename) keeps its plain ID name. So does every ticket of a bee moved by a run whose phase 1 then fails at a later bee's move (including the move-time re-check in [Archive Name Collisions](#archive-name-collisions)): phase 1 returns the error before phase 2 runs, and no later run renames them, since the undertaker queries only the live hive.
 
+When a query matches bees, the undertaker locates all matched IDs in one strict `iter_ticket_files()` walk before moving anything. It retains paths in traversal order: the first matching bee path is used, and all non-bee paths are kept to recognize surviving duplicates. A non-bee is `skipped` if any of its paths lies outside the moved bee directories; otherwise it is `cascaded`, including an ID already absent at the location scan. Classification uses that pre-move snapshot without another hive walk. Queries matching no bees return their non-bee IDs as skipped without a location scan.
+
 ### Archive Name Collisions
 
 Bee generation checks live candidate directories across the currently loaded hives and does not search cemeteries (see [Uniqueness](#uniqueness)), so a new bee can reuse the ID of a bee archived under its plain ID name. Moving it to `cemetery/<bee directory name>` would nest it inside the earlier bee's directory, so the undertaker refuses any bee whose cemetery target already exists, as a directory, a file or a dangling symlink:
@@ -320,7 +322,7 @@ frontend/b.r8p/b.r8p.md
 - Locates a specific ticket's file by ID using selective traversal
 - Supports both strict mode (default, ticket-ID directories only) and deep mode (for finding misplaced tickets)
 - Never enters a nested hive, in either mode, nor any directory in the optional `skip_dirs`
-- Used by move-bee, clone-bee and the undertaker to locate a ticket (strict mode)
+- Used by move-bee and clone-bee to locate a ticket (strict mode); the undertaker locates its matches together with one `iter_ticket_files()` walk
 
 **`get_ticket_path()`** (`src/paths.py`):
 - Builds the path with `compute_ticket_path()`, with no directory walk
