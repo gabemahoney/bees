@@ -2671,30 +2671,48 @@ t = f.read_text()
 t = re.sub(r'parent: .*', 'parent: b.zzz', t)
 f.write_text(t)
 "
+    # auto_fix_dangling_refs cleans dependency links only: a child's missing
+    # parent is reported, never cleared, and the ticket is not moved (b.gww)
     capture_cmd bees sanitize-hive --hive "Sanitizer Hive"
     assert_no_traceback "$CMD_OUT" "Auto-fix dangling parent"
-    local has_fix
-    has_fix=$(check_json "$CMD_OUT" "any(f.get('fix_type')=='clear_dangling_parent' for f in d.get('fixes_applied',[]))")
-    if [ "$has_fix" != "True" ]; then
-        fail_test "Auto-fix dangling parent" "Expected clear_dangling_parent fix"
+    local has_error
+    has_error=$(check_json "$CMD_OUT" "{'dangling_parent', 'parent_id_mismatch'} <= {e.get('error_type') for e in d.get('errors_remaining',[]) if e.get('ticket_id')=='$af_task'}")
+    if [ "$has_error" != "True" ]; then
+        fail_test "Auto-fix dangling parent" "Expected dangling_parent and parent_id_mismatch errors for $af_task with auto_fix_dangling_refs on: $CMD_OUT"
     fi
-    # Verify parent was cleared by checking the ticket file directly
-    # (show-ticket uses compute_ticket_path which can't find the moved ticket)
-    local af_task_file
-    af_task_file=$(find "$REPO/tickets/sanitizer_hive" -name "${af_task}.md" -type f 2>/dev/null | head -1)
-    if [ -z "$af_task_file" ]; then
-        fail_test "Auto-fix dangling parent" "Could not find af_task file after sanitizer"
+    local task_fixes
+    task_fixes=$(check_json "$CMD_OUT" "[f.get('fix_type') for f in d.get('fixes_applied',[]) if f.get('ticket_id')=='$af_task' or f.get('fix_type')=='clear_dangling_parent']")
+    if [ "$task_fixes" != "[]" ]; then
+        fail_test "Auto-fix dangling parent" "Expected no fix for $af_task (no parent clear, no move), got $task_fixes"
+    fi
+    # The file stays where its ID puts it, with the parent unchanged
+    if [ ! -f "$af_file" ]; then
+        fail_test "Auto-fix dangling parent" "Ticket file moved from $af_file"
     fi
     local parent_val
     parent_val=$(python3 -c "
 import pathlib, re
-t = pathlib.Path('$af_task_file').read_text()
+t = pathlib.Path('$af_file').read_text()
 m = re.search(r'^parent: (.*)$', t, re.MULTILINE)
 print(m.group(1).strip() if m else 'None')
 ")
-    if [ "$parent_val" != "None" ] && [ "$parent_val" != "null" ] && [ -n "$parent_val" ]; then
-        fail_test "Auto-fix dangling parent" "Parent not cleared, got '$parent_val'"
+    if [ "$parent_val" != "b.zzz" ]; then
+        fail_test "Auto-fix dangling parent" "Parent changed: expected 'b.zzz', got '$parent_val'"
     fi
+    capture_cmd bees show-ticket --ids "$af_task"
+    local found
+    found=$(check_json "$CMD_OUT" "[t['ticket_id'] for t in d.get('tickets',[])]==['$af_task'] and d['tickets'][0].get('parent')=='b.zzz'")
+    if [ "$found" != "True" ]; then
+        fail_test "Auto-fix dangling parent" "show-ticket did not return $af_task with parent b.zzz: $CMD_OUT"
+    fi
+    # Restore the parent so later tests see a consistent hive
+    python3 -c "
+import pathlib, re
+f = pathlib.Path('$af_file')
+t = f.read_text()
+t = re.sub(r'parent: .*', 'parent: $SAN_BEE', t)
+f.write_text(t)
+"
     # Remove auto_fix_dangling_refs
     python3 -c "
 import json, pathlib
