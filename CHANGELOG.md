@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.9.6 (2026-12-07)
+
+Behaviour changes:
+
+- `sanitize-hive` with `auto_fix_dangling_refs` no longer clears a child's `parent`. A parent that is missing or contradicts the ID-encoded parent is reported (`parent_id_mismatch`) and kept, and the ticket is not moved; the option now removes only dangling dependency links (b.gww).
+- New: `show-ticket --match REGEX` (MCP `show_ticket(match=...)`) returns the regex's non-empty matches in place of the body. The `--sections` option developed for b.s1k was replaced by `--match` before release and never shipped (b.s1k, b.z89).
+
+Changes:
+
 - Add CLI `show-ticket --match REGEX` and MCP `show_ticket(match=...)` to return all non-empty regex matches across body lines, with the usual ticket fields and per-ticket no-match errors (b.z89).
 
 - Complete `bees sting`'s ticket command reference with body editing, cloning and resolver commands, guard it against parser drift, and point `update-ticket -h` to `edit-ticket-body` for section edits (b.8ms).
