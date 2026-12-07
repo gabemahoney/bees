@@ -13,6 +13,7 @@ SCOPE - Tests that belong here:
   - Step 3: CLI reference output
 """
 
+import argparse
 import json
 import re
 from pathlib import Path
@@ -20,6 +21,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from src.cli import build_parser
 from src.sting import _CLI_REFERENCE, handle_sting
 
 # ---------------------------------------------------------------------------
@@ -293,6 +295,24 @@ class TestOutput:
         assert "bees-managed project" in out
         assert "bees --version" in out
         assert "-V" in out
+
+    def test_reference_lists_all_ticket_commands(self):
+        """Keep the hand-written reference in sync with the parser's ticket commands."""
+        parser = build_parser()
+        commands = {
+            command
+            for action in parser._actions
+            if isinstance(action, argparse._SubParsersAction)
+            for command in action.choices
+        }
+        # Integration commands are intentionally omitted from the ticket reference.
+        excluded = {"sting", "setup", "serve"}
+        reference_commands = {
+            line.split()[0]
+            for line in _CLI_REFERENCE.splitlines()
+            if re.match(r"^  [a-z][a-z-]+ {2,}\S", line)
+        }
+        assert reference_commands == commands - excluded
 
     def test_command_descriptions_share_one_column(self):
         """Every command row in the reference starts its description in the same column."""

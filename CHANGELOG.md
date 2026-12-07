@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Complete `bees sting`'s ticket command reference with body editing, cloning and resolver commands, guard it against parser drift, and point `update-ticket -h` to `edit-ticket-body` for section edits (b.8ms).
+
 - Add `id~<regex>` query filtering to select several known tickets with an `id~` alternation and a `report` projection; query help and docs clarify that terms in a stage AND together and two different `id=` terms never match (b.ubn).
 
 - `sanitize-hive` now reports unloadable ticket files instead of calling the hive clean, preserves parent and dependency references to them even with dangling cleanup enabled, skips directory enforcement for IDs with an unloadable copy and their descendants, and refuses moves that would carry a discovered ticket off its ID path (`move_target_conflict`) (b.wpi).

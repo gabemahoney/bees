@@ -52,7 +52,7 @@ pipx install 'bees-md[serve]'
 
 ### CLI Context Injection
 
-Install hooks so Claude Code receives the Bees CLI reference at session start and before compaction:
+Install hooks so Claude Code receives the Bees ticket command reference at session start and before compaction:
 
 ```bash
 bees setup claude cli

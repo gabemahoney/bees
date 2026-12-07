@@ -50,6 +50,8 @@ Run bees --version (or -V) to print the installed bees-md version as JSON.
   create-ticket           Create a bee or child-tier ticket
   show-ticket             Retrieve one or more tickets by ID
   update-ticket           Update ticket fields; supports batch mode for status/tags
+  append-ticket-body      Append text to a ticket's body
+  edit-ticket-body        Replace exact text inside a ticket's body
   delete-ticket           Delete tickets and their child subtrees (cascading)
   execute-freeform-query  Run an ad-hoc YAML query pipeline
   execute-named-query     Run a saved named query
@@ -65,9 +67,12 @@ Run bees --version (or -V) to print the installed bees-md version as JSON.
   set-types               Configure tier hierarchy at global, repo, or hive scope
   get-status-values       Show configured status values at all scope levels
   set-status-values       Configure allowed statuses at global, repo, or hive scope
+  set-resolver            Configure a named reference resolver
+  get-resolvers           List configured reference resolvers
   generate-index          Generate index.md files for hives
   undertaker              Archive bee tickets to /cemetery
   move-bee                Move bee tickets to a different hive
+  clone                   Copy a bee and its child subtree with fresh IDs
   update-config           Apply pending schema migrations to global config (--details for preview)
 
 Queries: pass --query-yaml as one single-quoted YAML flow-style argument, e.g.

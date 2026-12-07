@@ -1497,7 +1497,7 @@ Logic:
 2. Scan Claude config locations for bees MCP server entry → if found, exit 0 silently
 3. If no MCP detected: print CLI reference to stdout and exit 0
 
-The CLI reference lists the commands and a query quick reference: both one-line flow-style `--query-yaml` examples, what `report` changes in the result, the reportable fields (including `priority`), the non-reportable fields (`body`, `reference_materials`, read with `show-ticket`), and the priority search terms. The examples, field lists and priority terms come from the same constants as `execute-freeform-query -h`.
+The CLI reference lists every ticket command; the integration commands `sting`, `setup` and `serve` are left out. It also includes a query quick reference: both one-line flow-style `--query-yaml` examples, what `report` changes in the result, the reportable fields (including `priority`), the non-reportable fields (`body`, `reference_materials`, read with `show-ticket`), and the priority search terms. The examples, field lists and priority terms come from the same constants as `execute-freeform-query -h`.
 
 MCP entry detection regex: `(?i)(?:^|[-_])bees(?:$|[-_])` (matches `bees`, `bees-mcp` but not `frisbees`)
 
@@ -2210,6 +2210,7 @@ usage: bees update-ticket [-h] --ids ID [ID ...] [--title TITLE]
 
 Update an existing ticket's fields. Only provided flags are changed; omitted flags
 are left as-is. Pass null to JSON fields to clear them (e.g. --tags null).
+Use 'bees edit-ticket-body' to change text inside one body section.
 An archived ticket's ID gets an archive_hints entry with its hive and file path.
 
 options:
