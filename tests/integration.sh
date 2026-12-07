@@ -686,6 +686,38 @@ test_crud_show_bulk() {
     if [ "$nf_count" != "0" ]; then
         fail_test "Show bulk tickets" "Expected 0 not_found, got $nf_count"
     fi
+    local section_id other_id full_result selected valid fields_before fields_after
+    capture_cmd bees create-ticket --ticket-type bee --title "Section read" --hive crud_hive \
+        --body $'preamble\n## Description\nkeep\n### Detail\nnested\n## Hidden\nomit\n## Progress\nlast' \
+        --status larva --priority 3 --tags '["sections"]'
+    assert_eq "$CMD_EXIT" "0" "Section setup" "$CMD_OUT"
+    section_id=$(check_json "$CMD_OUT" "d['ticket_id']")
+    capture_cmd bees create-ticket --ticket-type bee --title "Other sections" --hive crud_hive \
+        --body $'## Other\nunchanged' --status larva
+    assert_eq "$CMD_EXIT" "0" "Other section setup" "$CMD_OUT"
+    other_id=$(check_json "$CMD_OUT" "d['ticket_id']")
+    capture_cmd bees show-ticket --ids "$section_id"
+    full_result="$CMD_OUT"
+    fields_before=$(check_json "$CMD_OUT" "json.dumps({k:v for k,v in d['tickets'][0].items() if k != 'body'}, sort_keys=True)")
+    capture_cmd bees show-ticket --ids "$section_id" --sections Description
+    assert_eq "$CMD_EXIT" "0" "Show one section" "$CMD_OUT"
+    selected=$(check_json "$CMD_OUT" "d['tickets'][0]['body']")
+    assert_eq "$selected" $'## Description\nkeep\n### Detail\nnested' "Show one section" "$CMD_OUT"
+    capture_cmd bees show-ticket --ids "$section_id" --sections Progress --sections Description
+    assert_eq "$CMD_EXIT" "0" "Show several sections" "$CMD_OUT"
+    selected=$(check_json "$CMD_OUT" "d['tickets'][0]['body']")
+    assert_eq "$selected" $'## Description\nkeep\n### Detail\nnested\n## Progress\nlast' "Sections keep body order" "$CMD_OUT"
+    fields_after=$(check_json "$CMD_OUT" "json.dumps({k:v for k,v in d['tickets'][0].items() if k != 'body'}, sort_keys=True)")
+    assert_eq "$fields_after" "$fields_before" "Selected sections preserve fields" "$CMD_OUT"
+    capture_cmd bees show-ticket --ids "$section_id" "$other_id" --sections Description
+    assert_eq "$CMD_EXIT" "0" "Show sections per ticket" "$CMD_OUT"
+    valid=$(check_json "$CMD_OUT" "len(d['tickets']) == 1 and d['tickets'][0]['ticket_id'] == '$section_id' and len(d['errors']) == 1 and d['errors'][0]['id'] == '$other_id' and d['errors'][0]['error_type'] == 'invalid_argument' and 'Description' in d['errors'][0]['reason'] and 'matched 0 times' in d['errors'][0]['reason']")
+    assert_eq "$valid" "True" "Missing section is a per-ticket error" "$CMD_OUT"
+    capture_cmd bees show-ticket --ids "$section_id" --sections description
+    valid=$(check_json "$CMD_OUT" "d['status'] == 'success' and not d['tickets'] and d['errors'][0]['error_type'] == 'invalid_argument' and 'description' in d['errors'][0]['reason']")
+    assert_eq "$valid" "True" "Section names are case-sensitive" "$CMD_OUT"
+    capture_cmd bees show-ticket --ids "$section_id"
+    assert_eq "$CMD_OUT" "$full_result" "Section reads leave the full ticket unchanged" "$CMD_OUT"
     pass_test "Show bulk tickets"
 }
 

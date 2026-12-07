@@ -294,7 +294,7 @@ The `report` key enables field projection on query results. When omitted, querie
 | `priority` | The ticket's integer priority, or null when unset. A hand-edited invalid stored value is reported as read |
 
 **Excluded fields** (`NON_REPORTABLE_FIELDS` in `src/query_parser.py`):
-- `body` / `reference_materials` — Not reportable because they can be arbitrarily large. Use `show_ticket` (`bees show-ticket`) to fetch full ticket content.
+- `body` / `reference_materials` — Not reportable because they can be arbitrarily large. Use `show_ticket` (`bees show-ticket`) to fetch ticket content, optionally selecting exact `##` body headings with `sections` (CLI `--sections`) to keep long bodies out of the result.
 
 ### CLI Commands
 

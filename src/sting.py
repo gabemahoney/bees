@@ -48,7 +48,7 @@ Run bees <command> -h for full usage on any command.
 Run bees --version (or -V) to print the installed bees-md version as JSON.
 
   create-ticket           Create a bee or child-tier ticket
-  show-ticket             Retrieve one or more tickets by ID
+  show-ticket             Retrieve tickets; --sections HEADING [HEADING ...] selects ## body sections
   update-ticket           Update ticket fields; supports batch mode for status/tags
   append-ticket-body      Append text to a ticket's body
   edit-ticket-body        Replace exact text inside a ticket's body
@@ -74,6 +74,12 @@ Run bees --version (or -V) to print the installed bees-md version as JSON.
   move-bee                Move bee tickets to a different hive
   clone                   Copy a bee and its child subtree with fresh IDs
   update-config           Apply pending schema migrations to global config (--details for preview)
+
+Select body sections by exact, case-sensitive heading text (without ##), e.g.
+  bees show-ticket --ids b.amx --sections "Description" "Progress"
+Selected bodies include headings and nested content in body order; other fields stay unchanged.
+Unknown headings omit that ticket and add a per-ID invalid_argument error; other IDs still
+return with status success (exit 0). Omit --sections for full bodies.
 
 Queries: pass --query-yaml as one single-quoted YAML flow-style argument, e.g.
   bees execute-freeform-query --query-yaml '{QUERY_YAML_EXAMPLE}'

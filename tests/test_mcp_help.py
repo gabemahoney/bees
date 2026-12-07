@@ -20,6 +20,15 @@ def get_param_names(command: dict) -> set[str]:
     return {p["name"] for p in params}
 
 
+def test_show_ticket_sections_help():
+    command = get_command_by_name(_help(), "show_ticket")
+    assert get_param_names(command) == {"ticket_ids", "sections"}
+    assert "invalid_argument" in command["description"]
+    sections = next(p for p in command["parameters"] if p["name"] == "sections")
+    assert sections["required"] is False
+    assert "case-sensitive" in sections["description"]
+
+
 @pytest.mark.parametrize("command_name", ["create_ticket", "update_ticket"])
 def test_owner_param_absent(command_name: str):
     """Verify the deprecated owner param is not in create_ticket or update_ticket."""

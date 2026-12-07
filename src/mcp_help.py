@@ -248,9 +248,15 @@ def _help() -> dict[str, Any]:
         },
         {
             "name": "show_ticket",
-            "description": "Retrieve and return ticket data by ticket ID",
+            "description": "Retrieve tickets; optionally select exact ## body sections while retaining other fields. "
+                           "Unknown headings omit that ticket and add a per-ID invalid_argument error; "
+                           "other IDs still return with status success.",
             "parameters": [
-                {"name": "ticket_id", "type": "str", "required": True, "description": "Ticket ID to retrieve"}
+                {"name": "ticket_ids", "type": "list[str]", "required": True, "description": "Ticket IDs to retrieve"},
+                {"name": "sections", "type": "list[str]", "required": False,
+                 "description": "Exact, case-sensitive heading texts without ##. Includes headings and nested content "
+                                "in body order, all repeated-heading occurrences; ignores fenced code headings. "
+                                "Omitted or [] returns full bodies."},
             ],
         },
         {

@@ -325,7 +325,7 @@ def handle_create_ticket(args):
 def handle_show_ticket(args):
     root = get_repo_root_from_path(Path.cwd())
     with repo_root_context(root):
-        result = asyncio.run(_show_ticket(ticket_ids=args.ids, resolved_root=root))
+        result = asyncio.run(_show_ticket(ticket_ids=args.ids, resolved_root=root, sections=args.sections))
     _output_result(result)
 
 
@@ -1068,6 +1068,12 @@ def build_parser():
         ),
     )
     p_show.add_argument("--ids", required=True, nargs="+", metavar="ID", help="One or more ticket IDs (e.g. b.amx t1.nha)")  # noqa: E501
+    p_show.add_argument(
+        "--sections", nargs="+", action="extend", metavar="HEADING",
+        help="Return only exact, case-sensitive ## heading texts (without ##), including headings and nested content "
+             "in body order. Other fields stay unchanged. Missing headings add a per-ticket invalid_argument error; "
+             "other IDs still return (status success, exit 0). May be repeated.",
+    )
     p_show.set_defaults(func=handle_show_ticket)
 
     # --- update-ticket ---

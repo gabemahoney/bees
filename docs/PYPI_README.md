@@ -24,6 +24,7 @@ You are now ready to start using Bees.
 - No database required
 - Human-navigable `index.md` per hive (with optional Mermaid dependency graphs)
 - Tickets can carry an optional integer priority
+- Read named body sections with `show-ticket` with `--sections` (MCP `show_ticket`'s `sections`) while keeping the ticket fields
 
 🐝 **Simple but powerful YAML query pipeline designed for your agent**
 - Traverse parent/child and peer dependency relationships

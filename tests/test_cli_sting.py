@@ -320,3 +320,12 @@ class TestOutput:
         assert len(rows) > 5
         columns = {re.match(r"^  [a-z][a-z-]+ +", line).end() for line in rows}
         assert len(columns) == 1, columns
+
+    def test_section_selection_reference_matches_parser(self):
+        args = build_parser().parse_args([
+            "show-ticket", "--ids", "b.amx", "--sections", "Description", "Progress",
+        ])
+        assert args.sections == ["Description", "Progress"]
+        assert 'bees show-ticket --ids b.amx --sections "Description" "Progress"' in _CLI_REFERENCE
+        assert "case-sensitive" in _CLI_REFERENCE
+        assert "invalid_argument" in _CLI_REFERENCE

@@ -562,6 +562,7 @@ bees create-ticket --ticket-type bee --title "Bug fix" --hive backend
 bees create-ticket --ticket-type bee --title "Long writeup" --hive backend --body "stub - see appended chunks"
 bees create-ticket --ticket-type bee --title "From file" --hive backend --body-file ./writeup.md
 bees show-ticket --ids b.amx t1.amx.12
+bees show-ticket --ids b.amx --sections "Description" "Progress"
 bees update-ticket --ids b.amx --status worker --tags '["urgent"]'
 bees update-ticket --ids b.amx --add-tags '["reviewed"]' --remove-tags '["urgent"]'
 bees update-ticket --ids b.amx b.x4f --status worker
@@ -593,6 +594,14 @@ The two kinds of flag treat escape sequences differently. The inline `--body` an
 The MCP tools expose equivalent `body_file` and `chunk_file` parameters with the same semantics: `create_ticket` and `update_ticket` accept `body_file` as an alternative to `body`, and `append_ticket_body` accepts `chunk_file` as an alternative to `chunk`. In both cases the parameters are mutually exclusive. The 10000-character cap applies only to the inline `body` and `chunk` parameters; `body_file` and `chunk_file` have no size limit. Escape sequences work as on the CLI: inline `body` and `chunk` expand a literal `\n` or `\t`, while `body_file` and `chunk_file` content is stored as written. The one difference from the CLI is that stdin (`"-"`) is not supported in the MCP context — content that would otherwise come from stdin must be passed inline, or written to a file first if it holds literal escape sequences.
 
 MCP `update_ticket` likewise rejects `body: null` or an empty or whitespace-only `body_file` with `status: error`, `error_type: invalid_argument` and no writes in single or batch mode; use inline `body=""` with a single ID string to clear explicitly. Omitted `body` leaves it unchanged; inline `body=" "` remains accepted and file bodies containing text keep their surrounding whitespace. Empty-file creation and empty append behavior are unchanged.
+
+### Read selected body sections
+
+Use `show-ticket --sections "Description" "Progress"` or MCP `show_ticket` with `sections=["Description", "Progress"]` to read part of a long body. Supply exact, case-sensitive `##` heading text without the `##` prefix. The CLI accepts several headings after `--sections`, and the flag may be repeated. Omitting it (or passing MCP `sections: null` or `sections: []`) returns the full body.
+
+Only `body` changes in the returned ticket: frontmatter fields and resolved references are returned as usual. Each selected section includes its heading and all following content up to the next `##` heading or end of body, including nested headings. Preamble is omitted. Selected sections retain their original order and whitespace; every occurrence of a repeated heading is included, and requesting the same heading twice does not duplicate content. Headings inside fenced code blocks do not select or end sections.
+
+The selection applies independently to every requested ID. If any requested heading is absent, that ticket is omitted from `tickets` and gets an `errors` entry with `id`, `error_type: invalid_argument`, and a `reason` naming the missing headings with “matched 0 times”. Other tickets still return their selected bodies; `not_found` and archive hints work as usual. Per-ticket errors retain `status: success` and CLI exit 0, even if no ticket matches, so inspect `errors`. A non-null, non-list `sections` value, a non-string or null list item, or an empty heading string returns a request-wide structured `status: error`, `error_type: invalid_argument` result (CLI exit 1). MCP returns this as normal tool data rather than a framework validation error; values are not coerced. No ticket is written.
 
 ### Edit text within a section
 

@@ -540,7 +540,7 @@ Errors: `invalid_ticket_type`, `invalid_parent`, `invalid_children`, `invalid_st
 
 ### 8.2 Show Ticket
 
-Parameters: `ticket_ids` (list of IDs)
+Parameters: `ticket_ids` (list of IDs), optional `sections` (list of exact, case-sensitive `##` heading texts without the prefix).
 
 Returns:
 ```json
@@ -555,10 +555,14 @@ Returns:
 - Invalid ID format → goes to `errors` as `{"id": "<ID as given>", "reason": "Invalid ticket ID format", "error_type": "invalid_ticket_id"}`; never passed to live ticket path lookup. A matching archived Long-Form ID or bare GUID stays in `errors`, but its `error_type` becomes `archived_ticket` and its `reason` becomes its archive hint's `message`
 - Per-ID errors do not fail the call or prevent other IDs from being reported. Even when every ID is invalid, return `status: success` with empty `tickets` and `not_found` arrays and one `errors` entry per invalid ID (CLI exit 0)
 - Valid ticket ID but no live ticket → goes to `not_found`, including a matching archived ticket ID
-- Found ticket → fully populated in `tickets` array
+- Found ticket → fully populated in `tickets` array, with only its returned body restricted when `sections` is supplied
 - Found ticket whose file cannot be read or parsed (bad YAML, no `schema_version`, no closing `---`) → goes to `errors` as `{"id", "reason": "Failed to read ticket <id>: ..."}` and is left out of `tickets`; the call still succeeds and the other IDs are reported as usual
 - Reference materials are resolved per-entry using named resolvers (each entry augmented with a `resolved` key)
 - `priority` is always returned for every found ticket: the stored integer, or `null` when the ticket has no priority. A stored value that is not a valid integer (e.g. `"2"`, `true`, `1.5`, hand-edited into the file) is returned as read, not coerced or hidden; the linter flags it
+
+With `sections`, return each selected heading and its content through the next `##` heading or end of body, including nested headings. Ignore headings inside fenced code blocks. Omit preamble and unselected sections, keep original body order and whitespace, include all occurrences of repeated headings, and do not duplicate content for repeated requested names. Omitted, null or empty-list `sections` returns the full body. All other ticket fields and reference resolution remain unchanged; no files are written.
+
+Selection applies independently per ticket. If any requested heading is absent, omit that ticket from `tickets` and add an `errors` entry with its `id`, `error_type: invalid_argument` and a `reason` naming the missing headings with “matched 0 times”. Other IDs still return, with `status: success` and CLI exit 0 even when every ticket has a section error. A non-null, non-list `sections` value, a non-string or null list item, or an empty heading string returns a request-wide structured `status: error`, `error_type: invalid_argument` result (CLI exit 1). MCP returns this as normal tool data rather than a framework validation error; values are not coerced.
 
 `archive_hints` is an optional top-level list, present only when at least one unresolved input ID matches an archived ticket. Each entry has `id` (the input as given), `message` (the archive locations and instruction to open the files directly), and `matches` (a list of objects with registered `hive` name and absolute file `path`). There is one entry per distinct matched input ID, ordered by first input occurrence; repeated IDs keep their existing response entries. Every matching location is listed, in hive search order and then path order, including multiple files in one hive or matches across hives.
 
@@ -1387,7 +1391,7 @@ CLI argument errors use `usage_error` (exit 2), including malformed JSON. CLI JS
 | Command | Key Arguments |
 |---------|--------------|
 | `create-ticket` | `--ticket-type --title --hive [--body \| --body-file --parent --children --up-deps --down-deps --tags --status --priority --reference-materials]` |
-| `show-ticket` | `--ids ID [ID ...]` |
+| `show-ticket` | `--ids ID [ID ...] [--sections HEADING [HEADING ...]]` |
 | `update-ticket` | `--ids ID [ID ...] [--title --body \| --body-file --status --priority --tags --up-deps --down-deps --reference-materials --add-tags --remove-tags --hive]` |
 | `append-ticket-body` | `--ticket-id (--chunk \| --chunk-file) [--hive]` |
 | `edit-ticket-body` | `--ticket-id --old --new [--replace-all] [--hive]` |
@@ -1452,7 +1456,7 @@ The MCP server needs to know which repository the caller is working in, so it ca
 | `append_ticket_body` | `append-ticket-body` | Appends to a live ticket's body; missing targets keep `ticket_not_found`, with optional `archive_hints` (Appendix E) |
 | `edit_ticket_body` | `edit-ticket-body` | Exact find-and-replace within a live ticket body; optional replace-all and optimistic concurrent-change check (Appendix E) |
 | `delete_ticket` | `delete-ticket` | Accepts single ID or list; optional `archive_hints` preserves their distinct outcomes (§8.4) |
-| `show_ticket` | `show-ticket` | Returns `{tickets, not_found, errors}` with optional `archive_hints` for matching archived input IDs (§8.2) |
+| `show_ticket` | `show-ticket` | Optional `sections` selects `##` body sections; returns `{tickets, not_found, errors}` with optional `archive_hints` for matching archived input IDs (§8.2) |
 | `get_types` | `get-types` | |
 | `set_types` | `set-types` | |
 | `get_status_values` | `get-status-values` | |
@@ -1497,7 +1501,7 @@ Logic:
 2. Scan Claude config locations for bees MCP server entry → if found, exit 0 silently
 3. If no MCP detected: print CLI reference to stdout and exit 0
 
-The CLI reference lists every ticket command; the integration commands `sting`, `setup` and `serve` are left out. It also includes a query quick reference: both one-line flow-style `--query-yaml` examples, what `report` changes in the result, the reportable fields (including `priority`), the non-reportable fields (`body`, `reference_materials`, read with `show-ticket`), and the priority search terms. The examples, field lists and priority terms come from the same constants as `execute-freeform-query -h`.
+The CLI reference documents `show-ticket --sections` for exact `##` body section selection with unchanged ticket fields and per-ID missing-heading errors. It lists every ticket command; the integration commands `sting`, `setup` and `serve` are left out. It also includes a query quick reference: both one-line flow-style `--query-yaml` examples, what `report` changes in the result, the reportable fields (including `priority`), the non-reportable fields (`body`, `reference_materials`, read with `show-ticket`), and the priority search terms. The examples, field lists and priority terms come from the same constants as `execute-freeform-query -h`.
 
 MCP entry detection regex: `(?i)(?:^|[-_])bees(?:$|[-_])` (matches `bees`, `bees-mcp` but not `frisbees`)
 
@@ -1806,6 +1810,7 @@ An archived ticket's ID gets an `archive_hints` entry with its hive and file pat
 
 Args:
 - `ticket_ids`: List of ticket IDs to retrieve (e.g., ["b.amx", "b.xyz"]).
+- `sections`: Optional exact, case-sensitive `##` heading texts without the prefix (e.g., ["Description", "Progress"]). Includes headings and nested content in body order; other fields stay unchanged. Omitted or [] returns full bodies. Missing headings omit that ticket with a per-ID `invalid_argument` error; other IDs still return (§8.2).
 
 ### `get_types`
 Shows allowed ticket types for all available hives.
@@ -2180,7 +2185,8 @@ Note: `--body` and `--body-file` are mutually exclusive; pass `--body-file -` to
 ### `bees show-ticket`
 
 ```
-usage: bees show-ticket [-h] --ids ID [ID ...] [--test-config [TEST_CONFIG]]
+usage: bees show-ticket [-h] --ids ID [ID ...] [--sections HEADING [HEADING ...]]
+                        [--test-config [TEST_CONFIG]]
                         [--config CONFIG]
 
 Retrieve one or more tickets. Invalid-format IDs go to errors with id, reason
@@ -2193,6 +2199,12 @@ archive_hints entry with its hive and file path.
 options:
   -h, --help            show this help message and exit
   --ids ID [ID ...]     One or more ticket IDs (e.g. b.amx t1.nha)
+  --sections HEADING [HEADING ...]
+                        Exact, case-sensitive ## heading texts without ##.
+                        Includes headings and nested content in body order.
+                        Other fields are unchanged; missing headings add a
+                        per-ticket invalid_argument error (status success, exit 0).
+                        May be repeated.
   --test-config [TEST_CONFIG]
   --config CONFIG
 ```
