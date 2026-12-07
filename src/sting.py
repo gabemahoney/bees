@@ -48,7 +48,7 @@ Run bees <command> -h for full usage on any command.
 Run bees --version (or -V) to print the installed bees-md version as JSON.
 
   create-ticket           Create a bee or child-tier ticket
-  show-ticket             Retrieve tickets; --sections HEADING [HEADING ...] selects ## body sections
+  show-ticket             Retrieve tickets; --match REGEX extracts body text into matches
   update-ticket           Update ticket fields; supports batch mode for status/tags
   append-ticket-body      Append text to a ticket's body
   edit-ticket-body        Replace exact text inside a ticket's body
@@ -75,11 +75,13 @@ Run bees --version (or -V) to print the installed bees-md version as JSON.
   clone                   Copy a bee and its child subtree with fresh IDs
   update-config           Apply pending schema migrations to global config (--details for preview)
 
-Select body sections by exact, case-sensitive heading text (without ##), e.g.
-  bees show-ticket --ids b.amx --sections "Description" "Progress"
-Selected bodies include headings and nested content in body order; other fields stay unchanged.
-Unknown headings omit that ticket and add a per-ID invalid_argument error; other IDs still
-return with status success (exit 0). Omit --sections for full bodies.
+Match body text with one Python regex (MULTILINE and DOTALL; inline flags can override), e.g.
+  bees show-ticket --ids b.amx --match "BEGIN.*?END"
+Each ticket returns matches instead of body: all non-empty, non-overlapping full match texts
+in body order; other fields stay unchanged. Bodies are plain text, with no markup interpreted.
+No non-empty matches omits that ticket with a per-ID invalid_argument error naming the pattern;
+other IDs still return with status success (exit 0). An invalid regex or empty pattern fails
+the request (invalid_argument, exit 1). Omit --match for full bodies (MCP match: null also works).
 
 Queries: pass --query-yaml as one single-quoted YAML flow-style argument, e.g.
   bees execute-freeform-query --query-yaml '{QUERY_YAML_EXAMPLE}'

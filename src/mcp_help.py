@@ -248,15 +248,16 @@ def _help() -> dict[str, Any]:
         },
         {
             "name": "show_ticket",
-            "description": "Retrieve tickets; optionally select exact ## body sections while retaining other fields. "
-                           "Unknown headings omit that ticket and add a per-ID invalid_argument error; "
-                           "other IDs still return with status success.",
+            "description": "Retrieve tickets; optional match replaces body with matches while retaining other fields. "
+                           "No non-empty matches omits that ticket with a per-ID invalid_argument error; "
+                           "other IDs still return with status success. An invalid regex, empty pattern or "
+                           "non-string match returns a request-wide structured invalid_argument result.",
             "parameters": [
                 {"name": "ticket_ids", "type": "list[str]", "required": True, "description": "Ticket IDs to retrieve"},
-                {"name": "sections", "type": "list[str]", "required": False,
-                 "description": "Exact, case-sensitive heading texts without ##. Includes headings and nested content "
-                                "in body order, all repeated-heading occurrences; ignores fenced code headings. "
-                                "Omitted or [] returns full bodies."},
+                {"name": "match", "type": "str", "required": False,
+                 "description": "Python regex with MULTILINE and DOTALL (overridable with inline flags). "
+                                "Returns non-empty, non-overlapping full match texts in body order as matches. "
+                                "Bodies are plain text. Omitted or null returns full bodies."},
             ],
         },
         {

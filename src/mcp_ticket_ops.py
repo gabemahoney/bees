@@ -2023,40 +2023,8 @@ def _apply_show_ticket_archive_hints(result: dict[str, Any], archive_hints: list
             error["error_type"] = "archived_ticket"
 
 
-def _select_body_sections(body: str, sections: list[str]) -> str:
-    """Keep exact level-two sections in body order, ignoring fenced code headings."""
-    selected = set(sections)
-    found = set()
-    output = []
-    include = False
-    fence_char = None
-    fence_length = 0
-    for line in body.splitlines(keepends=True):
-        fence = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line.rstrip("\r\n"))
-        if fence_char:
-            if fence and fence[1][0] == fence_char and len(fence[1]) >= fence_length and not fence[2].strip():
-                fence_char = None
-        elif fence and (fence[1][0] == "~" or "`" not in fence[2]):
-            fence_char, fence_length = fence[1][0], len(fence[1])
-        else:
-            heading = re.match(r"^ {0,3}##(?:[ \t]+(.*)|$)", line.rstrip("\r\n"))
-            if heading:
-                text = re.sub(r"[ \t]+#+[ \t]*$", "", heading[1] or "").strip()
-                include = text in selected
-                found.add(text)
-        if include:
-            output.append(line)
-    missing = [section for section in dict.fromkeys(sections) if section not in found]
-    if missing:
-        raise ValueError(
-            f"Section heading(s) {', '.join(repr(section) for section in missing)} matched 0 times; "
-            "expected at least one ## heading match for each section"
-        )
-    return "".join(output)
-
-
 async def _show_ticket(
-    ticket_ids: list[str], resolved_root: Path | None = None, *, sections: list[str] | None = None,
+    ticket_ids: list[str], resolved_root: Path | None = None, *, match: str | None = None,
 ) -> dict[str, Any]:
     """
     Retrieve and return ticket data for one or more ticket IDs.
@@ -2064,11 +2032,10 @@ async def _show_ticket(
     Args:
         ticket_ids: List of ticket IDs to retrieve (e.g., ['b.Amx', 'b.Xyz'])
         resolved_root: Pre-resolved repo root path (injected by adapter)
-        sections: Exact, case-sensitive level-two heading texts (without ##).
-            None or [] returns the full body. Selected sections include headings
-            and nested content, in body order; repeated headings are all included.
-            Missing headings omit that ticket and add an invalid_argument error
-            naming the headings, without suppressing other tickets or fields.
+        match: Optional Python regex, compiled with MULTILINE and DOTALL.
+            Replaces body with matches: non-empty, non-overlapping full match
+            texts in body order. None returns the full body. A ticket with no
+            non-empty matches gets a per-ticket invalid_argument error.
 
     Returns:
         dict: Bulk response with ticket data
@@ -2103,9 +2070,11 @@ async def _show_ticket(
         "matches": [{"hive": <registered hive name>, "path": <absolute file path>}]}.
         Archived ticket-ID misses stay in `not_found`.
 
-        Missing section headings omit only the affected ticket and add an
-        `errors` entry with `id`, `reason` naming the headings and `error_type`
-        `invalid_argument`. Malformed section arguments fail the request.
+        With match supplied, each ticket has `matches`: list[str] instead of
+        `body`. No non-empty matches omits only the affected ticket and adds an
+        `errors` entry with `id`, `reason` naming the pattern and `error_type`
+        `invalid_argument`. An invalid regex, empty pattern or non-string match
+        fails the request with invalid_argument.
 
         `not_found` contains IDs of tickets that could not be located.
         `errors` contains unmatched invalid-format IDs as {"id": <ID as given>,
@@ -2125,11 +2094,16 @@ async def _show_ticket(
     # Local import to avoid circular dependency (mcp_reference_ops imports find_hive_for_ticket from here)
     from .mcp_reference_ops import _resolve_references  # noqa: PLC0415
 
-    if sections is not None and (
-        not isinstance(sections, list) or any(not isinstance(section, str) or not section for section in sections)
-    ):
-        return {"status": "error", "error_type": "invalid_argument",
-                "message": "sections must be a list of nonempty heading strings"}
+    pattern = None
+    if match is not None:
+        if not isinstance(match, str) or not match:
+            return {"status": "error", "error_type": "invalid_argument",
+                    "message": "match must be a non-empty regex string"}
+        try:
+            pattern = re.compile(match, re.MULTILINE | re.DOTALL)
+        except (re.error, OverflowError, RecursionError) as exc:
+            return {"status": "error", "error_type": "invalid_argument",
+                    "message": f"Invalid match regex {match!r}: {exc}"}
 
     if not ticket_ids:
         return {"status": "success", "tickets": [], "not_found": [], "errors": []}
@@ -2177,11 +2151,15 @@ async def _show_ticket(
             resolved_hive, ticket_path = path_map[ticket_id]
             ticket = read_ticket(ticket_id, file_path=ticket_path)
 
-            try:
-                body = _select_body_sections(ticket.body, sections) if sections else ticket.body
-            except ValueError as exc:
-                errors.append({"id": ticket_id, "reason": str(exc), "error_type": "invalid_argument"})
+            matches = (
+                [found.group(0) for found in pattern.finditer(ticket.body) if found.start() != found.end()]
+                if pattern is not None else None
+            )
+            if matches is not None and not matches:
+                errors.append({"id": ticket_id, "reason": f"Pattern {match!r} had no non-empty matches",
+                               "error_type": "invalid_argument"})
                 continue
+            body_data = {"body": ticket.body} if matches is None else {"matches": matches}
 
             # Resolve reference_materials for bee tickets via resolver pipeline
             if ticket.type == "bee":
@@ -2200,7 +2178,7 @@ async def _show_ticket(
                 "ticket_id": ticket.id,
                 "ticket_type": ticket.type,
                 "title": ticket.title,
-                "body": body,
+                **body_data,
                 "tags": ticket.tags,
                 "parent": ticket.parent,
                 "children": ticket.children,

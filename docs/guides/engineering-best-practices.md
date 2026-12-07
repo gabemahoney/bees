@@ -21,6 +21,7 @@ Code should be consistent with its neighbors and no more complex than necessary.
 - **Separate concerns.** Business logic, API handling, and data access belong in different layers. Don't mix them.
 - **YAGNI.** Don't build abstractions for hypothetical future requirements. Three similar lines of code are better than a premature helper function.
 - **Keep interfaces consistent.** If similar modules expose similar APIs, a new module should too.
+- **Treat ticket bodies as plain text.** Bees never assumes a lexical or semantic structure in ticket bodies: no headings, sections or markup are required or interpreted. Body features work on plain text and caller-supplied patterns.
 
 ## 3. Security & Correctness
 

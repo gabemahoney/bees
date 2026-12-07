@@ -562,7 +562,7 @@ bees create-ticket --ticket-type bee --title "Bug fix" --hive backend
 bees create-ticket --ticket-type bee --title "Long writeup" --hive backend --body "stub - see appended chunks"
 bees create-ticket --ticket-type bee --title "From file" --hive backend --body-file ./writeup.md
 bees show-ticket --ids b.amx t1.amx.12
-bees show-ticket --ids b.amx --sections "Description" "Progress"
+bees show-ticket --ids b.amx --match "BEGIN.*?END"
 bees update-ticket --ids b.amx --status worker --tags '["urgent"]'
 bees update-ticket --ids b.amx --add-tags '["reviewed"]' --remove-tags '["urgent"]'
 bees update-ticket --ids b.amx b.x4f --status worker
@@ -595,13 +595,17 @@ The MCP tools expose equivalent `body_file` and `chunk_file` parameters with the
 
 MCP `update_ticket` likewise rejects `body: null` or an empty or whitespace-only `body_file` with `status: error`, `error_type: invalid_argument` and no writes in single or batch mode; use inline `body=""` with a single ID string to clear explicitly. Omitted `body` leaves it unchanged; inline `body=" "` remains accepted and file bodies containing text keep their surrounding whitespace. Empty-file creation and empty append behavior are unchanged.
 
-### Read selected body sections
+### Read matching body text
 
-Use `show-ticket --sections "Description" "Progress"` or MCP `show_ticket` with `sections=["Description", "Progress"]` to read part of a long body. Supply exact, case-sensitive `##` heading text without the `##` prefix. The CLI accepts several headings after `--sections`, and the flag may be repeated. Omitting it (or passing MCP `sections: null` or `sections: []`) returns the full body.
+Use `show-ticket --match "BEGIN.*?END"` or MCP `show_ticket` with `match="BEGIN.*?END"` to extract text from each requested body. The CLI takes one regex value. Omitting it (or passing MCP `match: null`) returns the full body.
 
-Only `body` changes in the returned ticket: frontmatter fields and resolved references are returned as usual. Each selected section includes its heading and all following content up to the next `##` heading or end of body, including nested headings. Preamble is omitted. Selected sections retain their original order and whitespace; every occurrence of a repeated heading is included, and requesting the same heading twice does not duplicate content. Headings inside fenced code blocks do not select or end sections.
+Patterns use Python regular expressions with MULTILINE and DOTALL enabled: `.` crosses newlines and `^`/`$` anchor at line starts and ends. Inline flags can override these defaults, for example `(?-s:.)` matches individual characters except newlines. Bodies are plain text; no headings, sections or markup are interpreted.
 
-The selection applies independently to every requested ID. If any requested heading is absent, that ticket is omitted from `tickets` and gets an `errors` entry with `id`, `error_type: invalid_argument`, and a `reason` naming the missing headings with “matched 0 times”. Other tickets still return their selected bodies; `not_found` and archive hints work as usual. Per-ticket errors retain `status: success` and CLI exit 0, even if no ticket matches, so inspect `errors`. A non-null, non-list `sections` value, a non-string or null list item, or an empty heading string returns a request-wide structured `status: error`, `error_type: invalid_argument` result (CLI exit 1). MCP returns this as normal tool data rather than a framework validation error; values are not coerced. No ticket is written.
+Each returned ticket omits `body` and instead has `matches`: a list of all non-empty, non-overlapping full match texts (group 0), in body order. Capture groups do not change the returned shape. Zero-width matches are skipped. Every other field, including resolved references, is returned as usual, and no ticket is written.
+
+Matching applies independently to each requested ID. A ticket with no non-empty matches is omitted from `tickets` and gets an `errors` entry with `id`, `error_type: invalid_argument`, and a `reason` naming the pattern. Other tickets still return; `not_found` and archive hints work as usual. Per-ticket errors retain `status: success` and CLI exit 0, even if no ticket matches, so inspect `errors`.
+
+An invalid regex, empty pattern or non-string, non-null `match` returns a request-wide structured `status: error`, `error_type: invalid_argument` result (CLI exit 1). MCP returns this as normal tool data rather than a framework validation error; values are not coerced. An empty string is an error, while omitted or null `match` returns the full body.
 
 ### Edit text within a section
 

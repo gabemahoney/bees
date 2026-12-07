@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Add CLI `show-ticket --sections` and MCP `show_ticket(sections=...)` to read named `##` body sections with the usual ticket fields; missing headings return per-ticket errors (b.s1k).
+- Add CLI `show-ticket --match REGEX` and MCP `show_ticket(match=...)` to return all non-empty regex matches across body lines, with the usual ticket fields and per-ticket no-match errors (b.z89).
 
 - Complete `bees sting`'s ticket command reference with body editing, cloning and resolver commands, guard it against parser drift, and point `update-ticket -h` to `edit-ticket-body` for section edits (b.8ms).
 

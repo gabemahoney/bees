@@ -321,11 +321,11 @@ class TestOutput:
         columns = {re.match(r"^  [a-z][a-z-]+ +", line).end() for line in rows}
         assert len(columns) == 1, columns
 
-    def test_section_selection_reference_matches_parser(self):
+    def test_match_reference_matches_parser(self):
         args = build_parser().parse_args([
-            "show-ticket", "--ids", "b.amx", "--sections", "Description", "Progress",
+            "show-ticket", "--ids", "b.amx", "--match", "BEGIN.*?END",
         ])
-        assert args.sections == ["Description", "Progress"]
-        assert 'bees show-ticket --ids b.amx --sections "Description" "Progress"' in _CLI_REFERENCE
-        assert "case-sensitive" in _CLI_REFERENCE
+        assert args.match == "BEGIN.*?END"
+        assert 'bees show-ticket --ids b.amx --match "BEGIN.*?END"' in _CLI_REFERENCE
+        assert "MULTILINE and DOTALL" in _CLI_REFERENCE
         assert "invalid_argument" in _CLI_REFERENCE

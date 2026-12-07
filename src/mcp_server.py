@@ -634,21 +634,22 @@ async def show_ticket(
     ticket_ids: list[str],
     ctx: Context | None = None,
     repo_root: str | None = None,
-    sections: Annotated[Any, WithJsonSchema({
-        "anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}],
+    match: Annotated[Any, WithJsonSchema({
+        "anyOf": [{"type": "string"}, {"type": "null"}],
     })] = None,
 ) -> dict[str, Any]:
     """Retrieve one or more tickets by ID.
 
     Every ticket entry includes `priority`: the integer, or null when unset.
-    Optional `sections` selects exact, case-sensitive ## heading texts (without
-    ##). Bodies retain selected headings and nested content in body order,
-    including all occurrences of repeated headings; other fields are unchanged.
-    Omitted or empty sections returns the full body. Unknown headings omit that
-    ticket and add an invalid_argument error naming them; other IDs still return
-    with status success. Headings inside fenced code blocks are ignored.
-    The core validates uncoerced sections so malformed containers or items
-    return a structured status error, error_type invalid_argument tool result.
+    Optional `match` is a Python regex with MULTILINE and DOTALL enabled (inline
+    flags can override them). Each ticket returns `matches` instead of `body`:
+    all non-empty, non-overlapping full match texts in body order. Other fields
+    are unchanged. Omitted or null match returns the full body. No non-empty
+    matches omits that ticket and adds an invalid_argument error naming the
+    pattern; other IDs still return with status success. Bodies are plain text;
+    no markup is interpreted. The core validates uncoerced match values so an
+    invalid regex, empty pattern or non-string value returns a structured
+    status error, error_type invalid_argument tool result.
     Invalid-format IDs go to `errors` with `id`, `reason` and
     `error_type: invalid_ticket_id`, except matching archived Long-Form IDs and
     bare GUIDs, which stay in `errors` with `error_type: archived_ticket` and the
@@ -658,7 +659,7 @@ async def show_ticket(
 
     Args:
         ticket_ids: List of ticket IDs to retrieve (e.g., ["b.amx", "b.xyz"]).
-        sections: Optional list of body section headings, e.g. ["Description", "Progress"].
+        match: Optional regex to extract body text, e.g. "BEGIN.*?END".
     """
     if ctx:
         resolved_root = await resolve_repo_root(ctx, repo_root)
@@ -668,7 +669,7 @@ async def show_ticket(
         return await _show_ticket(
             ticket_ids=ticket_ids,
             resolved_root=resolved_root,
-            sections=sections,
+            match=match,
         )
 
 
