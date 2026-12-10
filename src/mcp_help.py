@@ -7,6 +7,8 @@ for all available MCP tools, their parameters, and core system concepts.
 
 from typing import Any
 
+from .query_parser import MULTI_ID_QUERY_YAML
+
 
 def _help() -> dict[str, Any]:
     """
@@ -90,7 +92,8 @@ def _help() -> dict[str, Any]:
     QUERIES
     - Multi-stage pipeline: Each stage filters or traverses previous result set
     - Terms in one stage AND together, so two different id= terms never match.
-    - Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
+    - Use id~ alternation to select several known tickets, e.g.:
+        @MULTI_ID_QUERY_YAML@
     - Search terms (AND logic): type=, id=, id~regex, status=, title~regex, tag~regex, hive=, hive~regex
     - Priority terms (search): priority=N, priority!=N, priority<N, priority<=N, priority>N, priority>=N
       (N an integer, negatives allowed); priority=none matches only tickets with no priority
@@ -527,7 +530,8 @@ DEPENDENCIES
 QUERIES
 - Multi-stage pipeline: Each stage filters or traverses previous result set
 - Terms in one stage AND together, so two different id= terms never match.
-- Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
+- Use id~ alternation to select several known tickets, e.g.:
+    @MULTI_ID_QUERY_YAML@
 - Search terms (AND logic): type=, id=, id~regex, status=, title~regex, tag~regex, hive=, hive~regex
 - Priority terms (search): priority=N, priority!=N, priority<N, priority<=N, priority>N, priority>=N
   (N an integer, negatives allowed); priority=none matches only tickets with no priority
@@ -536,4 +540,8 @@ QUERIES
 - Named queries: Stored in ~/.bees/config.json under named_queries, validated on save
 """
 
+    concepts = concepts.replace("@MULTI_ID_QUERY_YAML@", MULTI_ID_QUERY_YAML)
     return {"status": "success", "commands": commands, "concepts": concepts}
+
+
+_help.__doc__ = _help.__doc__.replace("@MULTI_ID_QUERY_YAML@", MULTI_ID_QUERY_YAML)

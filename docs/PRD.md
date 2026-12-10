@@ -1890,7 +1890,8 @@ Args:
 Register a named query for reuse. See execute_freeform_query for query syntax.
 
 Terms in one stage AND together, so two different id= terms never match.
-Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
+Use id~ alternation to select several known tickets, e.g.:
+    {stages: [["id~^(b[.]aaa|b[.]bbb)$"]], report: [title, ticket_status]}
 
 The query YAML may include an optional "report" key (list of field names). When present, execute_named_query returns "tickets" (list of dicts, one per match, holding ticket_id plus the listed fields) instead of "ticket_ids" (list of strings). ticket_id is always included and should not be listed.
 
@@ -1921,7 +1922,8 @@ Args:
 Execute a YAML query pipeline without saving it.
 
 Terms in one stage AND together, so two different id= terms never match.
-Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
+Use id~ alternation to select several known tickets, e.g.:
+    {stages: [["id~^(b[.]aaa|b[.]bbb)$"]], report: [title, ticket_status]}
 
 The query must be a YAML dict with a "stages" key and an optional "report" key. Each stage is a list of terms. Stages execute sequentially — results from stage N are passed into stage N+1 as the working set to filter or traverse.
 
@@ -2340,7 +2342,8 @@ usage: bees add-named-query --query-name NAME --query-yaml YAML
 Save a query for reuse; run it later with execute-named-query.
 
 Terms in one stage AND together, so two different id= terms never match.
-Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
+Use id~ alternation to select several known tickets, e.g.:
+  bees execute-freeform-query --query-yaml '{stages: [["id~^(b[.]aaa|b[.]bbb)$"]], report: [title, ticket_status]}'
 
 The query is a YAML dict with a 'stages' key and an optional 'report' key,
 written the same way as for execute-freeform-query (run
@@ -2366,7 +2369,8 @@ Report (optional) — same section as execute-freeform-query (below)
                           '{stages: [[type=bee, status=pupa], [children]]}'
                           '{stages: [[type=bee, status=pupa]], report: [title, ticket_status]}'
                         Terms in one stage AND together, so two different id= terms never match.
-                        Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
+                        Use id~ alternation to select several known tickets, e.g.:
+                          bees execute-freeform-query --query-yaml '{stages: [["id~^(b[.]aaa|b[.]bbb)$"]], report: [title, ticket_status]}'
   --scope {global,repo} Where to store: "global" (all repos) or "repo". Default: global
 ```
 
@@ -2386,7 +2390,8 @@ usage: bees execute-freeform-query --query-yaml YAML
 Execute a YAML query pipeline against tickets.
 
 Terms in one stage AND together, so two different id= terms never match.
-Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
+Use id~ alternation to select several known tickets, e.g.:
+  bees execute-freeform-query --query-yaml '{stages: [["id~^(b[.]aaa|b[.]bbb)$"]], report: [title, ticket_status]}'
 
 The query must be a YAML dict with a 'stages' key and an optional 'report' key.
 Pass the query as one single-quoted argument in YAML flow style:
@@ -2413,7 +2418,8 @@ Report (optional) — return ticket fields instead of bare IDs:
                           '{stages: [[type=bee, status=pupa], [children]]}'
                           '{stages: [[type=bee, status=pupa]], report: [title, ticket_status]}'
                         Terms in one stage AND together, so two different id= terms never match.
-                        Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
+                        Use id~ alternation to select several known tickets, e.g.:
+                          bees execute-freeform-query --query-yaml '{stages: [["id~^(b[.]aaa|b[.]bbb)$"]], report: [title, ticket_status]}'
 ```
 
 ### `bees delete-named-query`

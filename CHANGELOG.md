@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix multi-ID query examples in CLI help, sting, MCP help and reference docs to show a complete flow-style query with the regex term double-quoted (b.k7n, GH#43).
+
 ## 0.9.6 (2026-12-07)
 
 Behaviour changes:

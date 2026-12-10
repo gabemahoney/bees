@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass
 
 __all__ = [
+    "MULTI_ID_QUERY_YAML",
     "NON_REPORTABLE_FIELDS",
     "QUERY_YAML_EXAMPLE",
     "REPORT_QUERY_YAML_EXAMPLE",
@@ -42,6 +43,9 @@ NON_REPORTABLE_FIELDS: frozenset[str] = frozenset({"body", "reference_materials"
 # They work typed into a shell inside single quotes, with no newline escapes.
 QUERY_YAML_EXAMPLE = "{stages: [[type=bee, status=pupa], [children]]}"
 REPORT_QUERY_YAML_EXAMPLE = "{stages: [[type=bee, status=pupa]], report: [title, ticket_status]}"
+
+# Bare YAML shared by CLI commands and MCP query_yaml examples; callers add shell quotes only for CLI.
+MULTI_ID_QUERY_YAML = '{stages: [["id~^(b[.]aaa|b[.]bbb)$"]], report: [title, ticket_status]}'
 
 # Help for the priority search terms, shared by the CLI help, the sting reference and the
 # MCP tool descriptions so they can't drift. Plain lines with no indent; callers indent them.

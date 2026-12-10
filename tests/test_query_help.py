@@ -15,6 +15,8 @@ SCOPE - Tests that belong here:
     shell would, is one --query-yaml argument and runs against a test hive
   - The double-quoted regex term with doubled backslashes in the CLI and MCP
     execute_freeform_query help matches literal brackets when used as written
+  - Multi-ID examples on CLI, sting, MCP tool descriptions and private MCP help references
+    select two tickets and exclude a third
   - The undertaker query examples (MCP tool description, module docstring) parse
 
 SCOPE - Tests that DON'T belong here:
@@ -32,6 +34,7 @@ import pytest
 import yaml
 
 from src import mcp_undertaker
+from src.mcp_help import _help
 from src.mcp_server import mcp
 from src.query_parser import (
     NON_REPORTABLE_FIELDS,
@@ -59,12 +62,12 @@ def query_env(isolated_bees_env, tmp_path, monkeypatch):
 
 @pytest.fixture
 def pupa_tickets(cli_runner, query_env):
-    """Pupa bee with one child, plus an open bee the help examples filter out; returns (bee_id, child_id)."""
+    """Pupa bee with one child, plus an open bee the help examples filter out; returns all three IDs."""
     create = ["create-ticket", "--hive", "test", "--ticket-type"]
     bee_id = _run(cli_runner, create + ["bee", "--title", "Pupa Bee", "--status", "pupa"])["ticket_id"]
     child_id = _run(cli_runner, create + ["t1", "--title", "Child Task", "--parent", bee_id])["ticket_id"]
-    _run(cli_runner, create + ["bee", "--title", "Open Bee"])
-    return bee_id, child_id
+    other_id = _run(cli_runner, create + ["bee", "--title", "Open Bee"])["ticket_id"]
+    return bee_id, child_id, other_id
 
 
 def _run(cli_runner, argv):
@@ -75,7 +78,11 @@ def _run(cli_runner, argv):
 
 
 def _surface_text(cli_runner, surface):
-    """Return the help text a caller sees on one surface."""
+    """Return public help text or a private mcp_help module reference."""
+    if surface == "module:help-concepts":
+        return _help()["concepts"]
+    if surface == "module:help-description":
+        return _help.__doc__
     if surface.startswith("mcp:"):
         return asyncio.run(mcp.get_tool(surface.removeprefix("mcp:"))).description
     stdout, exit_code = cli_runner(["sting"] if surface == "sting" else [surface, "--help"])
@@ -139,10 +146,45 @@ def test_help_explains_multi_id_selection(cli_runner, query_env, surface):
     assert "id~ alternation to select several known tickets" in text
 
 
+@pytest.mark.parametrize("surface", CLI_SURFACES + MCP_SURFACES + ["module:help-concepts", "module:help-description"])
+def test_multi_id_example_selects_exactly_two_tickets(cli_runner, query_env, monkeypatch, surface):
+    """Execute the displayed multi-ID example, replacing only its two placeholder IDs (b.k7n)."""
+    # Legal IDs deliberately overlap a placeholder, exposing sequential-substitution errors.
+    generated_ids = iter(("b.bbb", "b.ccc", "b.ddd"))
+    monkeypatch.setattr("src.id_utils.generate_ticket_id", lambda **kwargs: next(generated_ids))
+    create = ["create-ticket", "--hive", "test", "--ticket-type", "bee", "--status", "open", "--title"]
+    selected = [_run(cli_runner, create + [title])["ticket_id"] for title in ("First Bee", "Second Bee")]
+    _run(cli_runner, create + ["Excluded Bee"])
+    lines = _surface_text(cli_runner, surface).splitlines()
+    example_line = next(i + 1 for i, line in enumerate(lines) if "select several known tickets, e.g." in line)
+    example = lines[example_line].strip()
+    if surface in CLI_SURFACES:
+        argv = shlex.split(example)
+        assert argv[:3] == ["bees", "execute-freeform-query", "--query-yaml"]
+        assert len(argv) == 4, "example must be one complete command with no trailing punctuation"
+        query_yaml = argv[3]
+    else:
+        # MCP query_yaml is YAML, not a shell argument: preserve quotes and punctuation verbatim.
+        query_yaml = example
+    replacements = dict(zip(("b[.]aaa", "b[.]bbb"), selected, strict=True))
+    query_yaml = re.sub(
+        r"b\[\.\](?:aaa|bbb)", lambda match: replacements[match.group()].replace(".", "[.]"), query_yaml
+    )
+    result = _run(cli_runner, ["execute-freeform-query", "--query-yaml", query_yaml])
+    assert result["result_count"] == 2
+    assert result["tickets"] == sorted(
+        [
+            {"ticket_id": ticket_id, "title": title, "ticket_status": "open"}
+            for ticket_id, title in zip(selected, ("First Bee", "Second Bee"), strict=True)
+        ],
+        key=lambda ticket: ticket["ticket_id"],
+    )
+
+
 @pytest.mark.parametrize("surface", CLI_SURFACES)
 def test_help_examples_run_as_written(cli_runner, pupa_tickets, surface):
     """Every query example in the rendered help is one shell argument and runs as written."""
-    bee_id, child_id = pupa_tickets
+    bee_id, child_id, other_id = pupa_tickets
     commands = _example_commands(_surface_text(cli_runner, surface), surface)
     assert commands, f"no query example found in the {surface} help"
 
@@ -156,7 +198,17 @@ def test_help_examples_run_as_written(cli_runner, pupa_tickets, surface):
         if argv[0] == "add-named-query":
             result = _run(cli_runner, ["execute-named-query", "--query-name", argv[argv.index("--query-name") + 1]])
 
-        if "report" in query:
+        if any(term.startswith("id~") for stage in query["stages"] for term in stage):
+            # Generated IDs may equal the example's placeholders; derive matches from the actual fixtures.
+            fixtures = [(bee_id, "Pupa Bee", "pupa"), (other_id, "Open Bee", "")]
+            assert result["tickets"] == sorted(
+                [
+                    {"ticket_id": ticket_id, "title": title, "ticket_status": status}
+                    for ticket_id, title, status in fixtures if ticket_id in {"b.aaa", "b.bbb"}
+                ],
+                key=lambda ticket: ticket["ticket_id"],
+            )
+        elif "report" in query:
             assert [(t["ticket_id"], t["title"], t["ticket_status"]) for t in result["tickets"]] == [
                 (bee_id, "Pupa Bee", "pupa")
             ]

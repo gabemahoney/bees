@@ -30,7 +30,11 @@ You are now ready to start using Bees.
 - Traverse parent/child and peer dependency relationships
 - Filter by status, ticket type, tags, title, hive, parent, ID, and priority (e.g. `priority<=1`, `priority=none`)
 - Return the ticket fields you choose (title, status, tags, ...) instead of bare IDs
-- Terms in one stage AND together, so two different `id=` terms never match; use `id~` alternation for several known tickets (e.g. `id~^(b[.]aaa|b[.]bbb)$`)
+- Terms in one stage AND together, so two different `id=` terms never match; use `id~` alternation for several known tickets:
+
+  ```bash
+  bees execute-freeform-query --query-yaml '{stages: [["id~^(b[.]aaa|b[.]bbb)$"]], report: [title, ticket_status]}'
+  ```
 - Save named queries for reuse across sessions
 
 🐝 **Attach references to tickets in any format**

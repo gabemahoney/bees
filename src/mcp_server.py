@@ -63,7 +63,7 @@ from .mcp_ticket_ops import (
 )
 from .mcp_undertaker import _undertaker
 from .migrations.runner import preview_pending_migrations, run_pending_migrations
-from .query_parser import PRIORITY_TERMS_HELP, VALID_REPORT_FIELDS
+from .query_parser import MULTI_ID_QUERY_YAML, PRIORITY_TERMS_HELP, VALID_REPORT_FIELDS
 from .repo_context import repo_root_context
 from .repo_utils import get_repo_root_from_path  # noqa: F401 - re-exported
 from .version import get_version
@@ -137,11 +137,15 @@ def _inject_query_help(fn):
     """Fill the query help placeholders in a tool docstring from query_parser.
 
     The tool description is built from the docstring, so substituting here keeps the
-    reportable fields and priority terms single-sourced. Apply below @mcp.tool().
+    reportable fields, priority terms and multi-ID example single-sourced. Apply below @mcp.tool().
     A placeholder line keeps its indent; multi-line text is indented to match.
     """
     fields = textwrap.fill(", ".join(sorted(VALID_REPORT_FIELDS)), width=60, subsequent_indent="    ")
-    replacements = {"@REPORTABLE_FIELDS@": fields, "@PRIORITY_TERMS_HELP@": PRIORITY_TERMS_HELP}
+    replacements = {
+        "@REPORTABLE_FIELDS@": fields,
+        "@PRIORITY_TERMS_HELP@": PRIORITY_TERMS_HELP,
+        "@MULTI_ID_QUERY_YAML@": MULTI_ID_QUERY_YAML,
+    }
     lines = []
     for line in (fn.__doc__ or "").split("\n"):
         for token, text in replacements.items():
@@ -1000,7 +1004,8 @@ async def add_named_query(
     """Register a named query for reuse. See execute_freeform_query for query syntax.
 
     Terms in one stage AND together, so two different id= terms never match.
-    Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
+    Use id~ alternation to select several known tickets, e.g.:
+        @MULTI_ID_QUERY_YAML@
 
     The query YAML may include an optional "report" key (list of field names).
     When present, execute_named_query will return "tickets" (list of dicts, one
@@ -1087,7 +1092,8 @@ async def execute_freeform_query(
     Inside double quotes, write each regex backslash twice: ["title~\\[bug\\]"].
 
     Terms in one stage AND together, so two different id= terms never match.
-    Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$.
+    Use id~ alternation to select several known tickets, e.g.:
+        @MULTI_ID_QUERY_YAML@
 
     Search stages — filter tickets (AND logic within stage):
         type=bee | type=t1 | type=t2 ...   exact match on ticket type

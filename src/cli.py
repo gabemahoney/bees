@@ -53,6 +53,7 @@ from .mcp_ticket_ops import (
 from .mcp_undertaker import _undertaker
 from .migrations.runner import preview_pending_migrations, run_pending_migrations
 from .query_parser import (
+    MULTI_ID_QUERY_YAML,
     NON_REPORTABLE_FIELDS,
     PRIORITY_TERMS_HELP,
     QUERY_YAML_EXAMPLE,
@@ -996,7 +997,8 @@ _QUERY_YAML_HELP = (
     f"  '{QUERY_YAML_EXAMPLE}'\n"
     f"  '{REPORT_QUERY_YAML_EXAMPLE}'\n"
     "Terms in one stage AND together, so two different id= terms never match.\n"
-    "Use id~ alternation to select several known tickets, e.g. id~^(b[.]aaa|b[.]bbb)$."
+    "Use id~ alternation to select several known tickets, e.g.:\n"
+    f"  bees execute-freeform-query --query-yaml '{MULTI_ID_QUERY_YAML}'"
 )
 
 # The priority search terms, shared by execute-freeform-query and add-named-query help.
