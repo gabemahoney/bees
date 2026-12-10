@@ -319,7 +319,7 @@ def test_create_ticket_body_file_stdin_happy_path(cli_runner, isolated_bees_env,
     would never reach the in-process call.
     """
     body = "from-stdin\nbody é"
-    monkeypatch.setattr("sys.stdin", io.StringIO(body))
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(body.encode("utf-8"))))
 
     ticket_id = _create_bee_with_body_file(cli_runner, isolated_bees_env, "-")
 
@@ -496,7 +496,7 @@ def test_update_ticket_body_file_stdin_happy_path(cli_runner, isolated_bees_env,
     """
     ticket_id = _create_bee(cli_runner, isolated_bees_env, body="seed")
     new_body = "from-stdin\nupdate é"
-    monkeypatch.setattr("sys.stdin", io.StringIO(new_body))
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(new_body.encode("utf-8"))))
 
     stdout, exit_code = cli_runner(["update-ticket", "--ids", ticket_id, "--body-file", "-"])
     assert exit_code == 0, f"update --body-file - failed: {stdout}"

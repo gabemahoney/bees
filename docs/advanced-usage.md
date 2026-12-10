@@ -615,11 +615,15 @@ Use `edit-ticket-body` (MCP `edit_ticket_body`) to change part of a body. Supply
 bees edit-ticket-body --ticket-id b.amx --old "- Pending decision" --new "- Approved decision"
 bees edit-ticket-body --ticket-id b.amx --old "obsolete line" --new ""
 bees edit-ticket-body --ticket-id b.amx --old "old wording" --new "new wording" --replace-all
+bees edit-ticket-body --ticket-id b.amx --old-file old.md --new-file new.md
+bees edit-ticket-body --ticket-id b.amx --old "old wording" --new-file -
 ```
 
 To insert a note under a heading, pass the heading and an existing line as `old`, and the same text followed by the new note as `new`. Multiline matches require actual newlines in the argument or MCP string. Both arguments are literal: a backslash followed by `n` or `t` stays that way, unlike inline `--body`/`--chunk`.
 
-`old` must be nonempty and match exactly once. A missing match or multiple matches returns `status: error`, `error_type: invalid_argument` (CLI exit 1), with the ticket file unchanged. `--replace-all` / `replace_all=true` allows multiple non-overlapping matches; a missing match still fails. Empty `new` explicitly deletes the matched text. Identical `old` and `new` is a success no-op. Each argument is capped at 10000 Unicode characters; the existing and resulting bodies may be longer. There are no file parameters for this operation. `--hive` / `hive` optionally selects the hive.
+Use `--old-file PATH` instead of `--old`, and `--new-file PATH` instead of `--new`, to read UTF-8 text verbatim, including literal backslashes, quotes, backticks and dollar signs. Each side requires exactly one of its string or file flags; mixing string and file input across sides is allowed. `-` reads stdin, on at most one side. Paths are opened as given, without shell, environment-variable, tilde or glob expansion. Empty or whitespace-only file input, unreadable files and invalid UTF-8 are refused without writing. To delete text, use `--new ''`; an empty replacement file is refused. These file flags are CLI-only; MCP `edit_ticket_body` continues to accept strings.
+
+`old` must be nonempty and match exactly once. A missing match or multiple matches returns `status: error`, `error_type: invalid_argument` (CLI exit 1), with the ticket file unchanged. `--replace-all` / `replace_all=true` allows multiple non-overlapping matches; a missing match still fails. Empty `new` explicitly deletes the matched text. Identical `old` and `new` is a success no-op. Each input, including file and stdin input, is capped at 10000 Unicode characters; the existing and resulting bodies may be longer. `--hive` / `hive` optionally selects the hive.
 
 Success includes `updated: [ticket_id]`, `replacements` (the match count), and empty `not_found` and `failed` lists. Supported frontmatter fields retain their values; a rewrite drops unknown keys, as other body writes do. Archived tickets remain unavailable to this edit.
 

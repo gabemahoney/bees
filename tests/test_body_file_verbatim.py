@@ -103,7 +103,7 @@ def _write(op, via, value, cli_runner, *, from_file, ticket_id=None):
 def _source(content, stdin, tmp_path, monkeypatch):
     """Put ``content`` on stdin (returns "-") or in a file (returns its path), byte for byte."""
     if stdin:
-        monkeypatch.setattr("sys.stdin", io.StringIO(content))
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(content.encode("utf-8"))))
         return "-"
     path = tmp_path / "input.md"
     path.write_bytes(content.encode("utf-8"))

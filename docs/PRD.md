@@ -56,7 +56,7 @@ Bees is a **file-based ticket management system** designed for LLM-assisted deve
 
 ### 1.2 Design Principles
 
-- **CLI/MCP parity**: Any capability exposed via CLI flags must have a corresponding MCP tool parameter, and vice versa. This ensures agents using MCP tools have the same capabilities as CLI users. The one permitted exception is stdin (`"-"`) support: CLI file flags accept `-` as a path to read from stdin, while MCP tool file parameters do not (stdin is not available in the MCP context).
+- **CLI/MCP parity**: Any capability exposed via CLI flags must have a corresponding MCP tool parameter, and vice versa. This ensures agents using MCP tools have the same capabilities as CLI users. Exceptions: stdin (`"-"`) support is CLI-only, and `edit-ticket-body`'s `--old-file`/`--new-file` are CLI conveniences for avoiding shell quoting; MCP `edit_ticket_body` accepts the text directly as strings. Other CLI file flags accept `-` as a path to read from stdin, while MCP tool file parameters do not (stdin is not available in the MCP context).
 
 ### 1.3 Distribution
 
@@ -1394,7 +1394,7 @@ CLI argument errors use `usage_error` (exit 2), including malformed JSON. CLI JS
 | `show-ticket` | `--ids ID [ID ...] [--match REGEX]` |
 | `update-ticket` | `--ids ID [ID ...] [--title --body \| --body-file --status --priority --tags --up-deps --down-deps --reference-materials --add-tags --remove-tags --hive]` |
 | `append-ticket-body` | `--ticket-id (--chunk \| --chunk-file) [--hive]` |
-| `edit-ticket-body` | `--ticket-id --old --new [--replace-all] [--hive]` |
+| `edit-ticket-body` | `--ticket-id (--old TEXT or --old-file PATH) (--new TEXT or --new-file PATH) [--replace-all] [--hive]` |
 | `delete-ticket` | `--ids ID [ID ...] [--hive]` |
 | `get-types` | (none) |
 | `set-types` | `--scope [--hive] [--child-tiers JSON] [--unset]` |
@@ -2127,7 +2127,8 @@ Note: `--chunk` and `--chunk-file` are mutually exclusive (exactly one is requir
 ### `bees edit-ticket-body`
 
 ```text
-usage: bees edit-ticket-body [-h] --ticket-id ID --old OLD --new NEW
+usage: bees edit-ticket-body [-h] --ticket-id ID (--old OLD | --old-file PATH)
+                             (--new NEW | --new-file PATH)
                              [--replace-all] [--hive HIVE]
 
 Replace exact text inside a live ticket body.
@@ -2135,12 +2136,16 @@ Replace exact text inside a live ticket body.
 options:
   --ticket-id ID  Existing live ticket ID
   --old OLD      Exact nonempty text to find; at most 10000 characters
+  --old-file PATH Read text to find from a UTF-8 file, or '-' for stdin
   --new NEW      Literal replacement; at most 10000 characters; empty deletes
+  --new-file PATH Read replacement from a UTF-8 file, or '-' for stdin
   --replace-all  Replace all non-overlapping matches; default requires exactly one
   --hive HIVE    Optional hive name for lookup
 ```
 
 Arguments are literal; pass actual newlines for multiline matches. Missing or ambiguous `old` returns an `invalid_argument` JSON result and exit 1 without writing. Detected concurrent changes return `concurrent_modification`; reread and retry. See the MCP tool reference above for success fields and the guard's limitations.
+
+Each side requires exactly one string or file flag. File input is used verbatim, with no path expansion; at most one side may read stdin. Empty or whitespace-only file input, missing or unreadable files, directories and invalid UTF-8 are refused without writing. Each input, including files and stdin, is capped at 10000 Unicode characters. Use `--new ''` to delete text explicitly. MCP `edit_ticket_body` continues to accept strings only.
 
 ### `bees create-ticket`
 

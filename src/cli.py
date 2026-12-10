@@ -201,34 +201,32 @@ def _reject_oversized_body_cli(arg_name: str, value: str) -> None:
 
 
 def _read_body_file_arg(arg_name: str, path: str) -> str:
-    """Read body text for a ``--body-file`` / ``--chunk-file`` CLI flag.
-
-    The flag eliminates ``$(cat ...)`` shell substitution, which agentic
-    harnesses (Claude Code) otherwise prompt on. Future call sites:
-    ``handle_create_ticket`` (Task 2 of Epic 1), ``handle_update_ticket``
-    (Epic 2), and ``handle_append_ticket_body`` (Epic 3).
+    """Read literal UTF-8 text for a CLI file-input flag.
 
     Behavior:
-      - ``path == "-"``: read all of ``sys.stdin`` as UTF-8 and return it.
+      - ``path == "-"``: decode raw ``sys.stdin.buffer`` bytes as strict UTF-8,
+        regardless of the text stream's configured encoding or error policy.
       - File-not-found, OS/permission error, and UTF-8 decode error each
         write a single-line ``Error:`` message to stderr that names
         ``arg_name`` and ``path``, then exit with status 1.
       - Otherwise return the decoded UTF-8 contents verbatim. No length
-        check, trimming, or normalization is performed. Callers must NOT
-        invoke ``_reject_oversized_body_cli`` on the return value — the
-        BODY_MAX_LENGTH cap does not apply to file-sourced content.
-      - Callers must also pass ``unescape_body=False`` /
+        check, trimming, or normalization is performed. Create, update and
+        append allow uncapped file input; edit retains its per-input cap.
+      - Create, update and append must also pass ``unescape_body=False`` /
         ``unescape_chunk=False`` to the core so literal ``\\n`` / ``\\t``
         sequences in the file are stored as-is, not expanded.
     """
     if path == "-":
         try:
-            return sys.stdin.read()
+            return sys.stdin.buffer.read().decode("utf-8", errors="strict")
         except UnicodeDecodeError as exc:
             print(
                 f"Error: {arg_name} could not decode stdin as UTF-8 ({path}): {exc}",
                 file=sys.stderr,
             )
+            sys.exit(1)
+        except OSError as exc:
+            print(f"Error: {arg_name} could not read stdin ({path}): {exc}", file=sys.stderr)
             sys.exit(1)
     try:
         with open(path, "rb") as fh:
@@ -443,6 +441,24 @@ def handle_edit_ticket_body(args):
     root = get_repo_root_from_path(Path.cwd())
     if _guard_queen_write_cli(root):
         return
+    if args.old_file == "-" and args.new_file == "-":
+        _output_result({
+            "status": "error", "error_type": "invalid_argument",
+            "message": "--old-file and --new-file cannot both read stdin ('-').",
+        })
+        return
+    for name in ("old", "new"):
+        path = getattr(args, f"{name}_file")
+        if path is not None:
+            text = _read_body_file_arg(f"--{name}-file", path)
+            if not text.strip():
+                _output_result({
+                    "status": "error", "error_type": "invalid_argument",
+                    "message": f"--{name}-file input is empty or whitespace-only; "
+                               "use --new '' to delete text explicitly.",
+                })
+                return
+            setattr(args, name, text)
     _output_result(_run_in_repo(
         _edit_ticket_body(args.ticket_id, args.old, args.new, args.replace_all, hive_name=args.hive),
         root=root,
@@ -1173,10 +1189,17 @@ def build_parser():
                     "Concurrent changes detected before rename return concurrent_modification; reread and retry.",
     )
     p_edit_body.add_argument("--ticket-id", required=True, metavar="ID", help="Existing live ticket ID")
-    p_edit_body.add_argument("--old", required=True, help="Exact nonempty text to find; at most 10000 characters. "
+    p_edit_old = p_edit_body.add_mutually_exclusive_group(required=True)
+    p_edit_old.add_argument("--old", help="Exact nonempty text to find; at most 10000 characters. "
                             "Backslash escapes are literal; pass actual newlines for multiline matches.")
-    p_edit_body.add_argument("--new", required=True, help="Literal replacement text; at most 10000 characters. "
+    p_edit_old.add_argument("--old-file", metavar="PATH", help="Read exact text to find from a UTF-8 file "
+                           "(use '-' for stdin). Verbatim, nonblank input; at most 10000 characters.")
+    p_edit_new = p_edit_body.add_mutually_exclusive_group(required=True)
+    p_edit_new.add_argument("--new", help="Literal replacement text; at most 10000 characters. "
                             "Pass an empty string to delete the matched text.")
+    p_edit_new.add_argument("--new-file", metavar="PATH", help="Read replacement text from a UTF-8 file "
+                           "(use '-' for stdin). Verbatim, nonblank input; at most 10000 characters. "
+                           "Only one file flag may read stdin; use --new '' to delete text.")
     p_edit_body.add_argument("--replace-all", action="store_true", help="Replace all non-overlapping matches. "
                             "Default: require exactly one match.")
     p_edit_body.add_argument("--hive", default=None, help="Optional hive name for lookup")

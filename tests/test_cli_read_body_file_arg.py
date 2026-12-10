@@ -14,8 +14,46 @@ pattern in ``tests/test_cli_append_ticket_body.py``.
 """
 
 import io
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
+
+from tests.helpers import write_ticket_file
+
+
+@pytest.mark.parametrize("encoding", [None, "utf-8:ignore", "latin-1:ignore"],
+                         ids=["default", "utf8-ignore", "latin1-ignore"])
+@pytest.mark.parametrize("args,flag,payload", [
+    pytest.param(["edit-ticket-body", "--ticket-id", "b.abc", "--old-file", "-", "--new", "changed"],
+                 "--old-file", b"original\xff", id="edit-old"),
+    pytest.param(["edit-ticket-body", "--ticket-id", "b.abc", "--old", "original", "--new-file", "-"],
+                 "--new-file", b"changed\xff", id="edit-new"),
+    pytest.param(["update-ticket", "--ids", "b.abc", "--body-file", "-"],
+                 "--body-file", b"changed\xff", id="update"),
+    pytest.param(["append-ticket-body", "--ticket-id", "b.abc", "--chunk-file", "-"],
+                 "--chunk-file", b"changed\xff", id="append"),
+])
+def test_raw_stdin_rejects_invalid_utf8(make_hive, mock_global_bees_dir, args, flag, payload, encoding):
+    path = write_ticket_file(make_hive(), "b.abc", body="original")
+    before = path.read_bytes(), path.stat().st_mtime_ns
+    env = os.environ.copy()
+    env.pop("PYTHONIOENCODING", None)
+    if encoding is not None:
+        env["PYTHONIOENCODING"] = encoding
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    result = subprocess.run(
+        [sys.executable, "-m", "src.cli", *args,
+         "--test-config", str(mock_global_bees_dir / "config.json")],
+        input=payload, capture_output=True, env=env, timeout=30,
+    )
+    assert result.returncode == 1
+    assert flag.encode() in result.stderr
+    assert b"could not decode stdin as UTF-8" in result.stderr
+    assert b"Traceback" not in result.stderr
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
 
 # ---------------------------------------------------------------------------
 # Happy paths
@@ -40,7 +78,7 @@ def test_read_body_file_arg_reads_stdin_when_path_is_dash(monkeypatch, capsys):
     from src.cli import _read_body_file_arg
 
     body = "stdin body é"  # latin small e with acute
-    monkeypatch.setattr("sys.stdin", io.StringIO(body))
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(body.encode("utf-8")), encoding="latin-1"))
 
     result = _read_body_file_arg("--body-file", "-")
 
@@ -107,17 +145,14 @@ def test_read_body_file_arg_error_paths_exit_nonzero(setup, arg_name, tmp_path, 
         assert substr in err
 
 
-def test_read_body_file_arg_stdin_utf8_decode_error(monkeypatch, capsys):
-    # Real CLI sys.stdin is a TextIOWrapper(errors="strict"); piping invalid
-    # UTF-8 bytes raises UnicodeDecodeError from .read(). Setup differs from
-    # the file-error parametrize (stub object vs. tmp_path), so kept separate.
+@pytest.mark.parametrize("encoding,errors", [("utf-8", "surrogateescape"), ("utf-8", "ignore"),
+                                            ("latin-1", "strict")])
+def test_read_body_file_arg_stdin_utf8_decode_error(monkeypatch, capsys, encoding, errors):
+    # Real stdin may use surrogateescape, ignore or a non-UTF-8 encoding.
+    # The helper must decode its raw bytes independently of that policy.
     from src.cli import _read_body_file_arg
 
-    class _BadStdin:
-        def read(self):
-            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
-
-    monkeypatch.setattr("sys.stdin", _BadStdin())
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"\xff"), encoding=encoding, errors=errors))
 
     with pytest.raises(SystemExit) as excinfo:
         _read_body_file_arg("--body-file", "-")

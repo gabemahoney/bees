@@ -295,6 +295,8 @@ class TestOutput:
         assert "bees-managed project" in out
         assert "bees --version" in out
         assert "-V" in out
+        assert "--old-file" in out
+        assert "--new-file" in out
 
     def test_reference_lists_all_ticket_commands(self):
         """Keep the hand-written reference in sync with the parser's ticket commands."""

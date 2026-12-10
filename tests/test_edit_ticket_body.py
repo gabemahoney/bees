@@ -5,7 +5,9 @@ is in test_queen_cross_scope_ticket_writes.py. Use real files for edit outcomes.
 """
 
 import asyncio
+import io
 import json
+import sys
 import threading
 from dataclasses import asdict
 
@@ -227,5 +229,119 @@ async def test_registered_mcp_tool(make_hive):
 def test_help(cli_runner):
     text, code = cli_runner(["edit-ticket-body", "--help"])
     assert code == 0
-    for term in ("--old", "--new", "--replace-all", "10000", "literal", "invalid_argument"):
+    for term in ("--old", "--new", "--old-file", "--new-file", "stdin", "10000", "literal", "invalid_argument"):
         assert term in text
+
+
+@pytest.mark.parametrize("sources", [("file", "file"), ("stdin", "file"), ("file", "stdin"),
+                                      ("inline", "file"), ("file", "inline")])
+def test_file_edit_verbatim(cli_runner, make_hive, tmp_path, monkeypatch, sources):
+    old = "## Notes\n`code` $(touch nope) $HOME 'quoted' \\\\n ☃"
+    new = '  ## Notes\n"replacement" `code` $HOME \\\\t\n\n'
+    path = write_ticket_file(make_hive(), "b.abc", body=old + "\nkeep")
+    argv = ["edit-ticket-body", "--ticket-id", "b.abc", "--hive", "test_hive"]
+    for name, text, source in zip(("old", "new"), (old, new), sources, strict=True):
+        if source == "inline":
+            argv += [f"--{name}", text]
+        else:
+            source_path = tmp_path / f"{name} $HOME ' ` literal.md"
+            source_path.write_text(text, encoding="utf-8")
+            if source == "stdin":
+                monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode("utf-8"))))
+            argv += [f"--{name}-file", "-" if source == "stdin" else str(source_path)]
+    stdout, code = cli_runner(argv)
+    assert code == 0
+    assert json.loads(stdout)["replacements"] == 1
+    assert read_ticket("b.abc", file_path=path).body == new + "\nkeep"
+    assert not (tmp_path / "nope").exists()
+
+
+@pytest.mark.parametrize("name", ["old", "new"])
+@pytest.mark.parametrize("source", ["file", "stdin"])
+@pytest.mark.parametrize("text", ["", " \t\n", "☃" * (BODY_MAX_LENGTH + 1)])
+def test_invalid_file_text_never_writes(cli_runner, make_hive, tmp_path, monkeypatch, name, source, text):
+    path = write_ticket_file(make_hive(), "b.abc", body="original")
+    before = path.read_bytes(), path.stat().st_mtime_ns
+    source_path = tmp_path / "input.md"
+    source_path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode("utf-8"))))
+    argv = {"old": ["--old", "original"], "new": ["--new", "changed"]}
+    argv[name] = [f"--{name}-file", "-" if source == "stdin" else str(source_path)]
+    stdout, code = cli_runner(["edit-ticket-body", "--ticket-id", "b.abc", *argv["old"], *argv["new"]])
+    assert code == 1
+    assert json.loads(stdout)["error_type"] == "invalid_argument"
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+@pytest.mark.parametrize("name", ["old", "new"])
+@pytest.mark.parametrize("failure", ["missing", "directory", "unreadable", "bad-utf8", "unexpanded"])
+def test_file_read_failure_never_writes(make_hive, tmp_path, monkeypatch, capsys, name, failure):
+    from src.cli import main
+
+    path = write_ticket_file(make_hive(), "b.abc", body="original")
+    before = path.read_bytes(), path.stat().st_mtime_ns
+    source = tmp_path / "input.md"
+    if failure == "directory":
+        source.mkdir()
+    elif failure == "unexpanded":
+        source = "~/missing-$HOME-*.md"
+    elif failure in ("unreadable", "bad-utf8"):
+        source.write_bytes(b"private file contents\xff")
+    if failure == "unreadable":
+        import builtins
+
+        original_open = builtins.open
+
+        def deny_source(file, *args, **kwargs):
+            if str(file) == str(source):
+                raise PermissionError("injected permission denial")
+            return original_open(file, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "open", deny_source)
+    argv = {"old": ["--old", "original"], "new": ["--new", "changed"]}
+    argv[name] = [f"--{name}-file", str(source)]
+    monkeypatch.setattr(sys, "argv", ["bees", "edit-ticket-body", "--ticket-id", "b.abc",
+                                      *argv["old"], *argv["new"]])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 1
+    error = capsys.readouterr().err
+    assert f"--{name}-file" in error
+    assert "private file contents" not in error
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+@pytest.mark.parametrize("argv,code", [
+    (["--old", "original", "--old-file", "-", "--new", "new"], 2),
+    (["--old", "original", "--new", "new", "--new-file", "-"], 2),
+    (["--new", "new"], 2),
+    (["--old", "original"], 2),
+    (["--old-file", "-", "--new-file", "-"], 1),
+])
+def test_invalid_file_flags_do_not_read_stdin(cli_runner, make_hive, monkeypatch, argv, code):
+    path = write_ticket_file(make_hive(), "b.abc", body="original")
+    before = path.read_bytes(), path.stat().st_mtime_ns
+
+    class UnreadableStdin:
+        def read(self):
+            pytest.fail("invalid flags must be rejected before reading stdin")
+
+    monkeypatch.setattr(sys, "stdin", UnreadableStdin())
+    assert cli_runner(["edit-ticket-body", "--ticket-id", "b.abc", *argv])[1] == code
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+@pytest.mark.parametrize("replacement", ["", "☃" * BODY_MAX_LENGTH], ids=["explicit-delete", "new-file-at-cap"])
+def test_file_edit_at_cap(cli_runner, make_hive, tmp_path, replacement):
+    text = "☃" * BODY_MAX_LENGTH
+    path = write_ticket_file(make_hive(), "b.abc", body=text + "/" + text)
+    source = tmp_path / "old.md"
+    source.write_text(text, encoding="utf-8")
+    new_source = tmp_path / "new.md"
+    new_source.write_text(replacement, encoding="utf-8")
+    new_args = ["--new-file", str(new_source)] if replacement else ["--new", ""]
+    stdout, code = cli_runner(["edit-ticket-body", "--ticket-id", "b.abc", "--old-file", str(source),
+                               *new_args, "--replace-all"])
+    assert code == 0
+    assert json.loads(stdout)["replacements"] == 2
+    assert read_ticket("b.abc", file_path=path).body == replacement + "/" + replacement

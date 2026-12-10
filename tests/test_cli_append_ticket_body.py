@@ -193,7 +193,7 @@ def test_append_ticket_body_chunk_file_happy_path_stdin(cli_runner, isolated_bee
     would never reach the in-process call.
     """
     ticket_id = _create_bee_with_body(cli_runner, isolated_bees_env, body="seed")
-    monkeypatch.setattr("sys.stdin", io.StringIO("from-stdin"))
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"from-stdin")))
 
     stdout, exit_code = cli_runner(
         [

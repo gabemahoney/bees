@@ -52,7 +52,7 @@ Run bees --version (or -V) to print the installed bees-md version as JSON.
   show-ticket             Retrieve tickets; --match REGEX extracts body text into matches
   update-ticket           Update ticket fields; supports batch mode for status/tags
   append-ticket-body      Append text to a ticket's body
-  edit-ticket-body        Replace exact text inside a ticket's body
+  edit-ticket-body        Replace exact text inside a ticket's body; --old-file/--new-file read UTF-8
   delete-ticket           Delete tickets and their child subtrees (cascading)
   execute-freeform-query  Run an ad-hoc YAML query pipeline
   execute-named-query     Run a saved named query
@@ -75,6 +75,10 @@ Run bees --version (or -V) to print the installed bees-md version as JSON.
   move-bee                Move bee tickets to a different hive
   clone                   Copy a bee and its child subtree with fresh IDs
   update-config           Apply pending schema migrations to global config (--details for preview)
+
+For literal body edits, use --old TEXT or --old-file PATH and --new TEXT or --new-file PATH.
+File input is verbatim, nonblank and capped at 10000 characters per input; '-' reads stdin
+on at most one side. Use --new '' to delete the matched text.
 
 Match body text with one Python regex (MULTILINE and DOTALL; inline flags can override), e.g.
   bees show-ticket --ids b.amx --match "BEGIN.*?END"
