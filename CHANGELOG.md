@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.9.7 (2026-12-10)
+
+Behaviour changes:
+
+- CLI file flags reading stdin (`-`) now decode it as strict UTF-8 whatever stdin's configured encoding or error policy: `create-ticket --body-file`, `update-ticket --body-file`, `append-ticket-body --chunk-file` and the new `edit-ticket-body --old-file`/`--new-file`. Invalid bytes are now refused with an error instead of being silently replaced or changed (b.yva).
+
+Changes:
+
 - Add `bees edit-ticket-body --old-file PATH` and `--new-file PATH` to read literal UTF-8 find/replace text from files or stdin (`-`), retaining the 10000-character input limit and refusing blank file input. All CLI file-input flags now strictly decode stdin as UTF-8 regardless of its configured encoding/error policy, including `update-ticket --body-file` and `append-ticket-body --chunk-file` (b.yva).
 
 - Fix multi-ID query examples in CLI help, sting, MCP help and reference docs to show a complete flow-style query with the regex term double-quoted (b.k7n, GH#43).
