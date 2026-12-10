@@ -70,21 +70,53 @@ The build needs network access to install dependencies; the test run needs none.
 With BuildKit (the default in current Docker), the adjacent
 `Dockerfile.unit.dockerignore` excludes host Git metadata, virtual environments
 and caches from the build context. The legacy builder, used by some job
-schedulers, ignores this file: give it a clean `git archive` extraction (or a
-clean clone with `.git` and any virtual environments removed). The image
+schedulers, ignores this file: use the clean snapshot recipe below. The image
 initializes its own Git repository.
 
-For a job scheduler, submit that same repository snapshot as the build context
-and select `docker/Dockerfile.unit`. Run the built image with its default command,
-networking disabled (Docker's `--network none`), and no host mounts or credentials.
-Wait for the job to finish and check its exit code and pytest output. This image
-is separate from `docker/Dockerfile.test`, which `/ci` uses for release integration
+For the box's job scheduler, run this from the repository root. Replace
+`<commit>` with the commit being checked, `<jobsched>` with the scheduler's
+documented executable path, and the channel and bot placeholders with the
+values supplied by the box. Start with a new, empty directory on every run;
+never reuse an old scratch Dockerfile.
+
+```bash
+set -euo pipefail
+bees_unit_context="$(mktemp -d "${TMPDIR:-/tmp}/bees-unit.XXXXXX")"
+git archive --format=tar '<commit>' | tar -xf - -C "$bees_unit_context"
+cp "$bees_unit_context/docker/Dockerfile.unit" "$bees_unit_context/Dockerfile"
+'<jobsched>' submit --context "$bees_unit_context" --name bees-unit \
+  --channel '<channel-id>' --bot '<bot-name>' --network off --receiver worker
+```
+
+The scheduler uses `Dockerfile` at the context root and the image's default
+command. `--network off` disables networking for the test run; builds still
+have network access. Supply no host mounts or credentials. Keep the context
+unchanged until the job finishes. Use the returned job ID:
+
+```bash
+'<jobsched>' wait --timeout 20m '<job-id>'
+'<jobsched>' status '<job-id>'
+'<jobsched>' results '<job-id>'
+```
+
+Repeat `wait` if it reports `timeout`. A successful wait only means the job
+ended: check its final status, exit code and pytest output. This image is
+separate from `docker/Dockerfile.test`, which `/ci` uses for release integration
 tests.
 
 ### Publish to PyPI
 
-Use the `/publish` skill from Claude Code. It bumps the version, builds, checks, uploads to PyPI, commits, and tags the release.
+Use the [`/publish` skill](.claude/skills/publish/SKILL.md). For a release whose
+version was already bumped and committed during release prep, use the
+publish-only path. It fast-forwards main to that release commit, builds, checks,
+uploads to PyPI, tags the same commit and creates the GitHub Release without
+another bump. Follow the project's release guide for authorization. Uploads use
+a private token file via `PYPI_TOKEN_FILE`, never `~/.pypirc`.
+Release trains use this path after preparing, committing and gating the version.
 
 ```
-/publish
+/publish publish-only <release-commit>
 ```
+
+When a version bump is still needed, use `/publish major`, `/publish minor` or
+`/publish patch`. `/publish show` only reports versions.

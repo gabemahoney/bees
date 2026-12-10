@@ -1,21 +1,28 @@
 ---
 name: publish
-description: Publish bees-md to PyPI. Bumps version, builds, checks, uploads, commits, and tags the release.
+description: Publish bees-md to PyPI, with a version bump or from an already committed release version.
 ---
 
 # One-Time Setup
 
 1. **Install publish deps**: `pipx install twine` (poetry is already available)
-2. **PyPI token**: set `PYPI_TOKEN_BEES`, or put the token alone in a private file
-   (`chmod 600`) and set `PYPI_TOKEN_FILE` to its path. Never print or copy it.
+2. **PyPI token**: put the token alone in a private file (`chmod 600`) and set
+   `PYPI_TOKEN_FILE` to its path. Never print, echo or log the token, or put it on
+   a command line. Do not use `~/.pypirc`.
    Get a token at: pypi.org → Account Settings → API tokens
 
 # Overview
 
-Publishes `bees-md` to the real PyPI. Handles the full release lifecycle:
+Publishes `bees-md` to the real PyPI. With `major`, `minor` or `patch`:
 bump version → build → check → upload → commit → tag → GitHub release.
+With `publish-only`, the version is already committed during release prep:
+fast-forward main to that commit → build → check → upload → tag that commit →
+push → GitHub release. No version edit or new commit is made.
+For a release train, prepare and commit the version first, then use `publish-only`.
 
 **Run `/ci` first.** This skill does not run tests — it assumes CI has already passed.
+For `publish-only`, the release gates must have passed on the supplied commit.
+Follow the project's release guide for permission to publish and tag.
 
 # Usage
 
@@ -24,9 +31,11 @@ bump version → build → check → upload → commit → tag → GitHub releas
 /publish major            # 0.1.3 → 1.0.0
 /publish minor            # 0.1.3 → 0.2.0
 /publish patch            # 0.1.3 → 0.1.4
+/publish publish-only <release-commit>  # Publish the version already committed there
 ```
 
-The bump type is **required** for publishing. If not provided and not `show`, stop: "Usage: `/publish show|major|minor|patch`"
+A mode is **required**. `publish-only` also requires the release commit. Otherwise
+stop: "Usage: `/publish show|major|minor|patch|publish-only <release-commit>`"
 
 # Behavior
 
@@ -57,7 +66,7 @@ Stop after reporting. Do not proceed to preflight.
 
 ## Step 1 — Preflight
 
-1. **Bump type provided?** Must be one of: `major`, `minor`, `patch`. If not, stop: "Usage: `/publish major|minor|patch`"
+1. **Valid mode?** Must be `major`, `minor`, `patch`, or `publish-only` with a release commit.
 
 2. **On main branch?**
    ```bash
@@ -69,7 +78,16 @@ Stop after reporting. Do not proceed to preflight.
    ```bash
    git status --porcelain
    ```
-   If dirty, stop: "Working tree is not clean. Commit or stash changes first."
+   If dirty, stop: "Working tree is not clean. Settle uncommitted changes first."
+
+   For `publish-only`, resolve the supplied commit and fast-forward main to it:
+   ```bash
+   release_commit=$(git rev-parse --verify '<release-commit>^{commit}')
+   git merge --ff-only "$release_commit"
+   test "$(git rev-parse HEAD)" = "$release_commit"
+   ```
+   Stop if any command fails, including when main is already ahead of that
+   commit. Keep this exact `release_commit` for the checks and tag below.
 
 4. **twine installed?**
    ```bash
@@ -79,25 +97,27 @@ Stop after reporting. Do not proceed to preflight.
 
 5. **PyPI token available?**
    ```bash
-   [ -n "$PYPI_TOKEN_BEES" ] || [ -s "$PYPI_TOKEN_FILE" ]
+   test -f "${PYPI_TOKEN_FILE:-}" && test -r "$PYPI_TOKEN_FILE" && test -s "$PYPI_TOKEN_FILE"
    ```
    If not, stop: "No PyPI token found. See One-Time Setup above."
 
-Read the current version from pyproject.toml:
+Read both version fields from pyproject.toml (`[project]` and `[tool.poetry]`):
 ```bash
-grep -m1 '^version = ' pyproject.toml | sed 's/version = "//;s/"//'
+grep '^version = ' pyproject.toml
 ```
 
-Compute the new version by splitting `MAJOR.MINOR.PATCH` and incrementing the appropriate part:
+Stop if the two fields disagree. For `publish-only`, use that existing value as
+`<version>` and skip Step 2. For a bump mode, compute `<version>` by splitting
+`MAJOR.MINOR.PATCH` and incrementing the appropriate part:
 - `major` → increment MAJOR, reset MINOR and PATCH to 0
 - `minor` → increment MINOR, reset PATCH to 0
 - `patch` → increment PATCH, reset nothing
 
 6. **Version not already published?**
    ```bash
-   curl -sf https://pypi.org/pypi/bees-md/<new-version>/json > /dev/null 2>&1
+   curl -sf https://pypi.org/pypi/bees-md/<version>/json > /dev/null 2>&1
    ```
-   If it returns 200, stop: "Version <new-version> is already published on PyPI."
+   If it returns 200, stop: "Version <version> is already published on PyPI."
 
 7. **Stale bee check — resolved but not marked done?**
 
@@ -122,9 +142,12 @@ Compute the new version by splitting `MAJOR.MINOR.PATCH` and incrementing the ap
    Wait for the user to confirm. This catches bugs that were fixed in the code but
    the bee status was never updated.
 
-Report: "Preflight passed. Bumping <current> → <new-version>."
+Report the version and mode: either "Bumping <current> → <version>" or
+"Publishing existing version <version> from <release-commit> without a bump."
 
 ## Step 2 — Bump version in pyproject.toml
+
+**Bump modes only.** `publish-only` goes directly to Step 3.
 
 Read the current version:
 ```bash
@@ -165,7 +188,7 @@ twine check dist/bees_md-<version>*
 
 On failure, stop: "Twine check failed. Fix packaging errors above."
 
-## Step 5 — Confirm with user
+## Step 5 — Confirm release authorization
 
 Show a summary:
 ```
@@ -173,34 +196,75 @@ Ready to publish:
   Package : bees-md <version>
   Files   : <list from dist/>
   Target  : https://pypi.org/project/bees-md/
-
-Proceed? (yes to continue)
 ```
 
-Wait for the user to confirm. If they say anything other than yes/y, stop: "Publish cancelled."
+**`publish-only`:** Apply the project's release guide. For a release train,
+require the recorded train go for this exact version and commit; an existing
+go needs no new user confirmation. Without the required authorization, stop
+before upload or tagging. Verify HEAD still equals `release_commit` and the
+working tree is still clean. A changed commit needs fresh gates and authorization.
+
+**`major`, `minor`, `patch`:** Ask "Proceed? (yes to continue)" and wait for the
+user to confirm. If they say anything other than yes/y, stop: "Publish cancelled."
+This confirmation does not satisfy a commit-specific train go. Train releases
+must prepare and commit the version, pass their gates, and use `publish-only`.
 
 ## Step 6 — Upload to PyPI
 
+Run this as one Bash subshell. It reads only the token file, writes a private
+temporary Twine config, and removes it on success, failure or interruption.
+Never display the config, enable tracing or use Twine's verbose output.
+
 ```bash
-TWINE_USERNAME=__token__ TWINE_PASSWORD="${PYPI_TOKEN_BEES:-$(cat "$PYPI_TOKEN_FILE")}" \
-  twine upload --non-interactive dist/bees_md-<version>*
+(
+  set +x
+  set -eu
+  umask 077
+  bees_twine_config="$(mktemp)"
+  trap 'rm -f -- "$bees_twine_config"' EXIT
+  trap 'exit 1' HUP INT TERM
+  python3 - "$PYPI_TOKEN_FILE" "$bees_twine_config" <<'PY'
+import sys
+from pathlib import Path
+
+try:
+    token = Path(sys.argv[1]).read_text(encoding="utf-8").strip()
+    if not token or any(ord(char) < 33 or ord(char) > 126 or char == "%" for char in token):
+        raise ValueError
+    Path(sys.argv[2]).write_text(
+        "[distutils]\nindex-servers = pypi\n\n[pypi]\n"
+        "repository = https://upload.pypi.org/legacy/\n"
+        "username = __token__\npassword = " + token + "\n",
+        encoding="utf-8",
+    )
+except (OSError, UnicodeError, ValueError):
+    sys.exit("Could not prepare private Twine configuration.")
+PY
+  unset TWINE_USERNAME TWINE_PASSWORD TWINE_REPOSITORY_URL
+  twine upload --non-interactive --repository pypi \
+    --config-file "$bees_twine_config" dist/bees_md-<version>*
+)
 ```
 
 On failure, stop: "Upload failed. Output above."
 
 ## Step 7 — Commit and tag
 
-Stage and commit the version bump:
+**Bump modes only:** stage and commit the version bump. `publish-only` skips this
+commit and keeps the release commit from preflight.
+Write the version-bump message to `<commit-message-file>`, ending it with the
+committing agent's own attribution trailer, if it has one. Leave one blank line
+before the trailer block.
 ```bash
 git add pyproject.toml
-git commit -m "chore: bump version to <version>
-
-Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>"
+git commit --file '<commit-message-file>'
 ```
 
-Create an annotated tag:
+For a bump mode, set `release_commit` to the new commit's full SHA with
+`git rev-parse HEAD`. For both paths, verify HEAD still equals `release_commit`
+and the working tree is clean, then create an annotated tag on that commit:
 ```bash
-git tag -a "v<version>" -m "Release v<version>"
+git tag -a "v<version>" "$release_commit" -m "Release v<version>"
 ```
 
 ## Step 8 — Push to GitHub
