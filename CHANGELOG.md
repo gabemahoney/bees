@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.9.8rc1 (2026-12-11)
+
+Behaviour changes:
+
+- Config writes now require hard links on the filesystem holding `config.json`. Concurrent config commands no longer lose each other's changes; an unconfirmed publication returns success with a warning, and older bees versions or hand edits racing a write are outside the concurrency guarantee (b.bie, GH#46).
+- Re-running `colonize-hive` without `--description` or resolver flags now keeps the hive's existing description and resolver allowlist instead of dropping them (b.j7a, GH#45).
+- MCP tools no longer request `roots/list` from clients that don't advertise roots, and wait at most 5 seconds for an answer; without roots, pass `repo_root` explicitly or get its required-parameter error instead of a hang (b.9oz, b.zmx).
+
+Changes:
 
 - Limit MCP `roots/list` waits to 5 seconds, then log a warning and use explicit `repo_root` or return the existing required-parameter error when roots are unavailable (b.zmx).
 
