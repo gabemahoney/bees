@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Accept `up_dependencies` / `down_dependencies` as aliases for `up_deps` / `down_deps` on MCP `create_ticket` and `update_ticket`. Passing both spellings of one field is refused before writing, including equal, empty or null values. CLI flags remain `--up-deps` / `--down-deps` (b.dgq, GH#47).
+
 - Clarify CLI, sting and MCP match help with the scoped DOTALL override `(?-s:^#+ .*$)` for individual heading lines and note that Python rejects `(?-s)`. MULTILINE and DOTALL defaults are unchanged (b.6er).
 
 - Fix concurrent config commands losing unrelated changes: mutations retry against fresh state, and the later commit wins for the same key (b.bie, GH#46). Config writes now require hard links. Unconfirmed publication returns success with a warning; older bees and racing hand edits remain outside the concurrency guarantee.

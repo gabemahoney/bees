@@ -69,6 +69,7 @@ Repository root resolution follows an adapter pattern. `mcp_server.py` owns this
 **Parameter Design**:
 - MCP adapter functions in `mcp_server.py` accept `ctx: Context | None` and optional `repo_root: str | None`; they handle resolution and inject it via `repo_root_context`
 - Core functions do not accept `ctx` or `repo_root`; they read the repo root from the `repo_root_context` contextvar set by the adapter
+- The shared `create_ticket` and `update_ticket` adapters accept `up_dependencies` / `down_dependencies` as aliases for `up_deps` / `down_deps` on stdio and HTTP. Before resolving roots or calling the core, they reject both spellings of the same field with a `ValueError` naming the conflicting parameters; nothing is written, including accompanying fields or reciprocal links. Equal lists, empty lists and explicit null still count as supplied values. Object defaults distinguish omission from null without advertising a string sentinel in the optional array-or-null schemas. The adapters normalize one spelling to the core's long names, using its omission sentinel on update and null on create. Single-ticket replacement, clearing and batch restrictions remain in the shared core; the CLI calls that core directly and retains `--up-deps` / `--down-deps`.
 
 ## Queen Write Routing
 

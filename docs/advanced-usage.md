@@ -183,6 +183,10 @@ Each Hive can have an `index.md` file which a human can use to navigate and view
 Tickets can depend on other tickets of the same type only (Bees depend on Bees, t1 on t1, t2 on t2, etc.).
 Dependencies work across any hive.
 
+MCP `create_ticket` and `update_ticket` accept `up_dependencies` or `up_deps` for blockers, and `down_dependencies` or `down_deps` for dependents. The long names match the fields returned by `show_ticket` and query reports. Choose one spelling per field: sending both spellings returns an error before anything is written, even when the values are equal, empty lists or null. Different fields may use different spellings in the same call.
+
+On an update, either spelling replaces the whole dependency list; `[]` or `null` clears it, and omission keeps it unchanged. Dependency updates require a single ticket ID, since batch updates do not support dependency fields. CLI flags remain `--up-deps` and `--down-deps`.
+
 ## Tags
 
 Tickets support a `tags` field — a list of string tags for categorizing and filtering work. Tags can be set on creation, replaced entirely, or updated incrementally by adding and removing individual values.

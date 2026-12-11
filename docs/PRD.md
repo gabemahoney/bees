@@ -517,15 +517,17 @@ Parameters:
 - `body_file`: optional path to a UTF-8 file whose contents become the body; mutually exclusive with `body`
 - `parent`: required for child tiers; forbidden for bees
 - `children`: must be null or empty; non-empty lists return `invalid_children` before anything is written. Create children separately with `parent` set to this ticket's ID
-- `up_deps`: optional list of blocking ticket IDs (stored as `up_dependencies`)
-- `down_deps`: optional list of dependent ticket IDs (stored as `down_dependencies`)
+- `up_deps` (alias `up_dependencies`): optional list of blocking ticket IDs (stored as `up_dependencies`)
+- `down_deps` (alias `down_dependencies`): optional list of dependent ticket IDs (stored as `down_dependencies`)
 - `tags`: optional list of strings
 - `status`: optional; validated against `status_values` if configured
 - `reference_materials`: optional; bee tickets only; list of `{value, resolver?}` dicts
 - `priority`: optional integer (zero and negative allowed) or null; null or omitted means no priority. Strictly an integer: a boolean, float, or string is rejected with `invalid_priority`, never coerced. Over MCP the rejection is a normal tool result, not a raw input-validation error. The one exception is the exact lowercase text `null` (how some LLM tool-call layers deliver JSON null), which is treated as null, as CLI `--priority null` is
 
+MCP accepts either dependency spelling, matching the long names returned by reads and query reports. Passing both spellings of one field is refused with a clear error before anything is written, including reciprocal links, even for equal lists, empty lists or null. Different fields may use different spellings. The CLI retains only `--up-deps` / `--down-deps`.
+
 Process:
-1. Validate `priority` is an integer or null and `children` is null or empty, before anything is written
+1. Refuse duplicate MCP dependency spellings; validate `priority` is an integer or null and `children` is null or empty, before anything is written
 2. Resolve `hive` (accepts display name or normalized name)
 3. Validate `ticket_type` against hive's tier config (friendly names resolved to canonical)
 4. If child tier: validate parent exists and is correct tier (t1 needs bee parent, t2 needs t1, etc.)
@@ -586,12 +588,14 @@ Parameters:
 - `tags`: full replacement list (single mode only)
 - `add_tags`: tags to add incrementally (single and batch)
 - `remove_tags`: tags to remove incrementally (single and batch)
-- `up_deps`: full replacement list of `up_dependencies` (single mode only)
-- `down_deps`: full replacement list of `down_dependencies` (single mode only)
+- `up_deps` (alias `up_dependencies`): full replacement list of `up_dependencies` (single mode only)
+- `down_deps` (alias `down_dependencies`): full replacement list of `down_dependencies` (single mode only)
 - `reference_materials`: new reference_materials value (single mode only, bee tickets only)
 - `hive`: optional, speeds up ticket lookup by narrowing the search to one hive
 
 **Batch mode**: when `ticket_ids` is a list, only `status`, `priority`, `add_tags`, `remove_tags` are allowed.
+
+**Dependency aliases (MCP)**: either spelling replaces the full list in single mode; null or `[]` clears it and omission preserves it. Passing both spellings of the same field is refused with a clear error before any write, including accompanying field changes and reciprocal links, even for equal, empty or null values. Both spellings retain the batch restriction. CLI flags remain `--up-deps` / `--down-deps`.
 
 **Immutable fields**: `parent` and `children` cannot be set via update — attempting to pass these returns an error.
 
@@ -1727,6 +1731,8 @@ Check the health status of the MCP server.
 ### `create_ticket`
 Create a new ticket in a hive.
 
+Pass only one dependency spelling per field. Both spellings are mutually exclusive and refused before writing, even for equal lists, empty lists or null.
+
 Args:
 - `ticket_type`: Tier type — "bee" (top-level) or a child tier by ID ("t1", "t2") or friendly name ("Task", "Epic"). Use get_types to see configured tiers.
 - `title`: Short title for the ticket.
@@ -1735,8 +1741,8 @@ Args:
 - `body_file`: Path to a file whose UTF-8 contents are used as the body. Stored verbatim: escape sequences such as \n are not interpreted. Mutually exclusive with body. No size cap applies to file-sourced content.
 - `parent`: Parent ticket ID. Required for child-tier tickets; omit for bees. The parent ticket's children field is updated automatically.
 - `children`: Must be null or empty; non-empty lists return `invalid_children` before anything is written. Create children separately with `parent` set to this ticket's ID.
-- `up_deps`: Ticket IDs that must be resolved before this one.
-- `down_deps`: Ticket IDs that this one must be resolved before.
+- `up_deps` / `up_dependencies`: Ticket IDs that must be resolved before this one; aliases.
+- `down_deps` / `down_dependencies`: Ticket IDs that this one must be resolved before; aliases.
 - `tags`: List of string tags.
 - `status`: Freeform if no status_values are configured for the hive; otherwise must be one of the hive's configured values. Required when status_values are configured.
 - `reference_materials`: Tracks external resources related to the ticket. A list of `{value, resolver?}` dicts. Only supported on bee (t0) tickets.
@@ -1744,6 +1750,8 @@ Args:
 
 ### `update_ticket`
 Update one or more existing tickets.
+
+Pass only one dependency spelling per field. Both spellings are mutually exclusive and refused before writing, even for equal lists, empty lists or null. Either spelling replaces the full list; null or `[]` clears it, and omission preserves it.
 
 Supports single update (ticket_ids as str) or batch update (ticket_ids as list[str]). Batch mode only allows status, priority, add_tags, and remove_tags — other fields are rejected.
 
@@ -1754,8 +1762,8 @@ Args:
 - `title`: New title (single mode only).
 - `body`: New markdown body (single mode only). Must be at most 10000 characters when provided as a string; for longer bodies use a short stub here and loop `append_ticket_body`. An empty string clears the body explicitly; null returns `invalid_argument` without writing in single or batch mode. Omitted leaves it unchanged. Literal \n and \t sequences are expanded to a newline and tab. Mutually exclusive with body_file.
 - `body_file`: Path to a file whose UTF-8 contents are used as the body (single mode only). Mutually exclusive with body. Stored verbatim: escape sequences such as \n are not interpreted. No size cap applies to file-sourced content. Empty or whitespace-only content returns invalid_argument without writing; use body="" to clear the body explicitly.
-- `up_deps`: Full replacement list of blocking ticket IDs (single mode only).
-- `down_deps`: Full replacement list of dependent ticket IDs (single mode only).
+- `up_deps` / `up_dependencies`: Full replacement list of blocking ticket IDs (single mode only); aliases.
+- `down_deps` / `down_dependencies`: Full replacement list of dependent ticket IDs (single mode only); aliases.
 - `tags`: Full replacement list of tags (single mode only).
 - `add_tags`: Tags to add (single and batch).
 - `remove_tags`: Tags to remove (single and batch).

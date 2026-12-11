@@ -41,6 +41,17 @@ def test_owner_param_absent(command_name: str):
     assert "owner" not in get_param_names(cmd), f"Deprecated param 'owner' should not appear in {command_name}"
 
 
+@pytest.mark.parametrize("command_name", ["create_ticket", "update_ticket"])
+def test_dependency_alias_help(command_name):
+    command = get_command_by_name(_help(), command_name)
+    assert "mutually exclusive" in command["description"]
+    for short, long in (("up_deps", "up_dependencies"), ("down_deps", "down_dependencies")):
+        parameters = {param["name"]: param for param in command["parameters"]}
+        assert long in parameters[short]["description"]
+        assert short in parameters[long]["description"]
+        assert parameters[long]["required"] is False
+
+
 @pytest.mark.parametrize(
     "section",
     [
@@ -134,6 +145,8 @@ def test_create_ticket_has_expected_params():
         "children",
         "up_deps",
         "down_deps",
+        "up_dependencies",
+        "down_dependencies",
         "tags",
         "status",
         "reference_materials",
@@ -161,6 +174,8 @@ def test_update_ticket_has_expected_params():
         "body_file",
         "up_deps",
         "down_deps",
+        "up_dependencies",
+        "down_dependencies",
         "tags",
         "add_tags",
         "remove_tags",

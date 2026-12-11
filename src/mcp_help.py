@@ -108,7 +108,10 @@ def _help() -> dict[str, Any]:
         {"name": "health_check", "description": "Check MCP server health status", "parameters": []},
         {
             "name": "create_ticket",
-            "description": "Create a new ticket (bee, task, or subtask)",
+            "description": (
+                "Create a new ticket (bee, task, or subtask). Dependency fields accept short or long names; "
+                "both spellings of one field are mutually exclusive and refused before writing, even for null or []."
+            ),
             "parameters": [
                 {
                     "name": "ticket_type",
@@ -140,13 +143,21 @@ def _help() -> dict[str, Any]:
                     "name": "up_deps",
                     "type": "list[str]",
                     "required": False,
-                    "description": "Blocking ticket IDs",
+                    "description": "Blocking ticket IDs; alias: up_dependencies",
                 },
                 {
                     "name": "down_deps",
                     "type": "list[str]",
                     "required": False,
-                    "description": "Blocked ticket IDs",
+                    "description": "Blocked ticket IDs; alias: down_dependencies",
+                },
+                {
+                    "name": "up_dependencies", "type": "list[str] | null", "required": False,
+                    "description": "Alias for up_deps; pass only one spelling",
+                },
+                {
+                    "name": "down_dependencies", "type": "list[str] | null", "required": False,
+                    "description": "Alias for down_deps; pass only one spelling",
                 },
                 {"name": "tags", "type": "list[str]", "required": False, "description": "Tag strings"},
                 {"name": "status", "type": "str", "required": False, "description": "Status"},
@@ -173,7 +184,11 @@ def _help() -> dict[str, Any]:
         },
         {
             "name": "update_ticket",
-            "description": "Update one ticket, or batch-update status, priority, add_tags and remove_tags",
+            "description": (
+                "Update one ticket, or batch-update status, priority, add_tags and remove_tags. "
+                "Dependency fields accept short or long names in single mode; both spellings of one field "
+                "are mutually exclusive and refused before writing, even for null or []."
+            ),
             "parameters": [
                 {
                     "name": "ticket_ids", "type": "str | list[str]", "required": True,
@@ -189,8 +204,22 @@ def _help() -> dict[str, Any]:
                     "name": "body_file", "type": "str", "required": False,
                     "description": "UTF-8 body file; mutually exclusive with body",
                 },
-                {"name": "up_deps", "type": "list[str]", "required": False, "description": "New blocking IDs"},
-                {"name": "down_deps", "type": "list[str]", "required": False, "description": "New blocked IDs"},
+                {
+                    "name": "up_deps", "type": "list[str] | null", "required": False,
+                    "description": "Replacement blocking IDs (single mode); alias: up_dependencies. Null or [] clears",
+                },
+                {
+                    "name": "down_deps", "type": "list[str] | null", "required": False,
+                    "description": "Replacement blocked IDs (single mode); alias: down_dependencies. Null or [] clears",
+                },
+                {
+                    "name": "up_dependencies", "type": "list[str] | null", "required": False,
+                    "description": "Alias for up_deps (single mode); pass only one spelling. Omitted keeps the field",
+                },
+                {
+                    "name": "down_dependencies", "type": "list[str] | null", "required": False,
+                    "description": "Alias for down_deps (single mode); pass only one spelling. Omitted keeps the field",
+                },
                 {"name": "tags", "type": "list[str]", "required": False, "description": "New tags"},
                 {"name": "add_tags", "type": "list[str]", "required": False, "description": "Tags to add"},
                 {"name": "remove_tags", "type": "list[str]", "required": False, "description": "Tags to remove"},

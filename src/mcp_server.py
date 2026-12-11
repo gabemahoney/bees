@@ -115,6 +115,9 @@ _PRIORITY_OMITTED: Any = object()
 # Keep omitted colonize metadata distinct from an explicit JSON null.
 _COLONIZE_OMITTED: Any = object()
 
+# Explicit null and empty lists still count as supplied dependency arguments.
+_DEPENDENCY_OMITTED: Any = object()
+
 
 def _tool_from_function(fn) -> FunctionTool:
     """Build a FunctionTool, silencing pydantic's note that the default is not JSON serializable.
@@ -134,6 +137,15 @@ def _null_text_to_none(priority: Any) -> Any:
     string, so "null" has no other meaning. Mirrors CLI ``--priority null``.
     """
     return None if isinstance(priority, str) and priority == "null" else priority
+
+
+def _resolve_dependency_alias(short_name: str, long_name: str, short_value: Any, long_value: Any) -> Any:
+    """Refuse duplicate spellings and map an omitted pair to the core update sentinel."""
+    if short_value is not _DEPENDENCY_OMITTED:
+        if long_value is not _DEPENDENCY_OMITTED:
+            raise ValueError(f"{short_name} and {long_name} are mutually exclusive; pass only one")
+        return short_value
+    return _UNSET if long_value is _DEPENDENCY_OMITTED else long_value
 
 
 def _inject_query_help(fn):
@@ -297,7 +309,6 @@ def health_check() -> dict[str, Any]:
     return _health_check()
 
 
-@mcp.tool()
 @_config_errors_as_result
 async def create_ticket(
     ticket_type: str,
@@ -307,14 +318,16 @@ async def create_ticket(
     body_file: str | None = None,
     parent: str | None = None,
     children: list[str] | None = None,
-    up_deps: list[str] | None = None,
-    down_deps: list[str] | None = None,
+    up_deps: list[str] | None = _DEPENDENCY_OMITTED,
+    down_deps: list[str] | None = _DEPENDENCY_OMITTED,
     tags: list[str] | None = None,
     status: str | None = None,
     ctx: Context | None = None,
     repo_root: str | None = None,
     reference_materials: list[dict] | None = None,
     priority: _PriorityParam = None,
+    up_dependencies: list[str] | None = _DEPENDENCY_OMITTED,
+    down_dependencies: list[str] | None = _DEPENDENCY_OMITTED,
 ) -> dict[str, Any]:
     """Create a new ticket in a hive.
 
@@ -339,8 +352,11 @@ async def create_ticket(
                 The parent ticket's children field is updated automatically.
         children: Must be null or empty; non-empty lists return invalid_children without writing.
                   Create children separately with parent set to this ticket's ID.
-        up_deps: Ticket IDs that must be resolved before this one.
-        down_deps: Ticket IDs that this one must be resolved before.
+        up_deps: Ticket IDs that must be resolved before this one. Alias: up_dependencies.
+        down_deps: Ticket IDs that this one must be resolved before. Alias: down_dependencies.
+        up_dependencies: Alias for up_deps; pass only one spelling per field.
+        down_dependencies: Alias for down_deps; pass only one spelling per field.
+                           Sending both spellings is refused before writing, even for null or [].
         tags: List of string tags.
         status: Freeform if no status_values are configured for the hive; otherwise must be
                 one of the hive's configured values. Required when status_values are configured.
@@ -351,6 +367,8 @@ async def create_ticket(
                   strings return error_type invalid_priority.
 
     """
+    up_deps = _resolve_dependency_alias("up_deps", "up_dependencies", up_deps, up_dependencies)
+    down_deps = _resolve_dependency_alias("down_deps", "down_dependencies", down_deps, down_dependencies)
     if body_file is not None and body != "":
         raise ValueError("body and body_file are mutually exclusive")
     if body_file is not None:
@@ -369,8 +387,8 @@ async def create_ticket(
             body=body,
             parent=parent,
             children=children,
-            up_dependencies=up_deps,
-            down_dependencies=down_deps,
+            up_dependencies=None if up_deps == _UNSET else up_deps,
+            down_dependencies=None if down_deps == _UNSET else down_deps,
             tags=tags,
             status=status,
             reference_materials=reference_materials,
@@ -386,8 +404,8 @@ async def update_ticket(
     title: str | None | Literal["__UNSET__"] = _UNSET,
     body: Annotated[str, Field(max_length=BODY_MAX_LENGTH)] | None | Literal["__UNSET__"] = _UNSET,
     body_file: str | None = None,
-    up_deps: list[str] | None = _UNSET,  # type: ignore[assignment]
-    down_deps: list[str] | None = _UNSET,  # type: ignore[assignment]
+    up_deps: list[str] | None = _DEPENDENCY_OMITTED,
+    down_deps: list[str] | None = _DEPENDENCY_OMITTED,
     tags: list[str] | None = _UNSET,  # type: ignore[assignment]
     add_tags: list[str] | None = None,
     remove_tags: list[str] | None = None,
@@ -397,6 +415,8 @@ async def update_ticket(
     repo_root: str | None = None,
     hive: str | None = None,
     priority: _PriorityParam = _PRIORITY_OMITTED,  # sentinel; advertised schema stays integer-or-null, no default
+    up_dependencies: list[str] | None = _DEPENDENCY_OMITTED,
+    down_dependencies: list[str] | None = _DEPENDENCY_OMITTED,
 ) -> dict[str, Any]:
     """Update one or more existing tickets.
 
@@ -426,8 +446,12 @@ async def update_ticket(
                    No size cap applies to file-sourced content.
                    Empty or whitespace-only content returns invalid_argument without writing;
                    use body="" to clear the body explicitly.
-        up_deps: Full replacement list of blocking ticket IDs (single mode only).
-        down_deps: Full replacement list of dependent ticket IDs (single mode only).
+        up_deps: Full replacement list of blocking ticket IDs (single mode only). Alias: up_dependencies.
+        down_deps: Full replacement list of dependent ticket IDs (single mode only). Alias: down_dependencies.
+        up_dependencies: Alias for up_deps (single mode only); pass only one spelling per field.
+        down_dependencies: Alias for down_deps (single mode only); pass only one spelling per field.
+                           Sending both spellings is refused before writing, even for null or [].
+                           For either spelling, null or [] clears the field; omission keeps it unchanged.
         tags: Full replacement list of tags (single mode only).
         add_tags: Tags to add (single and batch).
         remove_tags: Tags to remove (single and batch).
@@ -439,6 +463,8 @@ async def update_ticket(
                   booleans, floats and strings return error_type invalid_priority.
 
     """
+    up_deps = _resolve_dependency_alias("up_deps", "up_dependencies", up_deps, up_dependencies)
+    down_deps = _resolve_dependency_alias("down_deps", "down_dependencies", down_deps, down_dependencies)
     if body is None:
         return {
             "status": "error",
@@ -490,8 +516,8 @@ async def update_ticket(
         )
 
 
-# Registered explicitly (not via @mcp.tool()) so the non-serializable priority default can be
-# built without a pydantic warning.
+# Register explicitly so non-serializable omission defaults produce no pydantic warning.
+mcp.add_tool(_tool_from_function(create_ticket))
 mcp.add_tool(_tool_from_function(update_ticket))
 
 
