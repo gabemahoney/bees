@@ -803,18 +803,25 @@ class TestColonizeHiveMCPErrorCases:
             assert result["error_type"] == "filesystem_error"
             assert "identity" in result["message"]
 
-    async def test_colonize_hive_config_write_failure(self, git_repo_tmp_path):
-        """Test error case: cannot write config.json."""
+    async def test_colonize_hive_config_write_failure(self, git_repo_tmp_path, mock_global_bees_dir):
+        """A failed precommit link reports an error without changing config."""
+        from src.config_transactions import revision_dir
         from src.mcp_hive_ops import _colonize_hive
 
+        config_path = mock_global_bees_dir / "config.json"
+        original = config_path.read_bytes()
+        claims = revision_dir(config_path)
+        assert not claims.exists()
         hive_path = git_repo_tmp_path / "test_hive"
         hive_path.mkdir()
-        with patch("src.mcp_hive_ops.save_bees_config", side_effect=OSError("Disk full")):
-            with patch("src.mcp_hive_ops.save_global_config", side_effect=OSError("Disk full")):
-                result = await _colonize_hive("Test Hive", str(hive_path))
-                assert result["status"] == "error"
-                assert result["error_type"] in ("config_write_error", "config_error")
-                assert "config" in result["message"]
+        with patch("src.config_transactions.os.link", side_effect=OSError("Disk full")) as commit_link:
+            result = await _colonize_hive("Test Hive", str(hive_path))
+        commit_link.assert_called_once()
+        assert result["status"] == "error"
+        assert result["error_type"] == "config_write_error"
+        assert "config" in result["message"] and "Disk full" in result["message"]
+        assert config_path.read_bytes() == original
+        assert list(claims.iterdir()) == []
 
 
 class TestParseTicketId:
