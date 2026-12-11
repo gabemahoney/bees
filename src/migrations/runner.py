@@ -4,7 +4,7 @@ Applies pending migration hops from the manifest to the global config,
 persisting schema_version after each successful hop.
 """
 
-from src.config import load_global_config, save_global_config
+from src.config import CONFIG_ERRORS, load_global_config, update_global_config
 from src.migrations.manifest import find_pending_hops, get_pending_hops_info
 
 
@@ -12,7 +12,8 @@ def preview_pending_migrations() -> dict:
     """Return info about pending migrations without applying them.
 
     Loads the global config, determines which migration hops are pending,
-    and returns their descriptions without modifying anything.
+    and returns their descriptions without applying migrations. The ordinary
+    config loader can still repair publication of an existing commit.
 
     Returns:
         Dict with status, current_version, and pending_hops list.
@@ -61,18 +62,37 @@ def run_pending_migrations() -> dict:
         }
 
     applied = []
+    warnings = []
     for hop in hops:
+
+        def migrate(fresh, hop=hop):
+            if fresh.get("schema_version", "") != hop.from_version:
+                return False
+            # Upgrade scripts' external work is idempotent and may repeat on
+            # contention. Both the I/O and transformation use this fresh input.
+            hop.upgrade_script(fresh)
+            fresh["schema_version"] = hop.to_version
+            return True
+
         try:
-            hop.upgrade_script(config_data)
+            update = update_global_config(migrate)
+        except CONFIG_ERRORS:
+            raise
         except ValueError as e:
             return {"status": "error", "message": str(e), "version": current_version}
-        config_data["schema_version"] = hop.to_version
-        save_global_config(config_data)
-        applied.append({"from_version": hop.from_version, "to_version": hop.to_version})
+        config_data = update.config
+        current_version = config_data.get("schema_version", "")
+        if update.value:
+            applied.append({"from_version": hop.from_version, "to_version": hop.to_version})
+        if update.warning:
+            warnings.append(update.warning)
 
-    return {
+    result = {
         "status": "success",
         "message": f"Applied {len(applied)} migration(s)",
         "applied_hops": applied,
         "final_version": config_data["schema_version"],
     }
+    if warnings:
+        result["warnings"] = warnings
+    return result

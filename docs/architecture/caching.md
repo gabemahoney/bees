@@ -30,7 +30,7 @@ Equal signatures do not prove equal contents. A write that lands within one time
 
 Two cases can still serve stale contents: a writer that sets the mtime back to an exact earlier value while keeping the same size and inode (e.g. `os.utime` or archive extraction), and clock skew larger than the window, which makes a just-written file look old enough to trust.
 
-`file_signature()`, `trusted_signature()`, and `FileSignature` are shared by every in-memory cache of on-disk file contents. The global config and `.hive/identity.json` caches in `src/config.py` use the same signature and guard as their freshness key (see [configuration.md](configuration.md), Config API).
+`file_signature()`, `trusted_signature()`, and `FileSignature` are shared by every in-memory cache of on-disk file contents. The global config and `.hive/identity.json` caches in `src/config.py` use the same signature and guard. Global config additionally checks the permanent successor revision claim before every cached return: `config.json` can be unchanged while a newer commit awaits publication. Its data, path-bearing signature and logical revision are captured together in one immutable cache entry. Pending claims trigger discovery and helping publication; after a helping attempt the entry remains untrusted so later reads retry even if publication failed. Commits and path/override changes clear global cache state. See [Config API](configuration.md#config-api).
 
 ## Lazy-Loading Lifecycle
 

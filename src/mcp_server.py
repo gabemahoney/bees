@@ -20,7 +20,7 @@ from pydantic import Field, WithJsonSchema
 from pydantic.json_schema import PydanticJsonSchemaWarning
 
 from .config import (  # noqa: F401 - re-exported for test mocking
-    ConfigLoadError,
+    CONFIG_ERRORS,
     check_queen_write_access,
     config_load_error_result,
     load_bees_config,
@@ -174,8 +174,8 @@ def _config_errors_as_result(fn):
         async def async_wrapper(*args, **kwargs):
             try:
                 return await fn(*args, **kwargs)
-            except ConfigLoadError as e:
-                logger.error(f"{fn.__name__}: cannot load global config: {e}")
+            except CONFIG_ERRORS as e:
+                logger.error(f"{fn.__name__}: config operation failed: {e}")
                 return config_load_error_result(e)
 
         return async_wrapper
@@ -184,8 +184,8 @@ def _config_errors_as_result(fn):
     def wrapper(*args, **kwargs):
         try:
             return fn(*args, **kwargs)
-        except ConfigLoadError as e:
-            logger.error(f"{fn.__name__}: cannot load global config: {e}")
+        except CONFIG_ERRORS as e:
+            logger.error(f"{fn.__name__}: config operation failed: {e}")
             return config_load_error_result(e)
 
     return wrapper

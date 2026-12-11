@@ -35,7 +35,7 @@ from unittest.mock import patch
 
 import pytest
 
-from src.config import load_global_config
+from src.config import ConfigUpdateResult, load_global_config
 from src.mcp_hive_ops import _list_hives
 from src.mcp_hive_ops import colonize_hive_core as colonize_hive
 from src.mcp_hive_utils import scan_for_hive
@@ -301,8 +301,7 @@ class TestColonizeHive:
         # The .hive/identity.json on disk remains intact (it's part of the repo).
         empty_config = {"scopes": {}, "schema_version": src.config.GLOBAL_SCHEMA_VERSION}
         (mock_global_bees_dir / "config.json").write_text(json.dumps(empty_config))
-        src.config._GLOBAL_CONFIG_CACHE = None
-        src.config._GLOBAL_CONFIG_CACHE_SIGNATURE = None
+        src.config._clear_global_config_cache()
 
         # Second colonization on the same path — re-registers the hive from scratch
         result2 = await colonize_hive("Test Hive", str(hive_path))
@@ -390,9 +389,8 @@ class TestScanForHive:
 class TestColonizeHiveOrchestrationUnit:
     """Unit tests for colonize_hive() orchestration logic with mocked config system."""
 
-    @patch("src.mcp_hive_ops.save_global_config")
+    @patch("src.mcp_hive_ops.update_global_config")
     @patch("src.mcp_hive_ops.load_global_config")
-    @patch("src.mcp_hive_ops.save_bees_config")
     @patch("src.mcp_hive_ops.validate_hive_path")
     @patch("src.mcp_hive_ops.normalize_hive_name")
     @patch("pathlib.Path.mkdir")
@@ -405,14 +403,14 @@ class TestColonizeHiveOrchestrationUnit:
         mock_mkdir,
         mock_normalize,
         mock_validate_path,
-        mock_save_config,
         mock_load_global,
-        mock_save_global,
+        mock_update,
     ):
         """Test that colonize_hive calls normalize_hive_name from config system."""
         mock_normalize.return_value = "back_end"
         mock_validate_path.return_value = Path("/repo/tickets")
         mock_load_global.return_value = {"scopes": {}, "schema_version": "3.0"}
+        mock_update.return_value = ConfigUpdateResult(None, {})
 
         await colonize_hive("Back End", "/repo/tickets")
 
@@ -447,9 +445,8 @@ class TestColonizeHiveOrchestrationUnit:
         assert result["error_type"] == "path_validation_error"
         assert "must be absolute" in result["message"]
 
-    @patch("src.mcp_hive_ops.save_global_config")
+    @patch("src.mcp_hive_ops.update_global_config")
     @patch("src.mcp_hive_ops.load_global_config")
-    @patch("src.mcp_hive_ops.save_bees_config")
     @patch("src.mcp_hive_ops.validate_hive_path")
     @patch("src.mcp_hive_ops.get_repo_root_from_path")
     @patch("src.mcp_hive_ops.normalize_hive_name")
@@ -464,15 +461,15 @@ class TestColonizeHiveOrchestrationUnit:
         mock_normalize,
         mock_get_repo_from_path,
         mock_validate_path,
-        mock_save_config,
         mock_load_global,
-        mock_save_global,
+        mock_update,
     ):
         """Test that successful colonization returns correct structure."""
         mock_normalize.return_value = "backend"
         mock_get_repo_from_path.return_value = Path("/repo")
         mock_validate_path.return_value = Path("/repo/tickets")
         mock_load_global.return_value = {"scopes": {}, "schema_version": "3.0"}
+        mock_update.return_value = ConfigUpdateResult(None, {})
 
         result = await colonize_hive("Backend", "/repo/tickets")
 

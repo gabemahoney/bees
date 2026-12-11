@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 from .builtin_resolvers import BUILTIN_RESOLVER_NAMES
-from .config import ResolverEntry, load_global_config, load_resolver_registry, save_resolver_registry
+from .config import _parse_resolvers_data, load_resolver_registry, update_global_config
 
 logger = logging.getLogger(__name__)
 
@@ -130,8 +130,10 @@ def _set_resolver(
             "message": f"{name} is a reserved resolver name",
         }
 
-    if unset:
-        registry = load_resolver_registry()
+    def remove(global_config):
+        registry = global_config.get("resolvers", {})
+        registry = {} if registry is None else registry
+        _parse_resolvers_data(registry)
         if name not in registry:
             return {
                 "status": "error",
@@ -140,7 +142,6 @@ def _set_resolver(
             }
 
         # Check no hive in any scope references this resolver in allowed_resolvers
-        global_config = load_global_config()
         for scope_pattern, scope_data in global_config.get("scopes", {}).items():
             for hive_name, hive_data in scope_data.get("hives", {}).items():
                 allowed = hive_data.get("allowed_resolvers")
@@ -156,12 +157,14 @@ def _set_resolver(
                     }
 
         del registry[name]
-        save_resolver_registry(registry)
         return {
             "status": "success",
             "action": "unset",
             "name": name,
         }
+
+    if unset:
+        return update_global_config(remove).response()
 
     # Register / update mode
     if not path:
@@ -179,9 +182,20 @@ def _set_resolver(
         }
 
     convention = _extract_convention(path)
-    registry = load_resolver_registry()
-    registry[name] = ResolverEntry(path=path, timeout=timeout, convention=convention)
-    save_resolver_registry(registry)
+    entry = {"path": path}
+    if timeout is not None:
+        entry["timeout"] = timeout
+    if convention is not None:
+        entry["convention"] = convention
+
+    def register(global_config):
+        registry = global_config.get("resolvers")
+        if registry is None:
+            registry = global_config["resolvers"] = {}
+        _parse_resolvers_data(registry)
+        registry[name] = entry
+
+    update = update_global_config(register)
 
     result: dict = {
         "status": "success",
@@ -193,4 +207,4 @@ def _set_resolver(
         result["timeout"] = timeout
     if convention is not None:
         result["convention"] = convention
-    return result
+    return update.response(result)

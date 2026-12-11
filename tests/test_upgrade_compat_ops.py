@@ -294,8 +294,12 @@ def test_rename_hive_keeps_every_ticket(corpus, cli_runner, old, new, new_dir, f
     assert all(corpus.after[to] == corpus.before[frm] for frm, to in moved.items() if frm != identity)
     identity_after = json.loads(corpus.after[moved[identity]])
     assert identity_after["display_name"] == new
-    # The config changes only by the hive's entry: its key, display name and path
+    # Apart from protocol metadata, only the hive entry changes.
     before, after = json.loads(corpus.config_before), json.loads(corpus.config_path.read_text())
+    from src.config_transactions import valid_revision
+
+    assert valid_revision(after) is not None
+    after.pop("config_revision")
     (repo_scope,) = [k for k in before["scopes"] if k.endswith("/repo")]
     entry = before["scopes"][repo_scope]["hives"].pop(old)
     before["scopes"][repo_scope]["hives"][normalize_hive_name(new)] = {

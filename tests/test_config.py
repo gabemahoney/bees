@@ -626,7 +626,11 @@ class TestSaveGlobalConfig:
         data = {"scopes": {"/path": {"hives": {"backend": {}}}}, "schema_version": "2.0"}
         save_global_config(data)
         loaded = json.loads((mock_global_bees_dir / "config.json").read_text())
-        assert loaded == data
+        from src.config_transactions import valid_revision
+
+        assert valid_revision(loaded) == 1
+        assert {key: value for key, value in loaded.items() if key != "config_revision"} == data
+        assert load_global_config() == data
 
     def test_formatted_output(self, mock_global_bees_dir):
         save_global_config({"scopes": {}, "schema_version": "2.0"})
@@ -634,7 +638,7 @@ class TestSaveGlobalConfig:
         assert "  " in content
         assert content.endswith("\n")
 
-    def test_atomic_write_no_partial_on_failure(self, mock_global_bees_dir):
+    def test_publication_failure_preserves_complete_json_and_committed_change(self, mock_global_bees_dir):
         from unittest.mock import patch
 
         # Write initial config
@@ -642,10 +646,13 @@ class TestSaveGlobalConfig:
         original = (mock_global_bees_dir / "config.json").read_text()
 
         with patch("os.replace", side_effect=OSError("Simulated failure")):
-            with pytest.raises(OSError):
-                save_global_config({"scopes": {"CORRUPTED": {}}, "schema_version": "2.0"})
+            result = save_global_config({"scopes": {"NEW": {}}, "schema_version": "2.0"})
 
+        assert result.revision == 2
+        assert "committed" in result.warning
+        assert "legacy writes are unsafe" in result.warning
         assert (mock_global_bees_dir / "config.json").read_text() == original
+        assert load_global_config()["scopes"] == {"NEW": {}}
 
 
 class TestParseScopeToBeesConfig:
@@ -1080,10 +1087,12 @@ class TestSaveBeesConfig:
         original_content = (mock_global_bees_dir / "config.json").read_text()
 
         with patch("os.replace", side_effect=OSError("Simulated failure")):
-            with pytest.raises(OSError):
-                save_bees_config(BeesConfig(hives={}), str(tmp_path))
+            result = save_bees_config(BeesConfig(hives={}), str(tmp_path))
 
+        assert result.revision == 1
+        assert "committed" in result.warning
         assert (mock_global_bees_dir / "config.json").read_text() == original_content
+        assert load_global_config()["scopes"][str(tmp_path)]["hives"] == {}
 
 
 class TestResolveChildTiersForHive:

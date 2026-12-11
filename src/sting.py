@@ -11,7 +11,8 @@ stderr and the command exits 1 with empty stdout. This runs as a session hook:
 Claude Code never shows stderr from a hook that exits 0, but treats exit 1 as a
 non-blocking error and shows the first stderr line, so the message names the
 file and the problem on its first line. Session start still proceeds, and
-nothing is injected into the session. It never writes the config.
+nothing is injected into the session. Sting makes no config mutation, but loading
+config can repair publication of an existing commit.
 """
 
 import json

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix concurrent config commands losing unrelated changes: mutations retry against fresh state, and the later commit wins for the same key (b.bie, GH#46). Config writes now require hard links. Unconfirmed publication returns success with a warning; older bees and racing hand edits remain outside the concurrency guarantee.
+
 - Preserve a hive's description and resolver allowlist in its marker and registration when re-running `colonize-hive` without those flags, retaining resolver restrictions on ticket creation and updates. Explicit resolver null still removes the restriction; explicit MCP description null still removes the description (b.j7a, GH#45).
 
 - Add `bees edit-ticket-body --old-file PATH` and `--new-file PATH` to read literal UTF-8 find/replace text from files or stdin (`-`), retaining the 10000-character input limit and refusing blank file input. All CLI file-input flags now strictly decode stdin as UTF-8 regardless of its configured encoding/error policy, including `update-ticket --body-file` and `append-ticket-body --chunk-file` (b.yva).

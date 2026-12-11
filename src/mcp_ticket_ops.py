@@ -37,7 +37,7 @@ from .config import (
     load_global_config,
     resolve_child_tiers_for_hive,
     resolve_status_values_for_hive,
-    save_global_config,
+    update_global_config,
 )
 from .constants import BODY_MAX_LENGTH
 from .id_utils import (
@@ -2360,40 +2360,33 @@ async def _set_types(
                 "message": str(e),
             }
 
-    # --- Phase 3: Load config and perform write ---
+    # --- Phase 3: Mutate the fresh global/scope setting, or write hive identity ---
+    if scope in ("global", "repo_scope"):
+
+        def set_setting(global_config):
+            target = global_config
+            if scope == "repo_scope":
+                pattern = find_matching_scope(resolved_root, global_config)
+                if pattern is None:
+                    return {
+                        "status": "error",
+                        "error_type": "no_matching_scope",
+                        "message": f"No scope pattern matches repo root '{resolved_root}'",
+                    }
+                target = global_config["scopes"][pattern]
+            if unset:
+                target.pop("child_tiers", None)
+            else:
+                target["child_tiers"] = _serialize_child_tiers(parsed)
+            result = {"status": "success", "scope": scope}
+            if not unset:
+                result["child_tiers"] = target["child_tiers"]
+            return result
+
+        return update_global_config(set_setting).response()
+
     global_config = load_global_config()
-
-    if scope == "global":
-        if unset:
-            global_config.pop("child_tiers", None)
-        else:
-            global_config["child_tiers"] = _serialize_child_tiers(parsed)
-        save_global_config(global_config)
-        if unset:
-            return {"status": "success", "scope": "global"}
-        else:
-            return {"status": "success", "scope": "global", "child_tiers": global_config["child_tiers"]}
-
-    elif scope == "repo_scope":
-        pattern_key = find_matching_scope(resolved_root, global_config)
-        if pattern_key is None:
-            return {
-                "status": "error",
-                "error_type": "no_matching_scope",
-                "message": f"No scope pattern matches repo root '{resolved_root}'",
-            }
-        scope_block = global_config["scopes"][pattern_key]
-        if unset:
-            scope_block.pop("child_tiers", None)
-        else:
-            scope_block["child_tiers"] = _serialize_child_tiers(parsed)
-        save_global_config(global_config)
-        if unset:
-            return {"status": "success", "scope": "repo_scope"}
-        else:
-            return {"status": "success", "scope": "repo_scope", "child_tiers": scope_block["child_tiers"]}
-
-    else:  # scope == "hive"
+    if scope == "hive":
         normalized = normalize_hive_name(hive_name)
         # Resolve the matching scope for this repo first, then look up the hive within it
         pattern_key = find_matching_scope(resolved_root, global_config)
@@ -2579,40 +2572,33 @@ async def _set_status_values(
         # Silently deduplicate, preserving first occurrence
         status_values = list(dict.fromkeys(status_values))
 
-    # --- Phase 3: Load config and perform write ---
+    # --- Phase 3: Mutate the fresh global/scope setting, or write hive identity ---
+    if scope in ("global", "repo_scope"):
+
+        def set_setting(global_config):
+            target = global_config
+            if scope == "repo_scope":
+                pattern = find_matching_scope(resolved_root, global_config)
+                if pattern is None:
+                    return {
+                        "status": "error",
+                        "error_type": "no_matching_scope",
+                        "message": f"No scope pattern matches repo root '{resolved_root}'",
+                    }
+                target = global_config["scopes"][pattern]
+            if unset:
+                target.pop("status_values", None)
+            else:
+                target["status_values"] = status_values
+            result = {"status": "success", "scope": scope}
+            if not unset:
+                result["status_values"] = target["status_values"]
+            return result
+
+        return update_global_config(set_setting).response()
+
     global_config = load_global_config()
-
-    if scope == "global":
-        if unset:
-            global_config.pop("status_values", None)
-        else:
-            global_config["status_values"] = status_values
-        save_global_config(global_config)
-        if unset:
-            return {"status": "success", "scope": "global"}
-        else:
-            return {"status": "success", "scope": "global", "status_values": status_values}
-
-    elif scope == "repo_scope":
-        pattern_key = find_matching_scope(resolved_root, global_config)
-        if pattern_key is None:
-            return {
-                "status": "error",
-                "error_type": "no_matching_scope",
-                "message": f"No scope pattern matches repo root '{resolved_root}'",
-            }
-        scope_block = global_config["scopes"][pattern_key]
-        if unset:
-            scope_block.pop("status_values", None)
-        else:
-            scope_block["status_values"] = status_values
-        save_global_config(global_config)
-        if unset:
-            return {"status": "success", "scope": "repo_scope"}
-        else:
-            return {"status": "success", "scope": "repo_scope", "status_values": status_values}
-
-    else:  # scope == "hive"
+    if scope == "hive":
         normalized = normalize_hive_name(hive_name)
         all_scopes = find_all_matching_scopes(resolved_root, global_config)
         if not all_scopes:

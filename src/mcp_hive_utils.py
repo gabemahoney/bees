@@ -9,7 +9,7 @@ import json
 import logging
 from pathlib import Path
 
-from .config import BeesConfig, find_all_matching_scopes, load_global_config, save_bees_config
+from .config import BeesConfig, find_all_matching_scopes, load_global_config, update_global_config
 from .repo_context import get_repo_root
 from .repo_utils import get_repo_root_from_path
 
@@ -157,21 +157,19 @@ def scan_for_hive(name: str, config: BeesConfig | None = None) -> Path | None:
             # Update config.json with the recovered path
             try:
                 repo_root = get_repo_root()
-                global_cfg = load_global_config()
-                # Update the scope that owns the hive (most-specific wins, as in the merged
-                # view) using that scope's own data, so no other scope's hives are copied in
-                scope_pattern = None
-                config = None
-                for pattern, scope_config in reversed(find_all_matching_scopes(repo_root, global_cfg)):
-                    if name in scope_config.hives:
-                        scope_pattern, config = pattern, scope_config
-                        break
-                if config is not None and scope_pattern is not None:
-                    config.hives[name].path = str(found_hive_path)
-                    save_bees_config(config, scope_pattern)
-                    logger.info(f"Updated config.json with new path for hive '{name}': {found_hive_path}")
+
+                def repair(global_cfg, root=repo_root, recovered_path=found_hive_path):
+                    for pattern, scope_config in reversed(find_all_matching_scopes(root, global_cfg)):
+                        if name in scope_config.hives:
+                            global_cfg["scopes"][pattern]["hives"][name]["path"] = str(recovered_path)
+                            return True
+                    return False
+
+                update = update_global_config(repair)
+                if update.value:
+                    logger.info(f"Updated config.json with new path for hive {name!r}: {found_hive_path}")
                 else:
-                    logger.warning(f"Hive '{name}' not found in config, cannot update path")
+                    logger.warning(f"Hive {name!r} not found in config, cannot update path")
             except (OSError, json.JSONDecodeError, AttributeError) as e:
                 logger.error(f"Failed to update config.json for hive '{name}': {e}")
                 raise

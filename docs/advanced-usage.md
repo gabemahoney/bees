@@ -242,6 +242,12 @@ Bees uses a single global config file at `~/.bees/config.json`, auto-created whe
 
 If the file is not valid JSON or cannot be read, bees commands fail with a `config_load_error` that names the file and the problem, and bees never overwrites it. Fix the file and the next command works; a running server needs no restart.
 
+Concurrent config commands using the current transaction protocol behave as if run one at a time. Changes to different scopes or keys survive; for the same key, the later commit wins. Bees retries against fresh state when another command commits first. If contention exhausts the 50-attempt budget, the command returns `config_conflict` without committing its change; retry it. Config writes require hard-link support on the selected filesystem; otherwise they fail with `config_hard_links_unsupported`.
+
+A successful change may include a `warnings` list saying publication to `config.json` is unconfirmed. The change is committed in `<config>.revisions/`, and current bees readers see it and help repair publication. Older bees can read stale data and discard those changes even when run afterward; allow a current reader to repair publication before using older tools. The concurrency guarantee requires every process sharing the config to use the protocol. Older versions and hand edits racing with commands can still overwrite changes.
+
+Bees adds an internal `config_revision` stamp and retains revision files beside the config. Keep the revision directory and its filenames intact; old payloads become small tombstones, leaving one small file per committed change. To restore a backup as a new config, remove its top-level `config_revision` first. Otherwise an unchanged stamped backup is treated as an older publication and newer commits take precedence. A hand edit with no stamp or a mismatched content hash is adopted as a new full-file state. See [Atomic Write Strategy](architecture/configuration.md#atomic-write-strategy) for the protocol and limits.
+
 ### Scopes
 
 Scopes map repository paths to their settings. When you run a bees command, bees finds the most specific scope whose path pattern matches your current repo.

@@ -3,17 +3,24 @@
 Handles ~/.bees/config.json for global scoped hive configuration.
 """
 
-import json
 import logging
 import os
 import re
-import tempfile
 import threading
+from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from src import config_transactions as transactions
 from src.cache import FileSignature, file_signature, trusted_signature
+from src.config_transactions import (  # noqa: F401 - public config API
+    CONFIG_ERRORS,
+    ConfigConflictError,
+    ConfigHardLinkError,
+    ConfigLoadError,
+)
 from src.repo_context import get_owning_scope, get_owning_scope_view, get_repo_root
 
 logger = logging.getLogger(__name__)
@@ -23,9 +30,16 @@ _CONFIG_PATH_OVERRIDE: str | None = None
 
 # File-signature-based cache for load_global_config(). The signature is
 # trusted_signature() of the file at read time; None means never serve the
-# cached dict, re-read instead.
-_GLOBAL_CONFIG_CACHE: dict | None = None
-_GLOBAL_CONFIG_CACHE_SIGNATURE: FileSignature | None = None
+# cached dict, re-read instead. Publish provenance and contents together so
+# concurrent readers cannot pair one revision's data with another's metadata.
+@dataclass(frozen=True)
+class _GlobalConfigCacheEntry:
+    data: dict
+    signature: FileSignature | None
+    revision: int
+
+
+_GLOBAL_CONFIG_CACHE: _GlobalConfigCacheEntry | None = None
 
 # File-signature-based cache for identity.json reads (keyed by hive path),
 # with the same trusted_signature() semantics
@@ -43,10 +57,9 @@ def set_config_path(path: str | None) -> None:
     Clears the global config cache when the path changes, so the next
     load_global_config() reads the newly selected file.
     """
-    global _CONFIG_PATH_OVERRIDE, _GLOBAL_CONFIG_CACHE, _GLOBAL_CONFIG_CACHE_SIGNATURE
+    global _CONFIG_PATH_OVERRIDE
     if path != _CONFIG_PATH_OVERRIDE:
-        _GLOBAL_CONFIG_CACHE = None
-        _GLOBAL_CONFIG_CACHE_SIGNATURE = None
+        _clear_global_config_cache()
     _CONFIG_PATH_OVERRIDE = path
 
 
@@ -59,11 +72,10 @@ def set_test_config_override(config: dict | None) -> None:
     Args:
         config: Dict to use as the global config, or None to disable override.
     """
-    global _GLOBAL_CONFIG_OVERRIDE, _GLOBAL_CONFIG_CACHE, _GLOBAL_CONFIG_CACHE_SIGNATURE
+    global _GLOBAL_CONFIG_OVERRIDE
     with _TEST_CONFIG_LOCK:
         _GLOBAL_CONFIG_OVERRIDE = config
-        _GLOBAL_CONFIG_CACHE = None
-        _GLOBAL_CONFIG_CACHE_SIGNATURE = None
+        _clear_global_config_cache()
 
 
 # Hive Configuration (global ~/.bees/config.json with scoped patterns)
@@ -591,7 +603,7 @@ def check_for_config_conflicts(resolved_root: Path | None = None) -> dict | None
         resolved_root = get_repo_root()
     try:
         global_config = load_global_config()
-    except ConfigLoadError as e:
+    except CONFIG_ERRORS as e:
         return config_load_error_result(e)
     matching = find_all_matching_scopes(resolved_root, global_config)
     conflicts = detect_hive_conflicts(matching)
@@ -626,7 +638,7 @@ def check_schema_version() -> dict | None:
     """
     try:
         global_config = load_global_config()
-    except ConfigLoadError as e:
+    except CONFIG_ERRORS as e:
         # An unloadable config is an error, not "no pending migrations"
         return config_load_error_result(e)
     except Exception:
@@ -692,113 +704,25 @@ def check_scope_conflict(pattern: str, global_config: dict) -> str | None:
     return None
 
 
-class ConfigLoadError(ValueError):
-    """The global config file exists but could not be loaded.
-
-    Raised instead of falling back to an empty config: every read-modify-write
-    path saves what it loaded, so a fallback would overwrite the user's file.
-    The message names the file and the problem. A ValueError subclass, like the
-    other invalid-config errors raised by load_global_config().
-
-    Attributes:
-        path: The config file that failed to load.
-    """
-
-    error_type = "config_load_error"
-
-    def __init__(self, path: Path | str, message: str) -> None:
-        super().__init__(message)
-        self.path = str(path)
+def config_load_error_result(exc: ConfigLoadError | ConfigConflictError | ConfigHardLinkError) -> dict:
+    """Build a structured CLI/MCP result for a config domain error."""
+    return {"status": "error", "error_type": exc.error_type, "message": str(exc), "path": exc.path}
 
 
-def config_load_error_result(exc: ConfigLoadError) -> dict:
-    """Build the structured error dict (CLI JSON / MCP result) for a ConfigLoadError."""
-    return {
-        "status": "error",
-        "error_type": ConfigLoadError.error_type,
-        "message": str(exc),
-        "path": exc.path,
-    }
-
-
-def load_global_config() -> dict:
-    """Load the entire global config from ~/.bees/config.json.
-
-    Caches the parsed config keyed on the file signature (path, device,
-    inode, size, mtime_ns) to avoid redundant disk reads when the config
-    file has not changed. A file modified within src.cache.RACY_WINDOW_NS
-    of being read is re-read on every call until it is older (see
-    src.cache.trusted_signature()).
-
-    Returns:
-        The global config dict. Returns empty scopes structure if file missing.
-
-    Raises:
-        ConfigLoadError: The file exists but could not be loaded (unreadable,
-            malformed JSON, or not a JSON object). Never falls back to the
-            default structure in that case, because a later save would
-            overwrite the user's file. Any cached value is dropped.
-        ValueError: The file parses but a global setting is invalid.
-    """
-    global _GLOBAL_CONFIG_CACHE, _GLOBAL_CONFIG_CACHE_SIGNATURE
-
-    with _TEST_CONFIG_LOCK:
-        if _GLOBAL_CONFIG_OVERRIDE is not None:
-            return _GLOBAL_CONFIG_OVERRIDE
-
-    if _CONFIG_PATH_OVERRIDE is not None:
-        config_path = Path(_CONFIG_PATH_OVERRIDE)
-    else:
-        config_path = get_global_config_path()
-    default_struct = {"scopes": {}, "schema_version": GLOBAL_SCHEMA_VERSION}
-
-    # No exists() pre-check: it raises PermissionError itself when the directory cannot be entered.
-    stat_error: OSError | None = None
-    try:
-        current_signature: FileSignature | None = file_signature(config_path)
-    except (FileNotFoundError, NotADirectoryError):
-        # Missing (or its parent is not a directory): use the defaults
-        current_signature = None
-    except OSError as e:
-        # The file may exist but cannot be inspected. It must not look like an empty
-        # config, or the next save would overwrite it.
-        current_signature = None
-        stat_error = e
-
-    if current_signature is not None and _GLOBAL_CONFIG_CACHE is not None:
-        if _GLOBAL_CONFIG_CACHE_SIGNATURE == current_signature:
-            return _GLOBAL_CONFIG_CACHE
-
-    # Every path from here either stores a fresh cache entry or raises/returns defaults,
-    # so drop the stale entry once.
+def _clear_global_config_cache() -> None:
+    global _GLOBAL_CONFIG_CACHE
     _GLOBAL_CONFIG_CACHE = None
-    _GLOBAL_CONFIG_CACHE_SIGNATURE = None
 
-    if stat_error is not None:
-        raise ConfigLoadError(config_path, f"Cannot read {config_path}: {stat_error}") from stat_error
-    if current_signature is None:
-        return default_struct
 
-    # Decide whether the signature can be trusted before reading the contents
-    cache_signature = trusted_signature(current_signature)
-    try:
-        with open(config_path, encoding="utf-8") as f:
-            data = json.load(f)
-    except json.JSONDecodeError as e:
-        raise ConfigLoadError(
-            config_path,
-            f"Malformed JSON in {config_path}: {e}. Fix the file by hand; bees will not overwrite it.",
-        ) from e
-    except (OSError, UnicodeDecodeError) as e:
-        raise ConfigLoadError(config_path, f"Cannot read {config_path}: {e}") from e
+def _selected_config_path() -> Path:
+    return Path(_CONFIG_PATH_OVERRIDE) if _CONFIG_PATH_OVERRIDE is not None else get_global_config_path()
 
-    if not isinstance(data, dict):
-        raise ConfigLoadError(
-            config_path,
-            f"Invalid config in {config_path}: the top-level value must be a JSON object, "
-            f"got {type(data).__name__}. Fix the file by hand; bees will not overwrite it.",
-        )
 
+def _default_global_config() -> dict:
+    return {"scopes": {}, "schema_version": GLOBAL_SCHEMA_VERSION}
+
+
+def _validate_global_config(data: dict) -> None:
     # Ensure scopes key exists
     if "scopes" not in data:
         data["scopes"] = {}
@@ -851,67 +775,127 @@ def load_global_config() -> dict:
                     f"queen_repos[{i}]['write'] must be a boolean, got {type(entry['write'])}"
                 )
 
-    _GLOBAL_CONFIG_CACHE = data
-    _GLOBAL_CONFIG_CACHE_SIGNATURE = cache_signature
-    return data
 
+def load_global_config() -> dict:
+    """Load the validated logical head, stripping protocol stamps from callers.
 
-def save_global_config(global_config: dict) -> None:
-    """Atomically write the entire global config to ~/.bees/config.json.
-
-    Uses temp file + os.replace pattern for crash safety.
-
-    Args:
-        global_config: The full global config dict to write
+    A trusted published-file cache hit still probes the permanent successor
+    name. Pending commits are authoritative even if config.json is unchanged.
     """
-    global _GLOBAL_CONFIG_CACHE, _GLOBAL_CONFIG_CACHE_SIGNATURE
-
-    if "schema_version" not in global_config:
-        global_config["schema_version"] = GLOBAL_SCHEMA_VERSION
-
+    global _GLOBAL_CONFIG_CACHE
     with _TEST_CONFIG_LOCK:
         if _GLOBAL_CONFIG_OVERRIDE is not None:
-            if global_config is not _GLOBAL_CONFIG_OVERRIDE:
-                _GLOBAL_CONFIG_OVERRIDE.clear()
-                _GLOBAL_CONFIG_OVERRIDE.update(global_config)
-            return
-
-    if _CONFIG_PATH_OVERRIDE is not None:
-        config_path = Path(_CONFIG_PATH_OVERRIDE)
-        bees_dir = config_path.parent
-    else:
-        ensure_global_bees_dir()
-        config_path = get_global_config_path()
-        bees_dir = config_path.parent
-    temp_fd = None
-    temp_path = None
-
+            return _GLOBAL_CONFIG_OVERRIDE
+    path = _selected_config_path()
     try:
-        temp_fd, temp_path = tempfile.mkstemp(dir=str(bees_dir), prefix=".config.json.", text=True)
+        try:
+            signature = file_signature(path)
+        except (FileNotFoundError, NotADirectoryError):
+            signature = None
+        cached = _GLOBAL_CONFIG_CACHE
+        if (
+            signature is not None
+            and cached is not None
+            and signature == cached.signature
+            and not transactions.successor_exists(path, cached.revision)
+        ):
+            return cached.data
+        _clear_global_config_cache()
+        cache_signature = trusted_signature(signature) if signature is not None else None
+        head = transactions.discover_head(path, _default_global_config())
+        _validate_global_config(head.data)
+        if head.revision > 0 and not head.foreign and head.published_revision != head.revision:
+            transactions.publish_head(path, _default_global_config(), head.revision)
+            # A failed publication must be retried by the next reader, even if
+            # the old publication's signature remains unchanged.
+            cache_signature = None
+        # Trust the pre-read signature only when publication already matched.
+        _GLOBAL_CONFIG_CACHE = _GlobalConfigCacheEntry(head.data, cache_signature, head.revision)
+        return head.data
+    except CONFIG_ERRORS:
+        _clear_global_config_cache()
+        raise
+    except OSError as exc:
+        _clear_global_config_cache()
+        raise ConfigLoadError(path, f"Cannot read {path}: {exc}") from exc
 
-        with os.fdopen(temp_fd, "w") as f:
-            temp_fd = None
-            json.dump(global_config, f, indent=2)
-            f.write("\n")
 
-        os.replace(temp_path, config_path)
-        temp_path = None
+@dataclass
+class ConfigUpdateResult:
+    """Callback result and the exact state committed by a config transaction."""
 
-        _GLOBAL_CONFIG_CACHE = None
-        _GLOBAL_CONFIG_CACHE_SIGNATURE = None
+    value: Any
+    config: dict
+    revision: int | None = None
+    warning: str | None = None
 
-    except Exception as e:
-        if temp_fd is not None:
-            try:
-                os.close(temp_fd)
-            except Exception:
-                pass
-        if temp_path is not None and os.path.exists(temp_path):
-            try:
-                os.unlink(temp_path)
-            except Exception:
-                pass
-        raise OSError(f"Failed to write global config to {config_path}: {e}") from e
+    def response(self, result: dict | None = None) -> dict:
+        response = dict(self.value if result is None else result)
+        if self.warning is not None:
+            response["warnings"] = [*response.get("warnings", []), self.warning]
+        return response
+
+
+def update_global_config(mutate: Callable[[dict], Any]) -> ConfigUpdateResult:
+    """Retry a mutation on fresh state until its irrevocable claim commits.
+
+    mutate receives a private copy and may run more than once. Config-dependent
+    validation belongs in mutate. Exceptions before link commit nothing; after
+    link, publication problems are returned as warnings and never raise.
+    """
+    return _update_global_config(mutate)
+
+
+def _update_global_config(mutate: Callable[[dict], Any], *, validate: bool = True) -> ConfigUpdateResult:
+    with _TEST_CONFIG_LOCK:
+        if _GLOBAL_CONFIG_OVERRIDE is not None:
+            data = deepcopy(_GLOBAL_CONFIG_OVERRIDE)
+            value = mutate(data)
+            data.pop(transactions.STAMP, None)
+            _GLOBAL_CONFIG_OVERRIDE.clear()
+            _GLOBAL_CONFIG_OVERRIDE.update(data)
+            _clear_global_config_cache()
+            return ConfigUpdateResult(value, data)
+    path = _selected_config_path()
+    for attempt in range(transactions.MAX_ATTEMPTS):
+        try:
+            head = transactions.discover_head(path, _default_global_config())
+        except OSError as exc:
+            raise ConfigLoadError(path, f"Cannot read {path}: {exc}") from exc
+        if validate:
+            _validate_global_config(head.data)
+        data = deepcopy(head.data)
+        value = mutate(data)
+        data.pop(transactions.STAMP, None)
+        if data == head.data:
+            warning = None
+            if head.revision > 0 and not head.foreign and head.published_revision != head.revision:
+                warning = transactions.publish_head(path, _default_global_config(), head.revision)
+            return ConfigUpdateResult(value, data, warning=warning)
+        if not transactions.commit(path, head, data):
+            transactions.retry_delay(attempt)
+            continue
+        # From here the claim is irrevocable. Keep all fallible maintenance in
+        # best-effort helpers so callers never roll back a committed operation.
+        _clear_global_config_cache()
+        revision = head.revision + 1
+        warning = transactions.publish_head(path, _default_global_config(), revision, after_commit=True)
+        transactions.tombstone_old_claims(path, revision)
+        return ConfigUpdateResult(value, data, revision, warning)
+    raise ConfigConflictError(path)
+
+
+def save_global_config(global_config: dict) -> ConfigUpdateResult:
+    """Deliberate full replacement for tests/tooling; commands must use mutations."""
+    replacement = deepcopy(global_config)
+    replacement.pop(transactions.STAMP, None)
+    replacement.setdefault("schema_version", GLOBAL_SCHEMA_VERSION)
+
+    def replace(data):
+        data.clear()
+        data.update(deepcopy(replacement))
+
+    return _update_global_config(replace, validate=False)
 
 
 def _parse_child_tiers_data(child_tiers_data: dict) -> dict[str, ChildTierConfig]:
@@ -1215,8 +1199,8 @@ def load_bees_config() -> BeesConfig | None:
     return get_scoped_config(repo_root)
 
 
-def save_bees_config(config: BeesConfig, scope_pattern: str) -> None:
-    """Save BeesConfig to the specified scope in ~/.bees/config.json.
+def save_bees_config(config: BeesConfig, scope_pattern: str) -> ConfigUpdateResult:
+    """Deliberately replace a scope for tests/tooling; commands use mutations.
 
     Writes directly to the given scope_pattern key in global config.
     Uses atomic write for crash safety. Keys of the scope that BeesConfig does not model
@@ -1235,18 +1219,19 @@ def save_bees_config(config: BeesConfig, scope_pattern: str) -> None:
         ValueError: If scope_pattern is not in global config scopes
         OSError: If writing fails
     """
-    global_config = load_global_config()
 
-    if scope_pattern not in global_config.get("scopes", {}):
-        raise ValueError(
-            f"Scope pattern '{scope_pattern}' not found in global config. "
-            "Use colonize_hive to create a scope entry first."
+    def replace_scope(global_config):
+        if scope_pattern not in global_config.get("scopes", {}):
+            raise ValueError(
+                f"Scope pattern '{scope_pattern}' not found in global config. "
+                "Use colonize_hive to create a scope entry first."
+            )
+
+        global_config["scopes"][scope_pattern] = serialize_bees_config_to_scope(
+            config, global_config["scopes"][scope_pattern]
         )
 
-    global_config["scopes"][scope_pattern] = serialize_bees_config_to_scope(
-        config, global_config["scopes"][scope_pattern]
-    )
-    save_global_config(global_config)
+    return update_global_config(replace_scope)
 
 
 def load_resolver_registry() -> dict[str, ResolverEntry]:
@@ -1263,8 +1248,8 @@ def load_resolver_registry() -> dict[str, ResolverEntry]:
     return _parse_resolvers_data(resolvers_data)
 
 
-def save_resolver_registry(registry: dict[str, ResolverEntry]) -> None:
-    """Save the resolver registry to the global config.
+def save_resolver_registry(registry: dict[str, ResolverEntry]) -> ConfigUpdateResult:
+    """Deliberately replace the registry for tests/tooling; commands use mutations.
 
     Serializes each ResolverEntry to a dict (omitting None optional fields),
     loads the current global config, sets the 'resolvers' key, and saves.
@@ -1281,9 +1266,10 @@ def save_resolver_registry(registry: dict[str, ResolverEntry]) -> None:
             entry_dict["convention"] = entry.convention
         resolvers_dict[name] = entry_dict
 
-    global_config = load_global_config()
-    global_config["resolvers"] = resolvers_dict
-    save_global_config(global_config)
+    def replace_registry(global_config):
+        global_config["resolvers"] = deepcopy(resolvers_dict)
+
+    return update_global_config(replace_registry)
 
 
 def check_queen_elevation(resolved_root: Path, global_config: dict) -> tuple[bool, bool]:

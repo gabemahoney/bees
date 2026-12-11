@@ -53,11 +53,11 @@ def _registered_hive_roots_inside(top: str) -> frozenset[str]:
     Hive roots come from every scope of the global config, loaded once per call.
     Both top and each registration are matched as given and with symlinks resolved.
     """
-    from .config import ConfigLoadError, load_global_config
+    from .config import CONFIG_ERRORS, load_global_config
 
     try:
         global_config = load_global_config()
-    except ConfigLoadError:
+    except CONFIG_ERRORS:
         # Not a degraded-mode case: an empty set would let a walk enter a nested hive
         raise
     except (OSError, ValueError) as e:

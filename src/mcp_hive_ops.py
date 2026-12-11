@@ -23,9 +23,10 @@ from typing import Any
 
 from .builtin_resolvers import BUILTIN_RESOLVER_NAMES
 from .config import (
+    CONFIG_ERRORS,
     BeesConfig,
-    ConfigLoadError,
     HiveConfig,
+    _parse_resolvers_data,
     canonicalize_scope_pattern,
     check_for_config_conflicts,
     check_queen_elevation,
@@ -34,21 +35,18 @@ from .config import (
     compute_scope_specificity,
     config_load_error_result,
     find_all_matching_scopes,
-    find_matching_scope,
     get_all_scopes_config,
     get_scope_key_for_hive,
     hive_not_found_error,
     invalidate_identity_cache,
     load_global_config,
-    load_resolver_registry,
     match_scope_pattern,
     no_hives_visible_message,
     parse_scope_to_bees_config,
     resolve_owning_scope,
-    save_bees_config,
-    save_global_config,
     scopes_overlap,
     serialize_bees_config_to_scope,
+    update_global_config,
     validate_scope_pattern,
 )
 from .constants import SCHEMA_VERSION
@@ -283,10 +281,6 @@ async def colonize_hive_core(
                 },
             }
 
-        # Load global config once — reused by scope conflict check, cross-scope
-        # duplicate detection, and hive registration (Steps 1b, 4, and 6).
-        global_config = load_global_config()
-
         # Step 1b: Scope validation (when caller provides an explicit scope)
         canonical_scope: str | None = None
         if scope is not None:
@@ -303,21 +297,6 @@ async def colonize_hive_core(
 
             # 1b-ii: canonicalize
             canonical_scope = canonicalize_scope_pattern(scope)
-
-            # 1b-iii: conflict check
-            conflicting = check_scope_conflict(canonical_scope, global_config)
-            if conflicting is not None:
-                return {
-                    "status": "error",
-                    "message": f"Scope pattern conflicts with existing scope '{conflicting}'",
-                    "error_type": "conflicting_scope",
-                    "validation_details": {
-                        "field": "scope",
-                        "provided_value": scope,
-                        "canonical_value": canonical_scope,
-                        "conflicting_scope": conflicting,
-                    },
-                }
 
         # Step 2: Determine repo root for downstream operations
         if repo_root is None:
@@ -339,19 +318,22 @@ async def colonize_hive_core(
                         "validation_details": {"field": "path", "provided_value": path, "reason": str(e)},
                     }
 
-        # Set repo_root context for all downstream operations
-        with repo_root_context(repo_root):
-            # Step 3: Validate path
-            try:
-                validated_path = validate_hive_path(path)
-                logger.info(f"colonize_hive: Validated hive path: {validated_path}")
-            except ValueError as e:
-                return {
-                    "status": "error",
-                    "message": str(e),
-                    "error_type": "path_validation_error",
-                    "validation_details": {"field": "path", "provided_value": path, "reason": str(e)},
-                }
+        def validate_registration(global_config):
+            if canonical_scope is not None:
+                # 1b-iii: conflict check
+                conflicting = check_scope_conflict(canonical_scope, global_config)
+                if conflicting is not None:
+                    return {
+                        "status": "error",
+                        "message": f"Scope pattern conflicts with existing scope '{conflicting}'",
+                        "error_type": "conflicting_scope",
+                        "validation_details": {
+                            "field": "scope",
+                            "provided_value": scope,
+                            "canonical_value": canonical_scope,
+                            "conflicting_scope": conflicting,
+                        },
+                    }
 
             # Step 4: Cross-scope conflict detection
             # Determine the target scope and check all overlapping scopes
@@ -359,7 +341,7 @@ async def colonize_hive_core(
             if canonical_scope is not None:
                 target_scope = canonical_scope
             else:
-                target_scope = find_matching_scope(repo_root, global_config)
+                target_scope = _find_exact_scope(repo_root, global_config)
                 if target_scope is None:
                     target_scope = str(repo_root)
 
@@ -393,6 +375,42 @@ async def colonize_hive_core(
                                 },
                             }
 
+            # Step 4.6: Validate allowed_resolvers if provided
+            if allowed_resolvers is not None:
+                resolvers_data = global_config.get("resolvers")
+                registry = _parse_resolvers_data(resolvers_data) if resolvers_data is not None else {}
+                unknown = [r for r in allowed_resolvers if r not in BUILTIN_RESOLVER_NAMES and r not in registry]
+                if unknown:
+                    return {
+                        "status": "error",
+                        "message": f"Unknown resolver name(s): {unknown}. Register them first with set-resolver.",
+                        "error_type": "unknown_resolver",
+                        "validation_details": {
+                            "field": "allowed_resolvers",
+                            "unknown_names": unknown,
+                        },
+                    }
+
+            return None
+
+        # Set repo_root context for all downstream operations
+        with repo_root_context(repo_root):
+            # Step 3: Validate path
+            try:
+                validated_path = validate_hive_path(path)
+                logger.info(f"colonize_hive: Validated hive path: {validated_path}")
+            except ValueError as e:
+                return {
+                    "status": "error",
+                    "message": str(e),
+                    "error_type": "path_validation_error",
+                    "validation_details": {"field": "path", "provided_value": path, "reason": str(e)},
+                }
+
+            error = validate_registration(load_global_config())
+            if error is not None:
+                return error
+
             # Step 4.5: Validate child_tiers if provided
             if child_tiers is not None:
                 try:
@@ -406,21 +424,6 @@ async def colonize_hive_core(
                         "message": f"Invalid child_tiers configuration: {e}",
                         "error_type": "child_tiers_validation_error",
                         "validation_details": {"field": "child_tiers", "provided_value": child_tiers, "reason": str(e)},
-                    }
-
-            # Step 4.6: Validate allowed_resolvers if provided
-            if allowed_resolvers is not None:
-                registry = load_resolver_registry()
-                unknown = [r for r in allowed_resolvers if r not in BUILTIN_RESOLVER_NAMES and r not in registry]
-                if unknown:
-                    return {
-                        "status": "error",
-                        "message": f"Unknown resolver name(s): {unknown}. Register them first with set-resolver.",
-                        "error_type": "unknown_resolver",
-                        "validation_details": {
-                            "field": "allowed_resolvers",
-                            "unknown_names": unknown,
-                        },
                     }
 
             # Step 5: Create hive directory structure
@@ -483,45 +486,25 @@ async def colonize_hive_core(
                     allowed_resolvers=allowed_resolvers,
                 )
 
-                if canonical_scope is not None:
-                    # Explicit scope provided — use canonical form as the key.
-                    # Always manipulate global_config directly (avoids repo-root
-                    # context dependency of load_bees_config/save_bees_config).
-                    if canonical_scope in global_config["scopes"]:
-                        # Scope entry already exists — parse it, add hive, save back
-                        existing_config = parse_scope_to_bees_config(
-                            global_config["scopes"][canonical_scope]
-                        )
-                        existing_config.hives[normalized_name] = new_hive
-                        global_config["scopes"][canonical_scope] = serialize_bees_config_to_scope(
-                            existing_config, global_config["scopes"][canonical_scope]
-                        )
-                    else:
-                        # New scope — create entry with this hive
-                        new_scope_config = BeesConfig(hives={normalized_name: new_hive})
-                        global_config["scopes"][canonical_scope] = serialize_bees_config_to_scope(
-                            new_scope_config
-                        )
-                    save_global_config(global_config)
-                else:
-                    # No explicit scope — find exact (non-wildcard) scope by repo root
-                    pattern = _find_exact_scope(repo_root, global_config)
+                def register(global_config):
+                    error = validate_registration(global_config)
+                    if error is not None:
+                        return error
+                    pattern = canonical_scope or _find_exact_scope(repo_root, global_config) or str(repo_root)
+                    scope_data = global_config.setdefault("scopes", {}).setdefault(pattern, {"hives": {}})
+                    scope_data.setdefault("hives", {})[normalized_name] = serialize_bees_config_to_scope(
+                        BeesConfig(hives={normalized_name: new_hive})
+                    )["hives"][normalized_name]
+                    return None
 
-                    if pattern is not None:
-                        # Scope exists — parse only this scope's own data (not the merge of
-                        # all matching scopes), add hive, save back keeping its other keys
-                        config = parse_scope_to_bees_config(global_config["scopes"][pattern])
-                        config.hives[normalized_name] = new_hive
-                        save_bees_config(config, pattern)
-                    else:
-                        # No scope — create exact-path scope with this hive
-                        config = BeesConfig(hives={normalized_name: new_hive})
-                        scope_data = serialize_bees_config_to_scope(config)
-                        global_config["scopes"][str(repo_root)] = scope_data
-                        save_global_config(global_config)
+                update = update_global_config(register)
+                if update.value is not None:
+                    return update.response()
 
                 logger.info(f"colonize_hive: Registered hive '{normalized_name}' in global config")
                 logger.info(f"colonize_hive: Final repo root used: {repo_root}")
+            except CONFIG_ERRORS as e:
+                return config_load_error_result(e)
             except (PermissionError, OSError) as e:
                 return {
                     "status": "error",
@@ -550,9 +533,9 @@ async def colonize_hive_core(
                 result["description"] = description
             if allowed_resolvers is not None:
                 result["allowed_resolvers"] = allowed_resolvers
-            return result
+            return update.response(result)
 
-    except ConfigLoadError as e:
+    except CONFIG_ERRORS as e:
         # Raised by load_global_config() before the .hive marker or the config is written
         logger.error(f"Cannot load global config in colonize_hive: {e}")
         return config_load_error_result(e)
@@ -664,6 +647,8 @@ async def _colonize_hive(
         logger.info(f"Successfully colonized hive '{name}' at {path}")
         return result
 
+    except CONFIG_ERRORS as e:
+        return config_load_error_result(e)
     except Exception as e:
         error_msg = f"Failed to colonize hive: {e}"
         logger.error(error_msg)
@@ -846,65 +831,65 @@ async def _abandon_hive(
     normalized_name = normalize_hive_name(hive_name)
     logger.info(f"Attempting to abandon hive '{hive_name}' (normalized: '{normalized_name}')")
 
-    global_config = load_global_config()
+    if scope is None and resolved_root is None:
+        resolved_root = get_repo_root()
 
-    if scope is not None:
-        scope_data = global_config.get("scopes", {}).get(scope)
-        if scope_data is None:
-            message = (
-                f"No scope '{scope}' in ~/.bees/config.json. The scope must equal a key under \"scopes\""
-                " exactly: colonize_hive's default key is the exact repo path with no trailing slash,"
-                " and keys registered with a scope pattern end in /, /* or /**."
-            )
-            logger.error(message)
-            return {"status": "error", "error_type": "scope_not_found", "message": message}
-        if normalized_name not in scope_data.get("hives", {}):
-            message = f"Hive '{hive_name}' (normalized: '{normalized_name}') does not exist in scope '{scope}'"
-            logger.error(message)
-            return {"status": "error", "error_type": "hive_not_found", "message": message}
-        scope_keys = [scope]
-    else:
-        if resolved_root is None:
-            resolved_root = get_repo_root()
+    def abandon(global_config):
+        if scope is not None:
+            scope_data = global_config.get("scopes", {}).get(scope)
+            if scope_data is None:
+                message = (
+                    f"No scope '{scope}' in ~/.bees/config.json. The scope must equal a key under \"scopes\""
+                    " exactly: colonize_hive's default key is the exact repo path with no trailing slash,"
+                    " and keys registered with a scope pattern end in /, /* or /**."
+                )
+                logger.error(message)
+                return {"status": "error", "error_type": "scope_not_found", "message": message}
+            if normalized_name not in scope_data.get("hives", {}):
+                message = f"Hive '{hive_name}' (normalized: '{normalized_name}') does not exist in scope '{scope}'"
+                logger.error(message)
+                return {"status": "error", "error_type": "hive_not_found", "message": message}
+            scope_keys = [scope]
+        else:
+            # Find all scopes that define this hive
+            try:
+                scope_keys = get_scope_key_for_hive(normalized_name, global_config, resolved_root)
+            except ValueError:
+                error = hive_not_found_error(
+                    f"Hive '{hive_name}' (normalized: '{normalized_name}') does not exist in config", resolved_root
+                )
+                logger.error(error["message"])
+                return error
 
-        # Find all scopes that define this hive
-        try:
-            scope_keys = get_scope_key_for_hive(normalized_name, global_config, resolved_root)
-        except ValueError:
-            error = hive_not_found_error(
-                f"Hive '{hive_name}' (normalized: '{normalized_name}') does not exist in config", resolved_root
-            )
-            logger.error(error["message"])
-            return error
+        # Capture display_name and path from first scope for response
+        first_scope_data = global_config["scopes"][scope_keys[0]]
+        first_hive_data = first_scope_data.get("hives", {})[normalized_name]
+        display_name = first_hive_data.get("display_name", hive_name)
+        hive_path = first_hive_data.get("path", "")
 
-    # Capture display_name and path from first scope for response
-    first_scope_data = global_config["scopes"][scope_keys[0]]
-    first_hive_data = first_scope_data.get("hives", {})[normalized_name]
-    display_name = first_hive_data.get("display_name", hive_name)
-    hive_path = first_hive_data.get("path", "")
+        # Remove hive from every matching scope
+        for scope_key in scope_keys:
+            scope_data = global_config["scopes"][scope_key]
+            hives = scope_data.get("hives", {})
+            hives.pop(normalized_name, None)
+            logger.info(f"Removed hive '{normalized_name}' from scope '{scope_key}'")
+            if not hives and set(scope_data) <= {"hives"}:
+                del global_config["scopes"][scope_key]
+                logger.info(f"Removed empty scope '{scope_key}'")
 
-    # Remove hive from every matching scope
-    for scope_key in scope_keys:
-        scope_data = global_config["scopes"][scope_key]
-        hives = scope_data.get("hives", {})
-        hives.pop(normalized_name, None)
-        logger.info(f"Removed hive '{normalized_name}' from scope '{scope_key}'")
-        if not hives and set(scope_data) <= {"hives"}:
-            del global_config["scopes"][scope_key]
-            logger.info(f"Removed empty scope '{scope_key}'")
+        logger.info(f"Removed hive '{normalized_name}' from {len(scope_keys)} scope(s)")
 
-    save_global_config(global_config)
-    logger.info(f"Removed hive '{normalized_name}' from {len(scope_keys)} scope(s)")
+        return {
+            "status": "success",
+            "message": f'Hive "{display_name}" abandoned successfully',
+            "display_name": display_name,
+            "normalized_name": normalized_name,
+            "path": hive_path,
+            "scopes_modified": len(scope_keys),
+            "scopes": scope_keys,
+        }
 
-    return {
-        "status": "success",
-        "message": f'Hive "{display_name}" abandoned successfully',
-        "display_name": display_name,
-        "normalized_name": normalized_name,
-        "path": hive_path,
-        "scopes_modified": len(scope_keys),
-        "scopes": scope_keys,
-    }
+    return update_global_config(abandon).response()
 
 
 @queen_write_scope(hive_param="old_name")
@@ -1062,31 +1047,54 @@ async def _rename_hive(
         config.hives[normalized_old].path = str(new_hive_path)
         hive_path = new_hive_path
 
-    # Step 4: Update config - move hive entry from old key to new key
-    hive_config = config.hives[normalized_old]
-    # Update display name to the new name
-    hive_config.display_name = new_name
-    # Update description if provided
-    if description is not None:
-        hive_config.description = description
+    # Resolve the owner and edit only the fresh hive entry on each attempt.
+    def rename(global_config):
+        fresh_scope, error = resolve_owning_scope(normalized_old, global_config, repo_root)
+        if error:
+            return error
+        hives = global_config["scopes"][fresh_scope].get("hives", {})
+        if normalized_new in hives:
+            return {
+                "status": "error",
+                "error_type": "name_conflict",
+                "message": f"Hive {new_name!r} already exists. Cannot rename to existing hive name.",
+            }
+        entry = hives[normalized_old]
+        if rename_folder and entry["path"] != old_path_str:
+            return {
+                "status": "error",
+                "error_type": "config_save_error",
+                "message": "Hive path changed while renaming its folder. Retry the command.",
+            }
+        entry["display_name"] = new_name
+        if rename_folder:
+            entry["path"] = str(new_hive_path)
+        if description is not None:
+            entry["description"] = description
+        hives[normalized_new] = hives.pop(normalized_old)
+        return {"path": entry["path"]}
 
-    # Remove old hive entry and add new one
-    del config.hives[normalized_old]
-    config.hives[normalized_new] = hive_config
-
-    # Save updated config
+    update = None
+    error = None
     try:
-        save_bees_config(config, scope_pattern)
-        logger.info(f"Updated config: renamed hive from '{normalized_old}' to '{normalized_new}'")
-    except (ValueError, OSError) as e:
-        # Rollback: move folder back if we renamed it
+        update = update_global_config(rename)
+        if update.value.get("status") == "error":
+            error = update.value
+    except CONFIG_ERRORS as exc:
+        error = config_load_error_result(exc)
+    except (ValueError, OSError) as exc:
+        error = {"status": "error", "message": f"Failed to save config: {exc}", "error_type": "config_save_error"}
+    if error is not None:
+        # All transaction exceptions precede commit; publication only warns.
         if rename_folder:
             try:
                 shutil.move(str(new_hive_path), str(Path(old_path_str)))
                 logger.info(f"Rolled back folder rename: {new_hive_path} → {old_path_str}")
             except (OSError, shutil.Error) as rollback_err:
                 logger.error(f"Rollback failed: {rollback_err}")
-        return {"status": "error", "message": f"Failed to save config: {e}", "error_type": "config_save_error"}
+        return update.response(error) if update is not None else error
+
+    hive_path = Path(update.value["path"])
 
     # Step 5: Update .hive marker file with new identity
     # NOTE: With new ID format, we do NOT rename ticket files or rewrite IDs.
@@ -1129,7 +1137,7 @@ async def _rename_hive(
     if rename_folder:
         result["old_path"] = old_path_str
         result["new_path"] = str(new_hive_path)
-    return result
+    return update.response(result)
 
 
 @queen_write_scope(hive_param="hive_name")

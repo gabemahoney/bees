@@ -26,13 +26,13 @@ These constraints trade performance for simplicity and reliability. By eliminati
 
 2. **Type Safety**: Dataclasses and validation ensure schema compliance at runtime. Typed ticket objects prevent malformed data from propagating through the system.
 
-3. **Atomicity**: File operations use atomic write patterns (temp file + rename) to prevent corruption if processes crash during writes. Either the old file remains intact or the new file is complete—no partial states.
+3. **Atomicity**: Tempfile-and-rename publication keeps files complete for readers. Config mutations additionally commit through atomic hard-link revision claims and retry on fresh state, without file locks, so concurrent config commands preserve unrelated changes. This config protocol does not make ticket or identity-file writes transactional. See [Atomic Write Strategy](configuration.md#atomic-write-strategy).
 
 4. **Simplicity**: Simple factory functions over complex frameworks. Clear function boundaries and minimal abstraction make the codebase easy to understand and modify.
 
 5. **Extensibility**: Clean module boundaries support future features without major refactoring. Reader, Writer, Path Management, Query System, and Configuration modules have well-defined responsibilities.
 
-6. **Explicit Write Operations**: Write operations (create/update/delete) fail fast without recovery attempts. This prevents unintended data mutations and provides clear error messages.
+6. **Explicit Write Operations**: Ticket writes (create/update/delete) fail fast without location recovery attempts. Config transactions retry contention before commit; after commit, publication problems are reported as success with warnings, since the change is irrevocable. These outcomes keep errors distinct from committed changes.
 
 7. **Atomic Primitives Over Compound Workflows**: Bees prefers single-step atomic operations and delegates multi-step workflows to the LLM caller. Non-atomic sequences that could fail partway through are better managed by an intelligent caller that can detect failures at each step and decide how to recover. Bees provides reliable building blocks; the caller provides the orchestration. Where non-atomic operations do exist, bees endeavors to detect incomplete operations after the fact with sanitize-hive — correcting what it can automatically and alerting the LLM about what it cannot. (See [GH#24](https://github.com/gabemahoney/bees/issues/24) for the discussion that prompted this principle.)
 

@@ -20,18 +20,18 @@ The migration runner (`src/migrations/runner.py`) applies hops in order:
 1. Loads global config and reads `schema_version`
 2. Calls `find_pending_hops(current_version)` to chain forward through the manifest
 3. For each hop in sequence:
-   - Executes `hop.upgrade_script(config_data)`
-   - Sets `config_data["schema_version"] = hop.to_version`
-   - Saves config to disk immediately
-4. Returns summary of applied hops
+   - Runs a fresh mutation through `update_global_config()`
+   - Skips the hop unless fresh `schema_version` equals its source version
+   - Executes the upgrade script and advances `schema_version` in the same config commit
+4. Returns this invocation's committed `applied_hops`, the fresh `final_version`, and any publication `warnings`
 
-**Crash resilience**: Because `schema_version` is persisted after each successful hop, a crash mid-sequence leaves the config at the last completed version. On next run, the runner picks up from that point — no hops are re-applied or skipped.
+**Crash resilience**: Each hop commits separately. A later run starts from the last committed version, even when publication was interrupted. A script's external work can repeat if its process lost contention or crashed before the config commit; config commits do not atomically cover identity.json or ticket rewrites.
 
 ## Idempotency Requirement
 
 Every upgrade script must be idempotent: running it twice on the same config produces the same result as running it once.
 
-**Rationale**: If a hop succeeds but the process crashes before `schema_version` is persisted (unlikely but possible), the runner will re-execute that hop on next startup. Idempotency guarantees this re-execution is safe.
+**Rationale**: The transaction may rerun the script on fresh input after contention, and a later invocation may repeat external work left by an uncommitted attempt. Idempotency must cover these side effects as well as the config transform. The source-version guard skips a hop another writer has already committed.
 
 In practice this means: check whether a transformation has already been applied before applying it. For example, only move a key if it exists in the source location.
 
@@ -46,8 +46,8 @@ def upgrade(config: dict) -> None:
 Rules:
 - **Mutate in place**: Modify the `config` dict directly. Do not return a new dict.
 - **No self-version-bump**: Never set `config["schema_version"]`. The runner owns version advancement.
-- **Preview support**: The function may be called for inspection without persisting (via `preview_pending_migrations()`). Side effects beyond config mutation (e.g., writing identity.json files) are acceptable when semantically required by the migration.
-- **Raise on unrecoverable error**: Raise `ValueError` with a descriptive message if the config is in an unexpected state that cannot be migrated. The runner catches this and halts.
+- **Preview support**: `preview_pending_migrations()` reads manifest descriptions without executing upgrade scripts. Required external work, such as identity.json rewrites, runs only when applying a hop and must tolerate repetition.
+- **Raise on unrecoverable error**: Raise `ValueError` with a descriptive message if the config cannot be migrated. The runner catches ordinary validation errors and halts without committing that hop; config-domain errors preserve their structured types. A publication failure after commit instead produces a success warning (see [Atomic Write Strategy](configuration.md#atomic-write-strategy)).
 
 ## Worked Example: v3 to v4
 

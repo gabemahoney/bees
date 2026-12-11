@@ -362,8 +362,7 @@ def mock_global_bees_dir(request, tmp_path, monkeypatch):
         # Don't mock - use the unpatched ~/.bees/ in the session's temp home
         import src.config
         src.config._SCOPE_PATTERN_CACHE.clear()
-        src.config._GLOBAL_CONFIG_CACHE = None
-        src.config._GLOBAL_CONFIG_CACHE_SIGNATURE = None
+        src.config._clear_global_config_cache()
         src.config._IDENTITY_CACHE.clear()
         src.config._IDENTITY_CACHE_SIGNATURE.clear()
         return None
@@ -380,8 +379,7 @@ def mock_global_bees_dir(request, tmp_path, monkeypatch):
     src.config._SCOPE_PATTERN_CACHE.clear()
 
     # Clear the file-signature-based global config cache for test isolation
-    src.config._GLOBAL_CONFIG_CACHE = None
-    src.config._GLOBAL_CONFIG_CACHE_SIGNATURE = None
+    src.config._clear_global_config_cache()
 
     # Clear the identity.json file-signature cache for test isolation
     src.config._IDENTITY_CACHE.clear()

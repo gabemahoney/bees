@@ -264,7 +264,7 @@ All ticket file writes must be atomic — a reader must never see a partially-wr
 1. Write content to a temporary file in the **same directory** as the target (ensuring same filesystem)
 2. Atomically rename the temp file to the target path
 
-On failure, the temp file must be cleaned up. The config file (`~/.bees/config.json`) uses the same pattern.
+On failure, the temp file must be cleaned up. The config file (`~/.bees/config.json`) uses this pattern for publication of committed state; its separate commit and concurrency requirements are in [§6.6](#66-atomic-config-writes).
 
 ### 5.5 Schema Version
 
@@ -354,7 +354,11 @@ hive level → scope level → global level → hardcoded default
 
 ### 6.6 Atomic Config Writes
 
-Config file writes use the same atomic write pattern as ticket files (see section 5.3).
+Concurrent config mutations through the current protocol must behave as if the commands ran one at a time, without file locks. Unrelated successful changes to different scopes or keys survive; when commands change the same key, the later commit wins. Readers must see complete JSON and include committed changes even while publication to `config.json` lags.
+
+Config writes require filesystem hard-link support. A commit is irrevocable; publishing its state to `config.json` uses tempfile-and-rename as in §5.3. Contention retries the mutation on fresh state, including config-dependent validation. A failed validation, exhausted retry budget (`config_conflict`) or unsupported hard links (`config_hard_links_unsupported`) commits none of the attempted mutation. Publication failure after commit returns success with a `warnings` list; current readers still see the commit and help publish it. Hive markers and ticket files are outside this config transaction.
+
+Every process sharing the config must use the protocol for this guarantee. Older bees and racing hand edits can still overwrite changes; after an unconfirmed-publication warning, even sequential older clients can read or write stale state. See [Atomic Write Strategy](architecture/configuration.md#atomic-write-strategy) for protocol mechanics, limits and restoring stamped backups.
 
 ### 6.7 Test Config Mode
 
@@ -1589,6 +1593,9 @@ Installs hook entries:
 
 | Error Type | When |
 |------------|------|
+| `config_load_error` | Config publication or selected revision claim is malformed or unreadable |
+| `config_conflict` | Config transaction retry budget exhausted without committing the mutation; also used for overlapping hive definitions, distinguished by the message |
+| `config_hard_links_unsupported` | Filesystem cannot support the config commit; the mutation is not committed |
 | `missing_hive_name` | Hive scope without hive name |
 | `missing_status_values` | No values and not unset |
 | `missing_child_tiers` | No tiers and not unset |
@@ -1662,7 +1669,7 @@ Every integration test expects:
 2. **JSON output to stdout** — never tracebacks, never errors to stderr
 3. **Clean error format**: `{status: "error", error_type: "...", message: "..."}`
 4. **Bidirectional consistency**: every relationship sync verified from both sides
-5. **No side effects on failure**: failed operations leave system state unchanged
+5. **Failure boundaries**: verify each operation's documented failure boundary. A failed config transaction commits none of its attempted mutation; earlier filesystem effects or completed migration hops may remain (§6.6).
 6. **Idempotent operations**: where stated (remove hooks, abandon absent hive is exception)
 
 ---
@@ -1671,7 +1678,8 @@ Every integration test expects:
 
 | Path | Purpose |
 |------|---------|
-| `~/.bees/config.json` | Global config |
+| `~/.bees/config.json` | Published view of global config; readers also discover committed revisions (§6.6) |
+| `<config>.revisions/<n>` | Permanent config revision claim; older payloads become small tombstones |
 | `~/.bees/mcp.log` | MCP server log (stdio mode) |
 | `~/.bees/server.log` | HTTP server log |
 | `{hive_root}/.hive/identity.json` | Hive marker |
@@ -1679,7 +1687,8 @@ Every integration test expects:
 | `{hive_root}/cemetery/` | Archived tickets |
 | `{hive_root}/index.md` | Generated index |
 | `{ticket_dir}/.{id}_{random}.md.tmp` | Temp file during atomic write |
-| `{bees_dir}/.config.json.{random}` | Temp file during config write |
+| `<config parent>/.config.json.{random}` | Temp file during config publication |
+| `<config>.revisions/.config.json.{random}` | Temp file for a config commit or tombstone |
 
 ## Appendix B: Constants
 
@@ -1786,7 +1795,7 @@ Text is case-sensitive and literal, including whitespace and backslashes: no reg
 
 Missing or ambiguous matches (unless `replace_all=true`), and empty `old`, return `status: error`, `error_type: invalid_argument` without writing. The core also validates argument types and the per-argument size cap; the MCP input schema advertises `maxLength: 10000` on both strings. Other errors are `ticket_not_found`, `hive_not_found`, `read_error`, `write_error` and `concurrent_modification`. Archived tickets remain missing; this operation does not search archives.
 
-Success returns `status: success`, `updated: [ticket_id]`, `replacements: <match count>`, `not_found: []` and `failed: []`. Failure leaves the target unchanged by this operation. Before rename, compare the current file bytes to those captured before the read; a detected change or deletion returns `concurrent_modification` without overwriting it. The check is best-effort, because the store has no atomic compare-and-swap or shared writer lock; another writer can race between comparison and rename. Keep one writer per ticket for stronger coordination.
+Success returns `status: success`, `updated: [ticket_id]`, `replacements: <match count>`, `not_found: []` and `failed: []`. Failure leaves the target unchanged by this operation. Before rename, compare the current file bytes to those captured before the read; a detected change or deletion returns `concurrent_modification` without overwriting it. The check is best-effort, because the ticket writer has no atomic compare-and-swap or shared writer lock; another writer can race between comparison and rename. Keep one writer per ticket for stronger coordination.
 
 ### `delete_ticket`
 Delete one or more tickets and their child subtrees.

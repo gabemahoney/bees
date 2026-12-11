@@ -21,7 +21,7 @@ from .config import (
     find_matching_scope,
     load_global_config,
     resolve_named_query,
-    save_global_config,
+    update_global_config,
 )
 from .paths import _build_queen_hive_collection
 from .pipeline import PipelineEvaluator
@@ -110,28 +110,6 @@ def _add_named_query(name: str, query_yaml: str, scope: str, resolved_root: Path
             "message": f"Invalid scope '{scope}'. Must be 'global' or 'repo'.",
         }
 
-    global_config = load_global_config()
-
-    # For scope="repo": verify resolved_root matches a registered scope
-    matched_pattern = find_matching_scope(resolved_root, global_config) if scope == "repo" else None
-    if scope == "repo" and matched_pattern is None:
-        return {
-            "status": "error",
-            "error_type": "scope_not_found",
-            "message": f"No registered scope matches repo root '{resolved_root}'.",
-        }
-
-    # Check for name conflicts BEFORE writing
-    conflict = check_query_name_conflict(name, scope, resolved_root, global_config)
-    if conflict is not None:
-        return {
-            "status": "error",
-            "error_type": "query_name_conflict",
-            "message": f"Query '{name}' already exists at {conflict['level']} level ({conflict['location']}).",
-            "conflict_level": conflict["level"],
-            "conflict_location": conflict["location"],
-        }
-
     # Parse and validate query structure
     try:
         try:
@@ -154,26 +132,47 @@ def _add_named_query(name: str, query_yaml: str, scope: str, resolved_root: Path
     if parsed.report is not None:
         stored_query["report"] = parsed.report
 
-    # Write parsed query to the appropriate queries dict in global config
-    if scope == "global":
-        if "queries" not in global_config:
-            global_config["queries"] = {}
-        global_config["queries"][name] = stored_query
-    else:  # scope == "repo"
-        scope_data = global_config["scopes"][matched_pattern]
-        if "queries" not in scope_data:
-            scope_data["queries"] = {}
-        scope_data["queries"][name] = stored_query
+    def add(global_config):
+        # For scope="repo": verify resolved_root matches a registered scope
+        matched_pattern = find_matching_scope(resolved_root, global_config) if scope == "repo" else None
+        if scope == "repo" and matched_pattern is None:
+            return {
+                "status": "error",
+                "error_type": "scope_not_found",
+                "message": f"No registered scope matches repo root '{resolved_root}'.",
+            }
 
-    save_global_config(global_config)
+        # Check for name conflicts BEFORE writing
+        conflict = check_query_name_conflict(name, scope, resolved_root, global_config)
+        if conflict is not None:
+            return {
+                "status": "error",
+                "error_type": "query_name_conflict",
+                "message": f"Query '{name}' already exists at {conflict['level']} level ({conflict['location']}).",
+                "conflict_level": conflict["level"],
+                "conflict_location": conflict["location"],
+            }
 
-    logger.info(f"Successfully registered named query: {name} (scope={scope})")
-    return {
-        "status": "success",
-        "query_name": name,
-        "scope": scope,
-        "message": f"Query '{name}' registered successfully",
-    }
+        # Write parsed query to the appropriate queries dict in global config
+        if scope == "global":
+            if "queries" not in global_config:
+                global_config["queries"] = {}
+            global_config["queries"][name] = stored_query
+        else:  # scope == "repo"
+            scope_data = global_config["scopes"][matched_pattern]
+            if "queries" not in scope_data:
+                scope_data["queries"] = {}
+            scope_data["queries"][name] = stored_query
+
+        logger.info(f"Successfully registered named query: {name} (scope={scope})")
+        return {
+            "status": "success",
+            "query_name": name,
+            "scope": scope,
+            "message": f"Query '{name}' registered successfully",
+        }
+
+    return update_global_config(add).response()
 
 
 def _delete_named_query(name: str, resolved_root: Path) -> dict[str, Any]:
@@ -199,48 +198,47 @@ def _delete_named_query(name: str, resolved_root: Path) -> dict[str, Any]:
     if schema_error is not None:
         return schema_error
 
-    global_config = load_global_config()
-
-    # Search global queries first
-    global_queries = global_config.get("queries", {})
-    if name in global_queries:
-        del global_queries[name]
-        if not global_queries:
-            global_config.pop("queries", None)
-        else:
-            global_config["queries"] = global_queries
-        save_global_config(global_config)
-        logger.info(f"Successfully deleted named query: {name} (scope=global)")
-        return {
-            "status": "success",
-            "query_name": name,
-            "message": f"Query '{name}' deleted successfully.",
-        }
-
-    # Search only the caller's matched repo scope
-    matched_pattern = find_matching_scope(resolved_root, global_config)
-    if matched_pattern is not None:
-        scope_data = global_config["scopes"][matched_pattern]
-        scope_queries = scope_data.get("queries", {})
-        if name in scope_queries:
-            del scope_queries[name]
-            if not scope_queries:
-                scope_data.pop("queries", None)
+    def delete(global_config):
+        # Search global queries first
+        global_queries = global_config.get("queries", {})
+        if name in global_queries:
+            del global_queries[name]
+            if not global_queries:
+                global_config.pop("queries", None)
             else:
-                scope_data["queries"] = scope_queries
-            save_global_config(global_config)
-            logger.info(f"Successfully deleted named query: {name} (scope={matched_pattern})")
+                global_config["queries"] = global_queries
+            logger.info(f"Successfully deleted named query: {name} (scope=global)")
             return {
                 "status": "success",
                 "query_name": name,
                 "message": f"Query '{name}' deleted successfully.",
             }
 
-    return {
-        "status": "error",
-        "error_type": "query_not_found",
-        "message": f"Query '{name}' not found.",
-    }
+        # Search only the caller's matched repo scope
+        matched_pattern = find_matching_scope(resolved_root, global_config)
+        if matched_pattern is not None:
+            scope_data = global_config["scopes"][matched_pattern]
+            scope_queries = scope_data.get("queries", {})
+            if name in scope_queries:
+                del scope_queries[name]
+                if not scope_queries:
+                    scope_data.pop("queries", None)
+                else:
+                    scope_data["queries"] = scope_queries
+                logger.info(f"Successfully deleted named query: {name} (scope={matched_pattern})")
+                return {
+                    "status": "success",
+                    "query_name": name,
+                    "message": f"Query '{name}' deleted successfully.",
+                }
+
+        return {
+            "status": "error",
+            "error_type": "query_not_found",
+            "message": f"Query '{name}' not found.",
+        }
+
+    return update_global_config(delete).response()
 
 
 def _list_named_queries(resolved_root: Path | None = None) -> dict[str, Any]:

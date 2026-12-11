@@ -118,6 +118,16 @@ For tests of the `docker/` CI scripts that talk HTTP, without a real server or n
 - Records each timer's interval and cancellation state, so debounce tests can check rescheduling without real-time sleeps
 - Cancels every recorded timer at teardown
 
+### Config Transaction Fixtures
+
+The disk-protocol suites select configs under fresh `tempfile.mkdtemp(dir="/tmp")` roots, independently of pytest's temporary root:
+
+- `test_config_transactions.py`'s `config_path` selects `selected.json` through `set_config_path()`, then resets the path/override and removes the root at teardown. Its selected-path cache test uses `backdate()` to warm trusted caches for two configs, checks positive values and isolation on switching away/back, and verifies cached-object reuse. The canonical slow-publisher case is `test_delayed_publisher_repairs_newer_head` in this file.
+- `test_config_concurrent_writes.py`'s `race` returns a namespace holding the config, two scope paths, inert resolver scripts and seed data. Its child CLI processes use that explicit `--config` and an isolated HOME beneath the root; socket acknowledgements order publication and, for the same-key control, commits.
+- `test_config_interleavings.py`'s `selected` clears any override, selects `config.json`, and resets both on teardown. `_seed()` creates a valid revision chain at the retention boundary. The no-op production hook `src.config_transactions.transaction_step(name, path, revision=None)` lets tests pause named discovery, commit, publication, verification and tombstoning steps while keeping the underlying filesystem operations real.
+
+The scheduler exhausts shuffles of six first-occurrence hook boundaries plus completion; retries/repeated hooks run within a chunk. Process crash checks kill at 64 observed occurrences in two baseline traces. A separate stress case uses `selected` with four writer processes making 12 distinct-key mutations each and a raw reader process. Barriers/events coordinate startup and sampling during writes; natural contention follows, with a 30-second workload deadline and bounded child cleanup. It checks all 48 successful receipts, then uses a fresh process to read all changes and help any pending publication before checking raw/head convergence. These are bounded checks, not exhaustive raw-hook schedules or a formal model. See [Config transaction suites](../docs/architecture/testing.md#config-transaction-suites) for coverage and platform limits. Shared tooling fixtures may continue to use snapshot-save helpers for deliberate replacements.
+
 ### Archive Lookup Test Builders
 
 Lookup/layout helpers stay local to their test files. Command suites share `tests/archive_helpers.py`; `conftest.py`, `helpers.py` and constants need no archive-specific changes.
@@ -300,16 +310,19 @@ Shared case tables live in `tests/test_constants.py`. Parametrize over `.values(
 
 ## Mock Patching Strategy
 
-This test suite uses **SOURCE-LEVEL PATCHING** for all mocks to ensure reliable test isolation. Understanding this pattern is critical for writing and maintaining tests.
+Patch the name or attribute that the code under test actually looks up. Inspect its import statement first; the target differs between a directly imported function and an imported module.
 
 ### Why Source-Level Patching?
 
-Python creates name bindings at import time. When a module does:
+With a direct function import:
+
 ```python
 from some_module import some_function
 ```
 
-It creates a LOCAL binding in its own namespace. Patching only the original module won't affect already-imported names in other modules.
+the using module binds its own `some_function` name. Patching `some_module.some_function` afterward does not change that existing binding; patch `using_module.some_function` instead.
+
+With `import some_module`, the using module holds a reference to the module object and looks up `some_module.some_function` on each call. Patching that attribute affects other code sharing the same module object, including code that imported the module before the patch. A lookup-site target expresses which dependency the test intends to replace; it does not make a shared module-attribute patch private to that caller.
 
 ### Example Problem (Import-Level Patching - INCORRECT)
 
@@ -322,82 +335,63 @@ def delete_dir(path):
 
 # test_code.py
 @patch('shutil.rmtree')  # ❌ WRONG: Only patches shutil module
-def test_delete():
+def test_delete(mock_rmtree):
     delete_dir("/tmp/test")  # Still calls real rmtree!
 ```
 
 **The Problem:**
 - `production_code.py` imported `rmtree` before the test ran
 - The local binding in `production_code.py` still points to the real function
-- `@patch('shutil.rmtree')` only affects code that imports shutil AFTER the patch
+- `@patch('shutil.rmtree')` does not replace the existing directly imported `production_code.rmtree` binding
 
 ### Correct Solution (Source-Level Patching)
 
 ```python
-# production_code.py
-import shutil  # Import the module, not the function
-
-def delete_dir(path):
-    shutil.rmtree(path)  # Uses module.function syntax
-
 # test_code.py
-@patch('production_code.shutil.rmtree')  # ✅ CORRECT: Patches the local binding
-def test_delete():
-    delete_dir("/tmp/test")  # Safely mocked!
+@patch('production_code.rmtree')
+def test_delete(mock_rmtree):
+    delete_dir("/tmp/test")  # Calls the replacement in production_code
+    mock_rmtree.assert_called_once_with("/tmp/test")
 ```
 
 **The Solution:**
 - Patch where the function is USED, not where it's DEFINED
-- Use `'module_that_imports.module.function'` pattern
-- This patches the local binding created by the import statement
+- For `from module import function`, patch `'using_module.function'`
+- For `import module`, patch `'using_module.module.function'`; this changes an attribute of the shared module object
 
 ### Real Example from Bees Codebase
 
-```python
-# bees/paths.py
-import shutil  # Source-level import
-
-def delete_hive(hive_path):
-    if hive_path.exists():
-        shutil.rmtree(hive_path)  # Uses shutil.rmtree
-
-# tests/test_paths.py
-@patch('bees.paths.shutil.rmtree')  # Patch where it's used, not shutil.rmtree
-def test_delete_hive():
-    delete_hive(Path("/tmp/test"))
-    # Mock is called, real filesystem is safe
-```
+`src/config_transactions.py` imports `json` and hashes config payloads using `json.dumps`. Patch `src.config_transactions.json.dumps` when injecting a serialization result or failure there. `src.config` has no `json` binding. Because the imported `json` module is shared, this attribute patch also affects other callers of that module's `dumps` during the patch.
 
 ### Mock Patching Patterns in This Test Suite
 
-**CORRECT Patterns (Use These):**
-- ✅ `@patch('bees.paths.shutil.rmtree')` - Patches bees.paths module's shutil binding
-- ✅ `@patch('bees.config.json.dumps')` - Patches bees.config module's json binding
-- ✅ `monkeypatch.setattr('src.module.func')` - monkeypatch uses source-level by default
+| Target | Lookup being patched |
+| --- | --- |
+| `patch('src.config_transactions.json.dumps')` | Config protocol hashing through the imported `json` module |
+| `patch('src.mcp_ticket_ops.shutil.rmtree')` | Ticket deletion through the imported `shutil` module |
+| `patch('src.mcp_ticket_ops.load_global_config')` | The function directly imported into the ticket-operations module |
+| `monkeypatch.setattr('src.config_transactions.json.dumps', fake_dumps)` | The same protocol lookup, using pytest's setter with its replacement argument |
 
-**INCORRECT Patterns (Never Use):**
-- ❌ `@patch('shutil.rmtree')` - Only affects code that imports shutil after patch
-- ❌ `@patch('json.dumps')` - Won't affect already-imported json modules
-- ❌ `mock.patch('builtin.open')` - Won't affect modules that imported open
+Patching `json.dumps` or `shutil.rmtree` can affect already-imported module references; it does not update functions previously bound by `from ... import ...`. `builtin.open` is an invalid target: the Python module is `builtins`. Patching `builtins.open` affects calls that resolve the builtin, but not a separate local binding such as `from io import open`.
 
 ### How to Determine Correct Patch Target
 
 1. Find where the function is USED (not where it's defined)
 2. Check the import statement in that module
-3. Patch using the pattern: `'using_module.imported_module.function'`
+3. Patch the directly imported name or the imported module's looked-up attribute, as appropriate
 
 **Example:**
 ```python
 # Step 1: Find usage
-# File: src/writer.py, Line 45
-shutil.copy2(src, dst)
+# File: src/config_transactions.py
+json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
 # Step 2: Check import
-# File: src/writer.py, Line 3
-import shutil
+# File: src/config_transactions.py
+import json
 
 # Step 3: Build patch target
-@patch('src.writer.shutil.copy2')  # ✅ Correct!
+patch('src.config_transactions.json.dumps')
 ```
 
 ### Module Reload Mechanism
@@ -448,16 +442,16 @@ def test_repo_validation():
 ### Common Pitfalls and Solutions
 
 **Pitfall 1: "Mock not called" errors**
-- Problem: Patched wrong target (used import-level instead of source-level)
-- Solution: Patch where function is USED: `@patch('using_module.imported.func')`
+- Problem: Patched an attribute that the code under test does not look up
+- Solution: Inspect the import form and patch the actual lookup: a directly imported name or an imported module's attribute
 
 **Pitfall 2: Real filesystem/network calls in tests**
 - Problem: Forgot to mock external dependencies
-- Solution: Use source-level patching for ALL external calls (shutil, requests, subprocess)
+- Solution: Use real isolated temporary files for filesystem behavior; patch the actual lookup site when injecting a failure or replacing an external dependency
 
 **Pitfall 3: Mock works in one test file but not another**
 - Problem: Different modules import the same function differently
-- Solution: Patch each usage location separately or standardize imports
+- Solution: Patch each directly imported function binding that the test exercises; module-attribute patches may already affect several callers sharing that module
 
 **Pitfall 4: Tests pass individually but fail when run together**
 - Problem: Module-level state persists between tests
@@ -465,10 +459,10 @@ def test_repo_validation():
 
 ### Summary: Golden Rules
 
-1. ALWAYS use source-level patching: `@patch('using_module.imported.function')`
-2. NEVER patch at the definition site: `@patch('original_module.function')`
-3. Production code should use "import module" not "from module import function"
-4. Find the import statement to determine the correct patch target
+1. Patch where the code looks up the dependency
+2. Inspect whether it uses a directly imported function or a shared module attribute
+3. Use an existing target and supply the replacement argument to `monkeypatch.setattr`
+4. Scope patches with fixtures, decorators or context managers so they are restored after the test
 5. Use `@pytest.mark.needs_real_git_check` only for testing validation logic itself
 
 ---

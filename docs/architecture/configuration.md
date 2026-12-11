@@ -328,7 +328,7 @@ The `set_types` MCP tool (and `bees set-types` CLI command) writes or removes th
 - `repo_scope`: Uses `find_matching_scope()` to locate the matching scope block; returns `no_matching_scope` if none matches
 - `hive`: Normalizes the `hive` parameter and looks up the hive in the selected scope (the owning scope for a routed queen write); returns `hive_not_found` if absent
 
-**Write path**: Global and repo-scope writes use `save_global_config()`, which provides atomic write (tempfile + `os.replace`) and cache invalidation. Hive-level writes use `write_identity()` to update the hive's `.hive/identity.json` and invalidate its identity cache.
+**Write path**: Global and repo-scope writes use `update_global_config()` to validate and mutate fresh state, retrying if another config writer commits first (see [Atomic Write Strategy](#atomic-write-strategy)). Hive-level writes use `write_identity()` to update the hive's `.hive/identity.json` and invalidate its identity cache.
 
 **Validation ordering** (per SR-2.3):
 1. Parameter checks (`invalid_scope`, `conflicting_params`, `missing_child_tiers`, `missing_hive_name`) — before any config load
@@ -406,14 +406,18 @@ Hive names are normalized to ensure consistent identification across the system 
 The config module provides a type-safe dataclass API for all config operations.
 
 **Global Config (low-level)**:
-- `load_global_config() -> dict`: Read entire `~/.bees/config.json` as raw dict. A missing file returns the default empty config; a file that exists but cannot be loaded raises `ConfigLoadError` (see [Unloadable Config File](#unloadable-config-file))
-- `save_global_config(global_config: dict)`: Atomically write entire global config
+- `load_global_config() -> dict`: Read the validated logical head, including committed changes not yet published to `config.json`, and strip the internal `config_revision` stamp. With no publication or claims, returns the default empty config. Unloadable files raise `ConfigLoadError` (see [Unloadable Config File](#unloadable-config-file)). Reads also help publish pending commits.
+- `update_global_config(mutate) -> ConfigUpdateResult`: Apply a callback to a private copy of fresh state and commit its changes. Put config-dependent validation inside the callback, since contention can cause it to run again. See [Atomic Write Strategy](#atomic-write-strategy).
+- `ConfigUpdateResult`: Holds the callback's `value`, resulting unstamped `config`, new `revision` (None for no-op or in-memory updates), and optional publication `warning`. Its `response()` adds the warning to a CLI/MCP result's `warnings` list.
+- `save_global_config(global_config: dict) -> ConfigUpdateResult`: Deliberate full replacement for tests/tooling, committed through the transaction protocol. Production commands use mutations; retrying a stale replacement would discard unrelated changes.
 
-**Read cache**: `load_global_config()` keeps the parsed config in memory, keyed on the config file's signature with the racy-timestamp guard described in [caching.md](caching.md#freshness-check): a config file modified within the last 3 seconds is re-read on every call. `set_config_path()` clears the cache when the config path changes, and `save_global_config()` clears it after each write. Each hive's `.hive/identity.json` is cached per hive path with the same check. `write_identity()` (`src/mcp_hive_ops.py`) calls `invalidate_identity_cache(hive_path)` after each write, which drops that hive's entries, matching cache keys by resolved path.
+**Read cache**: `load_global_config()` captures data, selected-path file signature and logical revision in one immutable cache entry, so concurrent invalidation cannot mix their provenance. The signature uses the [racy-timestamp guard](caching.md#freshness-check): files modified within the last 3 seconds are re-read. Before every cached return, the loader also checks the permanent successor claim; an unchanged `config.json` alone does not establish freshness. A pending head is returned and publication is attempted; after a helping attempt, the cache remains untrusted so the next read retries discovery/publication. Commits, selected-path changes through `set_config_path()`, and `set_test_config_override()` clear the global cache.
+
+Each hive's `.hive/identity.json` keeps its existing signature-based cache, keyed by hive path. `write_identity()` (`src/mcp_hive_ops.py`) invalidates that hive's entries by resolved path.
 
 **Scoped Config (high-level)**:
 - `load_bees_config() -> BeesConfig | None`: Load config for current repo_root from context
-- `save_bees_config(config: BeesConfig, scope_pattern: str)`: Save config to the specified scope pattern (required parameter). Keys of the scope that `BeesConfig` does not model (named `queries`, `schema_version`, unknown keys) are kept. `config` must hold that scope's own data, for example from `parse_scope_to_bees_config`, never the merged view `load_bees_config()` returns: saving a merge copies other matching scopes' hives into this scope.
+- `save_bees_config(config: BeesConfig, scope_pattern: str) -> ConfigUpdateResult`: Tooling replacement of the modeled fields in an existing scope, through a transaction. Unmodeled keys (named `queries`, `schema_version`, unknown keys) are kept from fresh state. Production commands mutate fresh scope data instead. `config` must hold that scope's own data, never the merged view `load_bees_config()` returns, which would copy other scopes' hives into this one.
 - `parse_scope_to_bees_config(scope_data: dict) -> BeesConfig`: Parse a scope dict into BeesConfig
 - `serialize_bees_config_to_scope(config: BeesConfig, existing_scope: dict | None = None) -> dict`: Serialize BeesConfig to scope dict. `BeesConfig` models only `hives`, `child_tiers` and `status_values`. With `existing_scope` (the scope's current dict) the result starts from it, so every other key survives; the three modeled keys always come from `config`, and `child_tiers` and `status_values` are dropped when None.
 
@@ -421,11 +425,11 @@ The config module provides a type-safe dataclass API for all config operations.
 
 ## Unloadable Config File
 
-A config file that exists but cannot be loaded is an error, never an empty config; every config change is load-modify-save, so a failed load fails before any write.
+A config file that exists but cannot be loaded is an error, never an empty config; a failed transaction load commits nothing.
 
-**What counts**: `load_global_config()` raises `ConfigLoadError` (a `ValueError` subclass with a `path` attribute) when the file has malformed JSON (an empty file included), when its top-level value is not a JSON object, or when it cannot be read: invalid UTF-8, a directory at the path, or any other OS error, such as `~/.bees` not being readable. The message names the file and the problem; for a parse error or a wrong top-level type it also says bees will not overwrite the file. These cases are not errors and return the default empty config: a missing file, a missing `~/.bees` directory, and `~/.bees` being a regular file. The first save creates the file. A file that parses but holds an invalid global setting still raises a plain `ValueError`, not a `ConfigLoadError`.
+**What counts**: `load_global_config()` raises `ConfigLoadError` (a `ValueError` subclass with a `path` attribute) when the publication has malformed JSON (an empty file included), when its top-level value is not a JSON object, or when it cannot be read: invalid UTF-8, a directory at the path, or any other OS error, such as `~/.bees` not being readable. An unreadable or invalid selected head claim also fails the load. The message names the file and the problem; for a parse error or a wrong top-level type it also says bees will not overwrite the file. With no committed claims, a missing file, a missing `~/.bees` directory, or `~/.bees` being a regular file returns the default empty config. Pending claims remain authoritative even if the publication is missing. The first changing transaction creates the publication. A file that parses but holds an invalid global setting still raises a plain `ValueError`, not a `ConfigLoadError`.
 
-**No save after a failed load**: Each read-modify-write path loads before it writes, so it fails before the first write and leaves `config.json` byte for byte unchanged. `colonize_hive` fails before it writes the `.hive` marker or the config. The file is never repaired automatically; the user fixes it by hand.
+**Failed-load boundary**: A failed transaction load commits none of the attempted config mutation and does not replace malformed config content. An initially unloadable config prevents `colonize_hive` from creating its marker. Colonize loads again inside the fresh registration transaction, however, and that later load can fail after the marker was written. Markers and other external files are outside the config transaction; a config error does not establish that no earlier filesystem effects occurred. Malformed content needs manual repair. Separately, a successful load can help publish an existing valid commit.
 
 **Recovery**: A load that raises `ConfigLoadError` drops the read cache and caches nothing. Once the file is fixed, the next call loads it, with no restart of a running server. `--test-config` is unaffected, since its in-memory override never reads the file.
 
@@ -441,7 +445,9 @@ A config file that exists but cannot be loaded is an error, never an empty confi
 | `bees sting` (session hook) | Prints `bees sting: <message>` to stderr, prints nothing to stdout, and exits 1. Claude Code never shows stderr from a hook that exits 0, while exit 1 is a non-blocking hook error: the message is shown, session start still proceeds and nothing is injected into the session |
 | Directory walks (`walk_hive()`, `find_nested_hive_root()`, `find_enclosing_hive_root()` and their callers, see [storage.md](storage.md)) | Raise `ConfigLoadError`. Each reads registered hive roots from the config to skip nested hives, and an empty set would let it enter one |
 
-**Implementation**: See `ConfigLoadError`, `config_load_error_result()` and `load_global_config()` in `src/config.py`.
+**Other config errors**: `config_load_error_result()` also preserves `ConfigConflictError` (`config_conflict`, exhausted retry budget) and `ConfigHardLinkError` (`config_hard_links_unsupported`). These have the same `status`, `error_type`, `message`, and `path` fields; CLI commands exit 1 and MCP tools return the error dict. Neither error commits the attempted mutation. `config_conflict` is also used for overlapping hive definitions; the message distinguishes that condition from transaction contention.
+
+**Implementation**: Config error classes are defined in `src/config_transactions.py` and re-exported by `src/config.py`, which provides `config_load_error_result()` and `load_global_config()`.
 
 ## Reference Materials Resolution
 
@@ -595,7 +601,7 @@ The `set_status_values` MCP tool (and `bees set-status-values` CLI command) writ
 - `repo_scope`: Uses `find_matching_scope()` to locate the matching scope block; returns `no_matching_scope` if none matches
 - `hive`: Normalizes the `hive` parameter and searches matching scopes' hive entries, using the most-specific definition (the owning scope for a routed queen write); returns `hive_not_found` if absent
 
-**Write path**: Global and repo-scope writes use `save_global_config()`, which provides atomic write (tempfile + `os.replace`) and cache invalidation. Hive-level writes use `write_identity()` to update the hive's `.hive/identity.json` and invalidate its identity cache.
+**Write path**: Global and repo-scope writes use the same fresh mutation transaction as [set_types](#set_types-mcp-tool--set-types-cli). Hive-level writes use `write_identity()` to update the hive's `.hive/identity.json` and invalidate its identity cache.
 
 **Input normalization**:
 - **Empty list equals unset**: Passing `status_values=[]` is treated identically to `unset=True` — the `status_values` key is removed from the target level rather than written as an empty list
@@ -793,7 +799,7 @@ Set via `colonize-hive --allowed-resolvers '["guid_resolver","file-path"]'`.
 ### Implementation
 
 - `ResolverEntry` dataclass in `src/config.py`
-- `load_resolver_registry()` / `save_resolver_registry()` in `src/config.py`
+- `load_resolver_registry()` in `src/config.py`; production resolver changes use `update_global_config()`. `save_resolver_registry()` remains a deliberate whole-registry replacement for tests/tooling and returns `ConfigUpdateResult`.
 - `_set_resolver()` / `_get_resolvers()` in `src/mcp_resolver_ops.py`
 
 ### Config Migration: `default` → `file-path`
@@ -956,27 +962,32 @@ The distinction between "key absent" and "key present with empty dict" ({}) in i
 
 ## Atomic Write Strategy
 
-Configuration writes use an atomic write-to-temp-then-rename pattern to prevent corruption from crashes or interrupted operations.
+Config mutations use permanent revision claims and optimistic retry without file locks. Concurrent commands using this protocol behave as if run one at a time: changes to different scopes or keys survive, and for the same key the later commit wins. This covers config changes, including registry, settings, queries, migration hops and internal path repairs; it does not make hive markers or ticket files part of the config transaction.
 
-### Write Pattern
+### Commit and Publication
 
-1. **Create temp file**: `tempfile.mkstemp()` in `~/.bees/` directory with prefix `.config.json.`
-2. **Write JSON**: `json.dump()` with `indent=2` formatting and trailing newline
-3. **Atomic rename**: `os.replace()` atomically moves temp file to `config.json`
-4. **Cleanup on error**: Delete temp file in except block if write fails
+1. Discover the newest committed state, then run the mutation and its config-dependent validation on a private copy. An unchanged result needs no new claim; a no-op on a pending head still helps publish it.
+2. Write the candidate as complete JSON to a tempfile in `<config>.revisions/` and fsync it. Its `config_revision` stamp carries `n`, the SHA-256 of canonical JSON (sorted keys, compact separators, excluding the stamp), and `last_adopted` (see below). Loaders strip this stamp before returning data.
+3. Hard-link the tempfile to `<config>.revisions/<n>`. This atomic create-if-absent is the irrevocable commit point. `EEXIST` means another writer committed first: discard the candidate and rerun the mutation against fresh state. Validation can now fail, as it would if the commands ran in sequence. There are at most 50 mutation attempts, with jittered backoff of 1–50 ms; exhaustion raises `config_conflict` before this mutation commits. Head discovery also has a 50-attempt identity-revalidation bound.
+4. Publish the head through a fsynced tempfile beside the selected config and `os.replace()`. Publication is a complete-JSON view of committed state, not the commit itself. Rediscover head and repair any regressed publication, up to eight rounds; stop once the publication reaches the discovered head or a foreign write is observed. All revision and temporary paths derive from the selected config path, including `--config`.
 
-### Consistency Guarantees
+Before commit, validation, tempfile or link failures abort the mutation. Unsupported hard links raise `config_hard_links_unsupported`; there is no unprotected fallback. After commit, publication failures or an exhausted publication budget return success with a `warnings` list and log the warning. The claim remains committed, so callers must not roll it back. Protocol readers return committed state and help publish it, including on later reads after a failed helping attempt.
 
-**POSIX Atomicity**: `os.replace()` uses the rename syscall, which is atomic on POSIX systems. This ensures:
-- No partial file states visible to readers
-- Either old config remains intact or new config is complete
-- No race conditions between concurrent readers/writers
+### Permanent Claims and Recovery
 
-**Crash Safety**: If process crashes during write:
-- Before rename: Old config remains unchanged, temp file orphaned
-- After rename: New config is complete and consistent
+Claim names are never removed. Readers start at a valid publication's revision and probe successive claim names until one is absent; without a valid stamp, discovery starts from the highest listed claim. Thus even a warm cache must check for a successor before returning. A writer killed after linking cannot block others or lose its commit: a later reader or writer discovers it. A slow publisher repairs its own regression through the bounded verification loop; if it dies, readers use claims and help repair publication. Tempfiles may remain after a killed process.
 
-**Implementation**: See `save_global_config()` in `src/config.py`.
+To limit retained payload bytes, claims more than 16 revisions below the newest are replaced atomically with tiny tombstones. Their names remain permanent, and a reader that opens a tombstone follows successors. Tombstoning is best effort; failure does not fail the command. One small file per committed write remains, so file count grows with config writes. Do not delete revision names to reclaim space: successor discovery depends on the unbroken chain.
+
+### Foreign Writes and Limits
+
+A publication with a missing or content-mismatched stamp is a foreign full-file write, such as a hand edit or older bees write. It becomes the latest full state; the next changing transaction adopts it. The stamp's inherited `last_adopted` records its SHA-256, size, inode and nanosecond mtime, so the same foreign publication is not adopted again over newer claims after old payloads become tombstones. Discovery reads content and identity through one file descriptor and rechecks the publication's identity after probing claims; if it changed, discovery restarts.
+
+Writers outside the protocol racing with protocol writers can still overwrite changes. Every process sharing a config must use the fixed protocol for the concurrency guarantee. After an unconfirmed-publication warning, even a sequential older reader can see stale data and an older writer can discard committed changes; let a protocol reader repair publication before using legacy tools. Filesystems without hard links are unsupported for writes. Power-loss durability and Windows/network-filesystem behavior beyond the tested POSIX primitives are not established.
+
+To restore a stamped backup as a new full state, remove its top-level `config_revision` first. An unchanged stamped restore is indistinguishable from a delayed publication and newer claims take precedence.
+
+**Implementation**: `update_global_config()` in `src/config.py`; discovery, hard-link commits, publication and tombstoning in `src/config_transactions.py`.
 
 ## Test Mode (--test-config)
 
@@ -999,9 +1010,9 @@ After resolving the config dict from whichever form is provided, the dict is val
 The resolved config dict is installed into `_GLOBAL_CONFIG_OVERRIDE`. For the remainder of the process lifetime:
 
 - `load_global_config()` returns `_GLOBAL_CONFIG_OVERRIDE` directly, skipping disk I/O and the read cache
-- `save_global_config()` mutates `_GLOBAL_CONFIG_OVERRIDE` in place instead of writing to disk
+- `update_global_config()` runs the callback on a private copy under `_TEST_CONFIG_LOCK` and installs it into the override only on success; a failing callback leaves the override unchanged. Tooling save wrappers use this same path.
 
-All config mutations (hive registration, named query additions, etc.) are applied to the in-memory dict only.
+All config mutations (hive registration, named query additions, etc.) are applied to the in-memory dict only. Transactions return before config stat, revision-directory creation, hard linking or publication. Setting or clearing the override clears global cache state.
 
 ### Ephemeral State
 
@@ -1013,7 +1024,7 @@ Config state is discarded on process exit. Nothing is written to `~/.bees/config
 
 ### Thread Safety
 
-`_TEST_CONFIG_LOCK` (a `threading.Lock`) protects `_GLOBAL_CONFIG_OVERRIDE` from concurrent access. Both `load_global_config()` and `save_global_config()` acquire this lock when checking or mutating the override, ensuring safe concurrent access from the undertaker daemon thread and the async event loop.
+`_TEST_CONFIG_LOCK` (a process-local `threading.Lock`) protects override lookup and mutation installation from the undertaker daemon thread and the async event loop. Disk transactions run outside it and use no file locks.
 
 ### Scope
 
@@ -1074,7 +1085,7 @@ The `abandon_hive` tool removes a hive from the config registry across all match
 - `scopes_modified` (int): The count of scope patterns from which the hive was removed. A value of 1 means the hive existed in a single scope; a value of 2 or more indicates the hive was defined in multiple overlapping scopes (the conflict scenario).
 - `scopes` (list of strings): The scope pattern strings that were modified. Each entry is a canonical scope pattern from which the hive entry was removed.
 
-The tool uses `get_scope_key_for_hive()` to find all matching scopes that define the target hive, removes the hive from every such scope, and applies all removals in a single `save_global_config()` call.
+Inside one `update_global_config()` mutation, the tool uses `get_scope_key_for_hive()` to find all matching scopes in fresh state, removes the hive from each, and drops any scope left empty. A retry repeats selection and validation against the new head.
 
 **Scope selector**: with the optional `scope` parameter (CLI `--scope PATTERN`), the tool skips scope matching and modifies only the config key equal to `scope`. The match is a plain string comparison with no normalization, glob matching, or repo root resolution, so it reaches a scope whose folder no longer exists. Bees never checks the filesystem for this. The success response then has `scopes_modified: 1` and `scopes: [scope]`. `scope` picks only the target scope: the caller's repo root is still resolved as for any tool (over MCP: Roots, else `repo_root`; the CLI and in-process calls without an MCP context use cwd) and the queen write guard checks it, with or without `scope`, so an MCP client without Roots still passes `repo_root`.
 
@@ -1084,7 +1095,7 @@ The tool uses `get_scope_key_for_hive()` to find all matching scopes that define
 - `hive_not_found` — without `scope`, the normalized hive name does not exist in any scope matching the current repo root; with `scope`, it is not in that scope's `hives` (the message names the hive and scope, without the unmatched-directory text).
 - `scope_not_found` — `scope` is not a key in the config's `scopes`. The message says it must equal a key exactly: `colonize_hive`'s default key is the exact repo path with no trailing slash, and keys registered with a scope pattern end in `/`, `/*` or `/**`.
 
-The config is not changed on either error.
+Neither error commits an abandonment mutation. Loading config can still help publish previously committed state.
 
 **Implementation**: See `_abandon_hive()` in `src/mcp_hive_ops.py`.
 

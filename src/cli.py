@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import NoReturn
 
 from .config import (
+    CONFIG_ERRORS,
     GLOBAL_SCHEMA_VERSION,
-    ConfigLoadError,
     check_queen_write_access,
     config_load_error_result,
     load_global_config,
@@ -816,7 +816,7 @@ def handle_serve(args):
         # (otherwise the first MCP call or undertaker run would find out)
         try:
             load_global_config()
-        except ConfigLoadError as e:
+        except CONFIG_ERRORS as e:
             logger.error(f"Failed to start server: {e}")
             # stderr gets a short line; stdout keeps the CLI's JSON error contract (exit 1).
             # Safe for --http: stdout is not an MCP stream here.
@@ -1631,9 +1631,8 @@ def main():
         args.func(args)
     except argparse.ArgumentTypeError as e:
         parser.error(str(e))
-    except ConfigLoadError as e:
-        # ~/.bees/config.json is unreadable or malformed. Every handler loads it before any
-        # write, so nothing was saved. Report as JSON on stdout with a non-zero exit.
+    except CONFIG_ERRORS as e:
+        # Report precommit config-domain failures as structured JSON with exit 1.
         _output_result(config_load_error_result(e))
 
 

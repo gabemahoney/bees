@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import (
-    ConfigLoadError,
+    CONFIG_ERRORS,
     _parse_hives_data,
     canonicalize_scope_pattern,
     check_queen_elevation,
@@ -368,7 +368,7 @@ async def _run_groups(
         group_call.arguments[ticket_param] = ids
         try:
             result = await _call_in_scope(fn, group_call, scope, views[scope])
-        except ConfigLoadError as exc:
+        except CONFIG_ERRORS as exc:
             result = config_load_error_result(exc)
         except Exception as exc:
             # This is the batch failure boundary, like the cores' per-ticket
