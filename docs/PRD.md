@@ -1451,8 +1451,8 @@ bees create-ticket --ticket-type bee --title "My Bee" --hive "Test Hive" \
 
 The MCP server needs to know which repository the caller is working in, so it can find the right scope and hives.
 
-1. **Roots-enabled clients** (e.g., Claude Desktop, Claude Code, OpenCode): The client automatically sends its working directory via the MCP Roots Protocol. The server reads the first root URI, strips the `file://` prefix, and uses that as the repo root. No `repo_root` parameter is needed.
-2. **Basic MCP clients** (no Roots Protocol support): The caller must pass `repo_root` explicitly on every tool call that accepts it. If omitted, the server returns an error instructing the client to supply `repo_root`. The exception is `colonize_hive`: if neither the Roots Protocol nor `repo_root` gives a repo root, it uses the hive path itself as the repo root. It does the same when the hive path lies outside the resolved repo root.
+1. **Roots-enabled clients** (e.g., Claude Desktop, Claude Code, OpenCode): The server requests roots and bounds the request to five seconds, even when `repo_root` is supplied. It reads the first root URI, strips the `file://` prefix, and uses that root before the explicit parameter when the reply arrives in time. If the request times out, the server logs a warning and proceeds without a client root. A late reply is discarded without ending the session, though the MCP SDK may log an unknown-request-ID error.
+2. **No client root available** (unsupported Roots, empty roots, timeout or a handled protocol error): The caller must pass `repo_root` explicitly for tools that require a root. If omitted, the server returns the existing error instructing the client to supply `repo_root`. Clients without Roots support are not sent a roots request. The exception is `colonize_hive`: if neither the Roots Protocol nor `repo_root` gives a repo root, it uses the hive path itself as the repo root. It does the same when the hive path lies outside the resolved repo root.
 
 ### 23.3 Complete MCP Tool List
 

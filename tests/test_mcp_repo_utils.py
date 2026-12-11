@@ -1,11 +1,78 @@
 """Tests for MCP repository root detection utilities."""
+import asyncio
+import logging
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 from fastmcp.exceptions import NotFoundError
 
+from src import mcp_repo_utils, mcp_roots
 from src.mcp_repo_utils import get_client_repo_root, get_repo_root, get_repo_root_from_path
+
+
+@pytest.fixture(params=[mcp_roots, mcp_repo_utils], ids=["mcp_roots", "mcp_repo_utils"])
+def bounded_roots_module(request, monkeypatch):
+    """Exercise both lookup copies with a short server deadline (b.zmx)."""
+    monkeypatch.setattr(mcp_roots, "ROOTS_LIST_TIMEOUT_SECONDS", 0.05, raising=False)
+    monkeypatch.setattr(mcp_repo_utils, "ROOTS_LIST_TIMEOUT_SECONDS", 0.05, raising=False)
+    return request.param
+
+
+@pytest.mark.asyncio
+async def test_unanswered_client_roots_are_bounded(bounded_roots_module, caplog):
+    """A roots-capable but silent client yields no root and logs the timeout."""
+    ctx = Mock()
+    ctx.session.check_client_capability.return_value = True
+
+    async def never_reply():
+        await asyncio.Event().wait()
+
+    ctx.list_roots = never_reply
+    with caplog.at_level(logging.WARNING):
+        result = await asyncio.wait_for(bounded_roots_module.get_client_repo_root(ctx), timeout=0.5)
+
+    assert result is None
+    assert any(
+        "root" in record.message.lower()
+        and ("timeout" in record.message.lower() or "timed out" in record.message.lower())
+        for record in caplog.records
+    ), caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reply_mode,explicit_root",
+    [
+        pytest.param("never", False, id="never-missing-root"),
+        pytest.param("never", True, id="never-explicit-root"),
+        pytest.param("delayed", False, id="delayed-missing-root"),
+        pytest.param("prompt", True, id="prompt-roots-beat-explicit-root"),
+    ],
+)
+async def test_resolve_repo_root_with_bounded_roots(bounded_roots_module, tmp_path, reply_mode, explicit_root):
+    """Timeout falls back to repo_root or its existing error; prompt roots still win."""
+    ctx = Mock()
+    ctx.session.check_client_capability.return_value = True
+    client_root = tmp_path / "client"
+
+    async def answer_roots():
+        if reply_mode == "never":
+            await asyncio.Event().wait()
+        elif reply_mode == "delayed":
+            await asyncio.sleep(0.2)
+        return [Mock(uri=client_root.as_uri())]
+
+    ctx.list_roots = answer_roots
+    explicit = str(tmp_path / "explicit") if explicit_root else None
+    resolving = bounded_roots_module.resolve_repo_root(ctx, explicit)
+    if not explicit_root:
+        with pytest.raises(ValueError, match="Please provide repo_root parameter"):
+            await asyncio.wait_for(resolving, timeout=0.5)
+    else:
+        result = await asyncio.wait_for(resolving, timeout=0.5)
+        assert result == (client_root if reply_mode == "prompt" else Path(explicit))
+
 
 # Tests for get_repo_root_from_path()
 

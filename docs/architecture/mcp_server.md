@@ -53,13 +53,14 @@ Repository root resolution follows an adapter pattern. `mcp_server.py` owns this
 
 **MCP Roots Protocol Support**:
 - The MCP roots protocol is an optional protocol that allows MCP servers to automatically detect which repository the client is working in
-- Root lookup sends `roots/list` only when the client advertises roots support; it does not require support for root-change notifications. A client initialized with `capabilities: {}` uses its explicit `repo_root` without a server-to-client request, or receives the existing required-parameter error when the tool requires a root. Capable clients still use their first root before the explicit parameter.
+- Root lookup sends `roots/list` only when the client advertises roots support; it does not require support for root-change notifications. The server bounds each request to five seconds (`ROOTS_LIST_TIMEOUT_SECONDS` in `src/mcp_roots.py`), even when `repo_root` is supplied. A timely first root takes precedence over the explicit parameter. On timeout, the server logs a warning and uses explicit `repo_root`, or returns the existing required-parameter error when the tool requires a root. A client initialized with `capabilities: {}` takes that fallback without a server-to-client request.
+- The MCP SDK discards a reply arriving after the timeout; it may log an unknown-request-ID error. The late reply cannot change the resolved root or satisfy a later request, and the session remains usable.
 - **Implementation**: `get_client_repo_root(ctx)` and `resolve_repo_root(ctx, explicit_root)` live in `src/mcp_roots.py`
-  - `get_client_repo_root` reads the roots list from the FastMCP Context and returns the first root as a Path, or None if roots protocol is unsupported
+  - `get_client_repo_root` reads the roots list from the FastMCP Context and returns the first root as a Path, or None for unsupported roots, an empty list, a timeout or a handled protocol error. `mcp_repo_utils.py` imports this shared lookup.
   - `resolve_repo_root` tries roots protocol first, falls back to explicit `repo_root` parameter, raises ValueError if neither is available
 - **Client compatibility**:
-  - Roots-enabled clients (Claude Desktop, OpenCode): Never need to provide `repo_root` parameter
-  - Basic MCP clients without roots support: Must provide `repo_root` parameter explicitly
+  - Roots-enabled clients (Claude Desktop, OpenCode): Do not need `repo_root` when they supply a root within the deadline; otherwise need the explicit fallback
+  - Basic MCP clients without roots support: Must provide `repo_root` for tools that require a root
   - Exception: `colonize_hive` also resolves with `resolve_repo_root`, but uses the hive path itself as the repo root when neither the roots protocol nor `repo_root` gives a root or the hive path lies outside the root, so `repo_root` is optional for it even without roots support (see "colonize_hive Parameters" in `configuration.md`)
 
 **MCP Adapter Layer**:
@@ -107,29 +108,28 @@ The `repo_utils` module provides transport-agnostic repository root detection. I
 
 **Design Rationale**:
 - Isolates the root resolution logic so it can be used by any module without pulling in MCP dependencies
-- MCP-context-aware functions (`get_client_repo_root`, `resolve_repo_root`, `get_repo_root`) live in `mcp_roots.py` and are re-exported from `repo_utils` for backward compatibility
 
 **Functions**:
 - `get_repo_root_from_path(start_path: Path) -> Path`: Returns the resolved absolute path of `start_path`. Bees does not require a git repository and does not traverse the directory tree looking for one.
 
 **Module Dependencies**:
 - Used by: `mcp_roots.py`, `mcp_hive_utils.py`, and other modules needing path-based repo detection
-- Imports: `pathlib.Path`, `logging`
+- Imports: `pathlib.Path`
 
 **File Location**: `src/repo_utils.py`
 
 ### mcp_roots Module
 
-The `mcp_roots` module contains all MCP-context-aware repository root detection functions. It and `mcp_repo_utils.py` are the only non-server modules that import from `fastmcp`/`mcp`.
+The `mcp_roots` module owns the shared bounded `get_client_repo_root` lookup and the primary `resolve_repo_root` and `get_repo_root` wrappers. `mcp_repo_utils.py` keeps its own wrappers and imports the shared lookup.
 
 **Functions**:
-- `get_client_repo_root(ctx: Context) -> Path | None`: Extracts repository root from MCP client context using the roots protocol. Returns `None` if the client doesn't support roots or the protocol fails.
+- `get_client_repo_root(ctx: Context) -> Path | None`: Shared bounded roots lookup described in Repository Root Resolution Strategy above. Returns `None` for unsupported roots, an empty list, a timeout or a handled protocol error.
 - `resolve_repo_root(ctx: Context, explicit_root: str | None) -> Path`: Resolves repo root by trying roots protocol first, then falling back to the explicit parameter. Raises `ValueError` if neither is available.
 - `get_repo_root(ctx: Context | None) -> Path | None`: Wrapper for context-optional callers. Uses roots protocol when context is provided; falls back to `get_repo_root_from_path(Path.cwd())` when called without context (tests, CLI).
 
 **Module Dependencies**:
-- Used by: `mcp_server.py` (adapter layer)
-- Imports: `fastmcp.Context`, `repo_utils.get_repo_root_from_path`
+- Used by: `mcp_server.py` (adapter layer), `mcp_repo_utils.py` (shared client-root lookup)
+- Imports: `anyio.fail_after` (request deadline), `fastmcp.Context`, MCP capabilities and exceptions, `repo_utils.get_repo_root_from_path`
 
 **File Location**: `src/mcp_roots.py`
 
@@ -362,7 +362,7 @@ The CLI handlers call the same core functions used by the MCP adapter layer (`_c
 
 **Fatal startup errors report on stderr**: On a failed check the handler logs to `~/.bees/mcp.log` and prints a short message on stderr, then exits 1: the problem, the installed `fastmcp`, `fastmcp-slim` and `mcp` versions, the supported ranges, the clean-reinstall fix for pipx and for pip (uninstall `bees-md` together with `fastmcp`, `fastmcp-slim` and `mcp`, then install `bees-md[serve]`; the pip command is built by `pip_fix_command()` from the interpreter running bees, so it targets the right environment), and the log path. The same message is used when the later import of `mcp_server` fails. Nothing goes to stdout, because under `--stdio` stdout is the MCP stream. Every other fatal startup error (an unloadable or invalid config, a port in use, permission denied, a network error, a `RuntimeError`, an unexpected error, a stdio transport error) is logged to the file and also prints one line on stderr naming the log; an invalid bees config still exits 2 and the rest exit 1. The malformed-config case for `--http` is the exception that also keeps JSON on stdout (see [Unloadable Config File](configuration.md#unloadable-config-file)).
 
-**`[serve]` version bounds**: The `serve` extra declares `fastmcp` (3.x) and `mcp` (1.x), each capped below its next major version. `mcp` is declared directly, not left to come in through `fastmcp`, because `mcp_roots.py` and `mcp_repo_utils.py` import `McpError` from `mcp.shared.exceptions`. The caps are required: without them, pip resolves fastmcp 4, which pulls in mcp 2, where that import fails; the dependency check then stops `bees serve` at startup with the fix on stderr. The PEP 621 extra in `[project.optional-dependencies]` must match the Poetry caret pins; `tests/test_package_entry_point.py` checks both the caps and the match.
+**`[serve]` version bounds**: The `serve` extra declares `fastmcp` (3.x) and `mcp` (1.x), each capped below its next major version. `mcp` is declared directly, not left to come in through `fastmcp`, because `mcp_roots.py` imports `McpError` from `mcp.shared.exceptions`. The caps are required: without them, pip resolves fastmcp 4, which pulls in mcp 2, where that import fails; the dependency check then stops `bees serve` at startup with the fix on stderr. The PEP 621 extra in `[project.optional-dependencies]` must match the Poetry caret pins; `tests/test_package_entry_point.py` checks both the caps and the match.
 
 **Per-hive integrity model**: The server always starts regardless of hive state (the config file itself must load for `--http`, see above). Use `sanitize_hive` to detect and repair corruption in a specific hive.
 

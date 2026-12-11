@@ -1,12 +1,133 @@
 """Tests for MCP roots protocol integration."""
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
+import anyio
 import pytest
+from mcp import ClientSession, types
+from mcp.shared.memory import create_client_server_memory_streams
 
+from src import mcp_roots
 from src.config import load_bees_config
 from src.mcp_repo_utils import get_client_repo_root, get_repo_root
 from src.repo_context import repo_root_context
+
+
+@asynccontextmanager
+async def roots_reply_session(root, reply_mode, late_root):
+    """Run the real server/SDK, withholding roots replies at the transport boundary."""
+    from src.mcp_server import mcp
+
+    async def answer_roots(_ctx):
+        reply_root = late_root if reply_mode == "delayed" and first_roots_reply else root
+        return types.ListRootsResult(roots=[types.Root(uri=reply_root.as_uri())])
+
+    # SDK 1.26 awaits callbacks in its receive loop. Holding the wire reply instead
+    # lets it read tool results while the server experiences an unanswered roots/list.
+    held_replies = []
+    first_roots_reply = True
+    exception = None
+    async with create_client_server_memory_streams() as (client_streams, server_streams):
+        client_read, client_write = client_streams
+        server_read, server_write = server_streams
+        sdk_write, outgoing = anyio.create_memory_object_stream(1)
+
+        async def relay_replies():
+            nonlocal first_roots_reply
+            async with outgoing:
+                async for message in outgoing:
+                    response = message.message.root
+                    if isinstance(response, types.JSONRPCResponse) and "roots" in response.result:
+                        if reply_mode == "never":
+                            continue
+                        if reply_mode == "delayed" and first_roots_reply:
+                            first_roots_reply = False
+                            held_replies.append(message)
+                            continue
+                    await client_write.send(message)
+
+        async def release_late_reply():
+            assert len(held_replies) == 1
+            await client_write.send(held_replies.pop())
+            # The ping follows the late reply on the same stream, so its response
+            # proves the server consumed the reply before the next tool call.
+            await asyncio.wait_for(client.send_ping(), timeout=3)
+
+        async with anyio.create_task_group() as tasks, mcp._lifespan_manager():
+            tasks.start_soon(
+                mcp._mcp_server.run, server_read, server_write,
+                mcp._mcp_server.create_initialization_options(),
+            )
+            tasks.start_soon(relay_replies)
+            try:
+                async with ClientSession(
+                    client_read, sdk_write, list_roots_callback=answer_roots,
+                    read_timeout_seconds=timedelta(seconds=3),
+                ) as client:
+                    await client.initialize()
+                    try:
+                        yield client, release_late_reply
+                    except BaseException as error:
+                        exception = error
+            finally:
+                tasks.cancel_scope.cancel()
+        # Preserve assertion failures across AnyIO task-group cancellation.
+        if exception is not None:
+            raise exception
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reply_mode,explicit_root",
+    [
+        pytest.param("never", False, id="never-missing-root"),
+        pytest.param("never", True, id="never-explicit-root"),
+        pytest.param("delayed", False, id="late-reply-session-survives"),
+        pytest.param("prompt", False, id="prompt-baseline"),
+    ],
+)
+async def test_roots_reply_deadline_over_sdk(isolated_bees_env, monkeypatch, caplog, reply_mode, explicit_root):
+    """Real MCP show_ticket calls finish despite missing/late roots replies (b.zmx)."""
+    # Real SDK replies cross several tasks; allow scheduling margin on shared CI.
+    monkeypatch.setattr(mcp_roots, "ROOTS_LIST_TIMEOUT_SECONDS", 0.5, raising=False)
+    helper = isolated_bees_env
+    # A sibling lies outside the registered scope and cannot find the target.
+    # Reusing the late response instead of requesting fresh roots must fail.
+    late_root = helper.base_path.with_name(helper.base_path.name + "-late-root")
+    late_root.mkdir()
+    hive = helper.create_hive("roots_timeout")
+    helper.write_config(child_tiers={"t1": ["Task", "Tasks"]})
+    helper.create_ticket(hive, "b.abc", "bee", "Parent", children=["t1.abc.de"])
+    helper.create_ticket(hive / "b.abc", "t1.abc.de", "t1", "Roots deadline", parent="b.abc")
+    arguments = {"ticket_ids": ["t1.abc.de"]}
+    if explicit_root:
+        arguments["repo_root"] = str(helper.base_path)
+
+    async with roots_reply_session(helper.base_path, reply_mode, late_root) as (client, release_late_reply):
+        result = await asyncio.wait_for(client.call_tool("show_ticket", arguments), timeout=4)
+        if reply_mode == "prompt" or explicit_root:
+            assert not result.isError, result
+            assert result.structuredContent["status"] == "success"
+            assert result.structuredContent["tickets"][0]["ticket_id"] == "t1.abc.de", result
+        else:
+            assert result.isError, result
+            assert "Please provide repo_root parameter" in str(result.content)
+
+        if reply_mode != "prompt":
+            assert any(
+                "root" in record.message.lower()
+                and ("timeout" in record.message.lower() or "timed out" in record.message.lower())
+                for record in caplog.records
+            ), caplog.text
+
+        if reply_mode == "delayed":
+            await release_late_reply()
+            later = await asyncio.wait_for(client.call_tool("show_ticket", arguments), timeout=4)
+            assert not later.isError, later
+            assert later.structuredContent["tickets"][0]["ticket_id"] == "t1.abc.de", later
 
 
 @pytest.mark.asyncio

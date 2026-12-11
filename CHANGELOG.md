@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Limit MCP `roots/list` waits to 5 seconds, then log a warning and use explicit `repo_root` or return the existing required-parameter error when roots are unavailable (b.zmx).
+
 - Respect MCP clients' advertised roots capability before requesting `roots/list`, so basic HTTP clients use explicit `repo_root` or receive its required-parameter error without hanging (b.9oz).
 
 - Accept `up_dependencies` / `down_dependencies` as aliases for `up_deps` / `down_deps` on MCP `create_ticket` and `update_ticket`. Passing both spellings of one field is refused before writing, including equal, empty or null values. CLI flags remain `--up-deps` / `--down-deps` (b.dgq, GH#47).

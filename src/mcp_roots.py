@@ -9,6 +9,7 @@ be imported by tests without pulling in the full server.
 import logging
 from pathlib import Path
 
+from anyio import fail_after
 from fastmcp import Context
 from fastmcp.exceptions import NotFoundError
 from mcp.shared.exceptions import McpError
@@ -18,16 +19,24 @@ from .repo_utils import get_repo_root_from_path
 
 logger = logging.getLogger(__name__)
 
+ROOTS_LIST_TIMEOUT_SECONDS = 5
+
 
 async def get_client_repo_root(ctx: Context) -> Path | None:
     """
     Extract repository root from MCP client context if client supports roots protocol.
 
+    Bound the roots request to ROOTS_LIST_TIMEOUT_SECONDS (five seconds).
+    On timeout, log a warning and return None so callers can fall back.
+    The SDK discards late replies and may log an unknown-request-ID error;
+    the session remains usable.
+
     Args:
         ctx: FastMCP Context object provided by MCP client
 
     Returns:
-        Path if client supports roots and provides them, None otherwise
+        First root as a Path if provided before the deadline; None for unsupported
+        roots, an empty list, a timeout or a handled protocol error
 
     Example:
         >>> ctx = get_context()  # From MCP client
@@ -35,7 +44,7 @@ async def get_client_repo_root(ctx: Context) -> Path | None:
         >>> if repo:
         >>>     print(f"Client repo: {repo}")
         >>> else:
-        >>>     print("Client doesn't support roots protocol")
+        >>>     print("No client root available")
     """
     # Unadvertised roots requests can wait forever on clients with no responder.
     if not ctx.session.check_client_capability(ClientCapabilities(roots=RootsCapability())):
@@ -43,7 +52,9 @@ async def get_client_repo_root(ctx: Context) -> Path | None:
         return None
     try:
         logger.info(f"Calling ctx.list_roots() - ctx type: {type(ctx)}, ctx: {ctx}")
-        roots = await ctx.list_roots()
+        # Bound the request without cancelling the enclosing tool or session.
+        with fail_after(ROOTS_LIST_TIMEOUT_SECONDS):
+            roots = await ctx.list_roots()
         logger.info(f"ctx.list_roots() returned: {roots}")
 
         if not roots or len(roots) == 0:
@@ -68,6 +79,9 @@ async def get_client_repo_root(ctx: Context) -> Path | None:
         logger.info(f"Using first root as client repo root: {root_path}")
         return Path(root_path)
 
+    except TimeoutError:
+        logger.warning("roots/list timed out after %s seconds", ROOTS_LIST_TIMEOUT_SECONDS)
+        return None
     except (NotFoundError, McpError) as e:
         # Method not found (-32601) means client doesn't support roots
         # This is normal for clients that don't implement the roots protocol
@@ -83,13 +97,13 @@ async def resolve_repo_root(ctx: Context, explicit_root: str | None) -> Path:
     """
     Resolve repository root from MCP client context or explicit parameter.
 
-    Tries to get repo root from MCP client's roots protocol first. If that fails
-    (client doesn't support roots), falls back to explicit repo_root parameter.
+    Tries the bounded client roots lookup first, even with an explicit root.
+    If no client root is available (including a timeout), falls back to repo_root.
     If neither is available, raises error with clear instructions.
 
     Args:
         ctx: FastMCP Context object provided by MCP client
-        explicit_root: Optional explicit repo_root path string (fallback for non-Roots clients)
+        explicit_root: Optional repo_root path used when no client root is available
 
     Returns:
         Path: Resolved repository root path
@@ -132,10 +146,10 @@ async def get_repo_root(ctx: Context | None) -> Path | None:
     """
     Find the project root from MCP client context.
 
-    When called with MCP context, uses the roots protocol. If the client
-    doesn't support roots or the protocol fails, returns None so the caller
-    can implement appropriate fallback logic (since MCP server runs in a
-    different working directory than the client, we can't just use server's cwd).
+    When called with MCP context, uses the bounded roots lookup. If roots are
+    unsupported, empty, timed out or fail with a handled protocol error, returns
+    None so the caller can choose a fallback. The server's working directory
+    may differ from the client's, so it cannot serve as a fallback.
 
     Args:
         ctx: FastMCP Context object (optional, auto-injected by FastMCP)
@@ -161,7 +175,7 @@ async def get_repo_root(ctx: Context | None) -> Path | None:
             logger.info(f"Using client repo root from MCP context: {repo_root}")
             return repo_root
         else:
-            # Client doesn't support roots protocol or list_roots() failed
+            # No client root: unsupported, empty, timed out or a handled protocol error
             # Return None so caller can implement appropriate fallback
             # (We can't fall back to server's cwd since MCP server runs in different repo)
             logger.warning("MCP client doesn't support roots protocol or list_roots() failed")
