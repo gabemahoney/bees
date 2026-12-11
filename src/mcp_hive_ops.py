@@ -169,6 +169,8 @@ async def colonize_hive_core(
     allowed_resolvers: list[str] | None = None,
     status_values: list[str] | None = None,
     status_values_explicitly_null: bool = False,
+    description_explicitly_null: bool = False,
+    allowed_resolvers_explicitly_null: bool = False,
 ) -> dict[str, Any]:
     """
     Create a new hive directory structure at the specified path.
@@ -215,6 +217,18 @@ async def colonize_hive_core(
         existing_marker: dict | None = None
         try:
             existing_marker = read_identity(hive_marker_path)
+            if existing_marker is not None:
+                identity_file = hive_marker_path / "identity.json"
+                marker_description = existing_marker.get("description")
+                if marker_description is not None and not isinstance(marker_description, str):
+                    raise ValueError(f"Identity file {identity_file}: 'description' must be a string or null")
+                marker_allowed = existing_marker.get("allowed_resolvers")
+                if marker_allowed is not None and not (
+                    isinstance(marker_allowed, list) and all(isinstance(value, str) for value in marker_allowed)
+                ):
+                    raise ValueError(
+                        f"Identity file {identity_file}: 'allowed_resolvers' must be a list of strings or null"
+                    )
         except ValueError as e:
             return {
                 "status": "error",
@@ -227,6 +241,10 @@ async def colonize_hive_core(
         if existing_marker is not None:
             if name is None:
                 name = existing_marker.get("display_name")
+            if description is None and not description_explicitly_null:
+                description = existing_marker.get("description")
+            if allowed_resolvers is None and not allowed_resolvers_explicitly_null:
+                allowed_resolvers = existing_marker.get("allowed_resolvers")
             if child_tiers is None:
                 marker_ct = existing_marker.get("child_tiers")
                 if marker_ct is not None:
@@ -560,6 +578,8 @@ async def _colonize_hive(
     scope: str | None = None,
     description: str | None = None,
     allowed_resolvers: list[str] | None = None,
+    description_explicitly_null: bool = False,
+    allowed_resolvers_explicitly_null: bool = False,
 ) -> dict[str, Any]:
     """
     Create and register a new hive at the specified path.
@@ -633,6 +653,8 @@ async def _colonize_hive(
         result = await colonize_hive_core(
             name=name, path=path, child_tiers=child_tiers, repo_root=repo_root,
             scope=scope, description=description, allowed_resolvers=allowed_resolvers,
+            description_explicitly_null=description_explicitly_null,
+            allowed_resolvers_explicitly_null=allowed_resolvers_explicitly_null,
         )
 
         if result.get("status") == "error":

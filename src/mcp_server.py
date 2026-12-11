@@ -112,12 +112,15 @@ _PriorityParam = Annotated[Any, WithJsonSchema({"anyOf": [{"type": "integer"}, {
 # distinguishable from a client sending the text "__UNSET__" (which is an invalid priority).
 _PRIORITY_OMITTED: Any = object()
 
+# Keep omitted colonize metadata distinct from an explicit JSON null.
+_COLONIZE_OMITTED: Any = object()
+
 
 def _tool_from_function(fn) -> FunctionTool:
     """Build a FunctionTool, silencing pydantic's note that the default is not JSON serializable.
 
-    That is the intent: pydantic then leaves ``default`` out of the advertised schema, so
-    ``priority`` shows as plain integer-or-null and not required.
+    Object defaults track omitted arguments. Pydantic leaves these defaults out of the
+    advertised schema, keeping nullable parameters optional without a null default.
     """
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", PydanticJsonSchemaWarning)
@@ -809,15 +812,14 @@ async def get_status_values(
         )
 
 
-@mcp.tool()
 @_config_errors_as_result
 async def colonize_hive(
     name: str,
     path: str,
     child_tiers: dict[str, list] | None = None,
     scope: str | None = None,
-    description: str | None = None,
-    allowed_resolvers: list[str] | None = None,
+    description: str | None = _COLONIZE_OMITTED,
+    allowed_resolvers: list[str] | None = _COLONIZE_OMITTED,
     ctx: Context | None = None,
     repo_root: str | None = None,
 ) -> dict[str, Any]:
@@ -828,14 +830,18 @@ async def colonize_hive(
     Args:
         name: Display name for the hive (e.g., "Back End"). Normalized internally.
         path: Absolute path where the hive will be created. Does not need to exist.
-        child_tiers: Optional per-hive tier config. Inherits from scope/global if omitted.
+        child_tiers: Optional per-hive tier config. Defaults to the existing marker,
+                     otherwise inherits from scope/global if omitted.
                      Pass {} for bees-only.
         scope: Optional scope pattern to register the hive under (e.g. /projects/**).
                When provided, the hive is placed under this explicit scope instead of
                the auto-detected scope for the repo root.
-        description: Optional short description of the hive's purpose.
+        description: Optional short description. Omission preserves the existing marker's
+                     description; explicit null removes it, and an empty string clears the text.
         allowed_resolvers: Optional list of resolver names permitted for this hive.
-                           Each name must exist in the resolver registry or be "default".
+                           Each name must be registered or built-in. Omission preserves the
+                           existing marker's list; explicit null removes the restriction.
+                           A new hive is unrestricted when omitted. [] denies all resolvers.
     """
     # Special colonize_hive fallback logic:
     # 1. With ctx, resolve the repo root via resolve_repo_root(ctx, repo_root):
@@ -879,9 +885,14 @@ async def colonize_hive(
         child_tiers=child_tiers,
         repo_root=resolved_root,
         scope=scope,
-        description=description,
-        allowed_resolvers=allowed_resolvers,
+        description=None if description is _COLONIZE_OMITTED else description,
+        allowed_resolvers=None if allowed_resolvers is _COLONIZE_OMITTED else allowed_resolvers,
+        description_explicitly_null=description is None,
+        allowed_resolvers_explicitly_null=allowed_resolvers is None,
     )
+
+
+mcp.add_tool(_tool_from_function(colonize_hive))
 
 
 @mcp.tool()

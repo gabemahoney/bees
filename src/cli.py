@@ -586,6 +586,7 @@ def handle_colonize_hive(args):
             scope=args.scope,
             description=args.description,
             allowed_resolvers=parsed_allowed_resolvers,
+            allowed_resolvers_explicitly_null=args.allowed_resolvers is not None and parsed_allowed_resolvers is None,
             status_values=parsed_status_values,
             status_values_explicitly_null=status_values_explicitly_null,
         ),
@@ -1372,11 +1373,11 @@ def build_parser():
     )
     p_colonize.add_argument("--name", required=False, default=None, help='Display name for the hive (e.g. "Back End"). Normalized internally. Optional when a .hive/identity.json marker exists at the target path.')  # noqa: E501
     p_colonize.add_argument("--path", required=True, metavar="PATH", help="Absolute path where the hive will be created. Does not need to exist.")  # noqa: E501
-    p_colonize.add_argument("--child-tiers", default=None, dest="child_tiers", metavar="JSON", help='Optional per-hive tier config as JSON dict mapping tier keys to [singular, plural] names. e.g. {"t1": ["Epic","Epics"], "t2": ["Task","Tasks"]}. Pass {} for bees-only. Inherits from global config if omitted.')  # noqa: E501
+    p_colonize.add_argument("--child-tiers", default=None, dest="child_tiers", metavar="JSON", help='Optional per-hive tier config as JSON dict mapping tier keys to [singular, plural] names. e.g. {"t1": ["Epic","Epics"], "t2": ["Task","Tasks"]}. Pass {} for bees-only. Defaults to the existing marker, otherwise inherits from scope/global config.')  # noqa: E501
     p_colonize.add_argument("--scope", default=None, metavar="PATTERN", help="Register this hive under the given scope pattern (e.g. /projects/**) instead of the repo root.")  # noqa: E501
-    p_colonize.add_argument("--description", default=None, metavar="TEXT", help="Optional short description of the hive's purpose.")  # noqa: E501
-    p_colonize.add_argument("--status-values", default=None, dest="status_values", metavar="JSON", help='Optional JSON array of allowed status strings (e.g. \'["open","in_progress","done"]\'). Pass "null" to explicitly disable status enforcement for this hive. Inherits from scope/global config if omitted.')  # noqa: E501
-    p_colonize.add_argument("--allowed-resolvers", default=None, dest="allowed_resolvers", metavar="JSON", help='Optional JSON list of resolver names permitted for this hive (e.g. ["my_resolver","default"]). Each name must exist in the resolver registry or be "default".')  # noqa: E501
+    p_colonize.add_argument("--description", default=None, metavar="TEXT", help="Optional short description of the hive's purpose. Defaults to the existing marker's description when omitted; an empty string clears the text.")  # noqa: E501
+    p_colonize.add_argument("--status-values", default=None, dest="status_values", metavar="JSON", help='Optional JSON array of allowed status strings (e.g. \'["open","in_progress","done"]\'). Pass "null" to explicitly disable status enforcement for this hive. Defaults to the existing marker, otherwise inherits from scope/global config when omitted.')  # noqa: E501
+    p_colonize.add_argument("--allowed-resolvers", default=None, dest="allowed_resolvers", metavar="JSON", help='Optional JSON list of permitted resolver names (e.g. ["my_resolver","default"]). Each name must be registered or built-in. Omission uses the existing marker value; a new hive is unrestricted. null removes the restriction; [] denies every resolver.')  # noqa: E501
     p_colonize.set_defaults(func=handle_colonize_hive)
 
     # --- list-hives ---

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve a hive's description and resolver allowlist in its marker and registration when re-running `colonize-hive` without those flags, retaining resolver restrictions on ticket creation and updates. Explicit resolver null still removes the restriction; explicit MCP description null still removes the description (b.j7a, GH#45).
+
 - Add `bees edit-ticket-body --old-file PATH` and `--new-file PATH` to read literal UTF-8 find/replace text from files or stdin (`-`), retaining the 10000-character input limit and refusing blank file input. All CLI file-input flags now strictly decode stdin as UTF-8 regardless of its configured encoding/error policy, including `update-ticket --body-file` and `append-ticket-body --chunk-file` (b.yva).
 
 - Fix multi-ID query examples in CLI help, sting, MCP help and reference docs to show a complete flow-style query with the regex term double-quoted (b.k7n, GH#43).

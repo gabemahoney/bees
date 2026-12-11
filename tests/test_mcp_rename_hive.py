@@ -146,6 +146,25 @@ Frontend ticket body
 class TestRenameHiveSuccess:
     """Tests for successful rename_hive() operations."""
 
+    @pytest.mark.parametrize("field,value", [("description", 42), ("allowed_resolvers", "bees")])
+    async def test_unrelated_marker_metadata_does_not_leave_partial_rename(self, temp_hive_setup, field, value):
+        root, old_path, _ = temp_hive_setup
+        marker_path = old_path / ".hive" / "identity.json"
+        marker = json.loads(marker_path.read_text())
+        marker[field] = value
+        marker_path.write_text(json.dumps(marker))
+
+        result = await _rename_hive("backend", "api_layer")
+
+        assert result["status"] == RESULT_STATUS_SUCCESS, result
+        new_path = root / "api_layer"
+        assert not old_path.exists()
+        assert load_bees_config().hives["api_layer"].path == str(new_path)
+        updated = json.loads((new_path / ".hive" / "identity.json").read_text())
+        assert updated["normalized_name"] == "api_layer"
+        assert updated["display_name"] == "api_layer"
+        assert updated[field] == value
+
     async def test_basic_rename_moves_folder_and_updates_config(self, temp_hive_setup):
         """Default rename_folder=True moves folder on disk and updates config path."""
         repo_root, backend_dir, frontend_dir = temp_hive_setup

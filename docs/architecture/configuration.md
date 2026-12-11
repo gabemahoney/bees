@@ -1059,6 +1059,8 @@ The primary resolution mechanism is `abandon_hive`. Because it is not blocked in
 
 Alternatively, `colonize_hive` can be used to re-register a hive under a different scope or with a different name, depending on the operator's intent.
 
+When re-registering, omitted name, child tiers, status values, description and allowed resolvers default from `.hive/identity.json`. Explicit values take precedence. Description and allowed resolvers are retained in both the rewritten marker and registration. Explicit null removes the allowlist from both, making the hive unrestricted; MCP description null likewise removes the description. CLI `--description ""` clears the text. An empty resolver list denies every resolver. A marker without an allowlist stays unrestricted.
+
 After the conflict is resolved, subsequent operations resume normal behavior.
 
 ### The scope Field in list_hives Output

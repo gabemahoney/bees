@@ -56,6 +56,13 @@ IDENTITY_MINIMAL = {
 class TestReadIdentity:
     """Tests for read_identity() function."""
 
+    @pytest.mark.parametrize("field,value", [("description", 42), ("allowed_resolvers", "bees")])
+    def test_unrelated_metadata_does_not_discard_valid_settings(self, tmp_path, field, value):
+        data = {**IDENTITY_ALL_FIELDS, field: value}
+        (tmp_path / "identity.json").write_text(json.dumps(data))
+
+        assert read_identity(tmp_path) == data
+
     def test_returns_none_when_file_missing(self, tmp_path):
         """read_identity returns None when identity.json does not exist."""
         result = read_identity(tmp_path)

@@ -192,7 +192,7 @@ When `allowed_resolvers` is set:
 - Only the listed resolver names are valid for that hive.
 - Attempting to unset a resolver that is still listed in any hive's `allowed_resolvers` returns an error — remove it from the hive first.
 
-Omit `--allowed-resolvers` to leave the hive unrestricted.
+For a new hive, omitting `--allowed-resolvers` leaves it unrestricted. When re-registering an existing hive, omission preserves the marker's allowlist. An explicit list replaces it; `[]` disallows every resolver. Explicit JSON `null` (CLI `--allowed-resolvers null` or MCP `allowed_resolvers: null`) removes the allowlist from both marker and registration, restoring unrestricted resolver use.
 
 ## Using Resolvers in Tickets
 

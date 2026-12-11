@@ -4272,6 +4272,8 @@ test_hp_identity_written() {
     capture_cmd bees colonize-hive \
         --name "HP Hive" \
         --path "$HP_HIVE_PATH" \
+        --description "Preserved portability metadata" \
+        --allowed-resolvers '["bees"]' \
         --child-tiers '{"t1":["Task","Tasks"]}'
     if [ "$CMD_EXIT" -ne 0 ]; then
         fail_test "Identity.json written on colonize" "exit $CMD_EXIT: $CMD_OUT"
@@ -4305,6 +4307,26 @@ test_hp_colonize_no_name_uses_marker() {
     local norm_name
     norm_name=$(check_json "$CMD_OUT" "d.get('normalized_name','')")
     assert_eq "$norm_name" "hp_hive" "Colonize no --name uses marker"
+    local description allowed
+    description=$(check_json "$CMD_OUT" "d.get('description','')")
+    allowed=$(check_json "$CMD_OUT" "d.get('allowed_resolvers') == ['bees']")
+    assert_eq "$description" "Preserved portability metadata" "Re-colonize keeps description"
+    assert_eq "$allowed" "True" "Re-colonize keeps resolver restriction"
+    capture_cmd python3 -c "
+import json
+from pathlib import Path
+from src.config import load_global_config
+marker = json.loads((Path('$HP_HIVE_PATH') / '.hive' / 'identity.json').read_text())
+config = load_global_config()
+registration = next(s['hives']['hp_hive'] for s in config['scopes'].values() if 'hp_hive' in s.get('hives', {}))
+for data in (marker, registration):
+    assert data.get('description') == 'Preserved portability metadata', data
+    assert data.get('allowed_resolvers') == ['bees'], data
+"
+    if [ "$CMD_EXIT" -ne 0 ]; then
+        fail_test "Re-colonize preserves marker and registration" "$CMD_OUT"
+    fi
+    pass_test "Re-colonize preserves marker and registration"
 }
 
 test_hp_colonize_no_name_no_marker_fails() {
