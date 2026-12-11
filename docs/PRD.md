@@ -1819,7 +1819,7 @@ An archived ticket's ID gets an `archive_hints` entry with its hive and file pat
 
 Args:
 - `ticket_ids`: List of ticket IDs to retrieve (e.g., ["b.amx", "b.xyz"]).
-- `match`: Optional Python regex string with MULTILINE and DOTALL (overridable with inline flags). Returns `matches` instead of `body`: all non-empty, non-overlapping full match texts in body order. Omitted or null returns full bodies. No non-empty matches omits that ticket with a per-ID `invalid_argument` error naming the pattern; other IDs still return. An invalid regex, empty pattern or non-string value returns a request-wide structured `invalid_argument` result (§8.2).
+- `match`: Optional Python regex string with MULTILINE and DOTALL enabled. Use `(?-s:^#+ .*$)` to match heading lines with DOTALL off in that group. Python rejects the global `(?-s)` form. Returns `matches` instead of `body`: all non-empty, non-overlapping full match texts in body order. Omitted or null returns full bodies. No non-empty matches omits that ticket with a per-ID `invalid_argument` error naming the pattern; other IDs still return. An invalid regex, empty pattern or non-string value returns a request-wide structured `invalid_argument` result (§8.2).
 
 ### `get_types`
 Shows allowed ticket types for all available hives.
@@ -2202,8 +2202,7 @@ Note: `--body` and `--body-file` are mutually exclusive; pass `--body-file -` to
 
 ```
 usage: bees show-ticket [-h] --ids ID [ID ...] [--match REGEX]
-                        [--test-config [TEST_CONFIG]]
-                        [--config CONFIG]
+                        [--test-config [TEST_CONFIG]] [--config CONFIG]
 
 Retrieve one or more tickets. Invalid-format IDs go to errors with id, reason
 and error_type: invalid_ticket_id, except matching archived Long-Form IDs and
@@ -2215,10 +2214,11 @@ archive_hints entry with its hive and file path.
 options:
   -h, --help            show this help message and exit
   --ids ID [ID ...]     One or more ticket IDs (e.g. b.amx t1.nha)
-  --match REGEX         Return matches instead of body: all non-empty,
-                        non-overlapping full regex matches in body order.
-                        Python MULTILINE and DOTALL are enabled; inline flags
-                        can override them. Other fields stay unchanged. No
+  --match REGEX         Return matches instead of body: all non-empty, non-
+                        overlapping full regex matches in body order. Python
+                        MULTILINE and DOTALL are enabled; use (?-s:^#+ .*$) to
+                        match heading lines with DOTALL off. Python rejects
+                        the global (?-s) form. Other fields stay unchanged. No
                         match adds a per-ticket invalid_argument error (status
                         success, exit 0); an invalid regex or empty pattern
                         fails the request (invalid_argument, exit 1). Omit for

@@ -605,7 +605,7 @@ MCP `update_ticket` likewise rejects `body: null` or an empty or whitespace-only
 
 Use `show-ticket --match "BEGIN.*?END"` or MCP `show_ticket` with `match="BEGIN.*?END"` to extract text from each requested body. The CLI takes one regex value. Omitting it (or passing MCP `match: null`) returns the full body.
 
-Patterns use Python regular expressions with MULTILINE and DOTALL enabled: `.` crosses newlines and `^`/`$` anchor at line starts and ends. Inline flags can override these defaults, for example `(?-s:.)` matches individual characters except newlines. Bodies are plain text; no headings, sections or markup are interpreted.
+Patterns use Python regular expressions with MULTILINE and DOTALL enabled: `.` crosses newlines and `^`/`$` anchor at line starts and ends. Inline flags can override these defaults. For example, `bees show-ticket --ids b.amx --match "(?-s:^#+ .*$)"` turns DOTALL off in that group and returns one match per heading line. Python rejects the global `(?-s)` form; use a scoped group `(?-s:...)` instead. Bodies are plain text; no headings, sections or markup are interpreted.
 
 Each returned ticket omits `body` and instead has `matches`: a list of all non-empty, non-overlapping full match texts (group 0), in body order. Capture groups do not change the returned shape. Zero-width matches are skipped. Every other field, including resolved references, is returned as usual, and no ticket is written.
 

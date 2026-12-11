@@ -83,6 +83,9 @@ on at most one side. Use --new '' to delete the matched text.
 
 Match body text with one Python regex (MULTILINE and DOTALL; inline flags can override), e.g.
   bees show-ticket --ids b.amx --match "BEGIN.*?END"
+Turn DOTALL off in a scoped group to match heading lines individually:
+  bees show-ticket --ids b.amx --match "(?-s:^#+ .*$)"
+Python rejects the global (?-s) form.
 Each ticket returns matches instead of body: all non-empty, non-overlapping full match texts
 in body order; other fields stay unchanged. Bodies are plain text, with no markup interpreted.
 No non-empty matches omits that ticket with a per-ID invalid_argument error naming the pattern;

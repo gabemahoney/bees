@@ -1090,7 +1090,8 @@ def build_parser():
     p_show.add_argument(
         "--match", metavar="REGEX",
         help="Return matches instead of body: all non-empty, non-overlapping full regex matches in body order. "
-             "Python MULTILINE and DOTALL are enabled; inline flags can override them. Other fields stay unchanged. "
+             "Python MULTILINE and DOTALL are enabled; use (?-s:^#+ .*$) to match heading lines with DOTALL off. "
+             "Python rejects the global (?-s) form. Other fields stay unchanged. "
              "No match adds a per-ticket invalid_argument error (status success, exit 0); an invalid regex or "
              "empty pattern fails the request (invalid_argument, exit 1). Omit for full bodies.",
     )

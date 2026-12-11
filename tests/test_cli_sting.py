@@ -329,5 +329,7 @@ class TestOutput:
         ])
         assert args.match == "BEGIN.*?END"
         assert 'bees show-ticket --ids b.amx --match "BEGIN.*?END"' in _CLI_REFERENCE
+        assert 'bees show-ticket --ids b.amx --match "(?-s:^#+ .*$)"' in _CLI_REFERENCE
+        assert "(?-s)" in _CLI_REFERENCE
         assert "MULTILINE and DOTALL" in _CLI_REFERENCE
         assert "invalid_argument" in _CLI_REFERENCE

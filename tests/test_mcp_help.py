@@ -27,6 +27,8 @@ def test_show_ticket_match_help():
     match = next(p for p in command["parameters"] if p["name"] == "match")
     assert match["required"] is False
     assert "MULTILINE and DOTALL" in match["description"]
+    assert "(?-s:^#+ .*$)" in match["description"]
+    assert "(?-s)" in match["description"]
 
 
 @pytest.mark.parametrize("command_name", ["create_ticket", "update_ticket"])

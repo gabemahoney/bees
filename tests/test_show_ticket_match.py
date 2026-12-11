@@ -92,6 +92,18 @@ def test_mixed_batch_keeps_matching_tickets(show, make_hive):
     assert [error["id"] for error in result["errors"]] == ["b.def"]
 
 
+def test_heading_example_from_help(show, make_hive, cli_runner):
+    help_text, code = cli_runner(["show-ticket", "--help"])
+    assert code == 0
+    pattern = "(?-s:^#+ .*$)"
+    assert pattern in help_text
+    write_ticket_file(make_hive(), "b.abc", body=(
+        "intro\n# Alpha\nfirst paragraph\n## Beta\nsecond paragraph\n### Gamma\nlast paragraph\n"
+    ))
+    result = show(["b.abc"], pattern)
+    assert result["tickets"][0]["matches"] == ["# Alpha", "## Beta", "### Gamma"]
+
+
 @pytest.mark.parametrize("pattern", [
     pytest.param("", id="empty-pattern"),
     pytest.param("[", id="unterminated-character-class"),
@@ -149,6 +161,8 @@ async def test_mcp_match_schema_and_transport(make_hive):
         schema = tool.inputSchema["properties"]["match"]
         assert {"type": "string"} in schema["anyOf"]
         assert {"type": "null"} in schema["anyOf"]
+        assert "(?-s:^#+ .*$)" in schema["description"]
+        assert "(?-s)" in schema["description"]
         assert "match" not in tool.inputSchema["required"]
         assert "sections" not in tool.inputSchema["properties"]
         assert "match" in tool.description
@@ -161,6 +175,7 @@ def test_cli_help_and_single_pattern(cli_runner):
     stdout, code = cli_runner(["show-ticket", "--help"])
     assert code == 0
     assert "--match REGEX" in stdout
+    assert "(?-s)" in stdout
     assert "--sections" not in stdout
     _, code = cli_runner(["show-ticket", "--ids", "b.abc", "--match", "one", "two"])
     assert code == 2

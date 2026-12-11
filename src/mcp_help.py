@@ -258,7 +258,9 @@ def _help() -> dict[str, Any]:
             "parameters": [
                 {"name": "ticket_ids", "type": "list[str]", "required": True, "description": "Ticket IDs to retrieve"},
                 {"name": "match", "type": "str", "required": False,
-                 "description": "Python regex with MULTILINE and DOTALL (overridable with inline flags). "
+                 "description": "Python regex with MULTILINE and DOTALL enabled. "
+                                "Use (?-s:^#+ .*$) to match heading lines with DOTALL off in that group. "
+                                "Python rejects the global (?-s) form. "
                                 "Returns non-empty, non-overlapping full match texts in body order as matches. "
                                 "Bodies are plain text. Omitted or null returns full bodies."},
             ],

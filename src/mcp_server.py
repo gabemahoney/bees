@@ -643,13 +643,17 @@ async def show_ticket(
     repo_root: str | None = None,
     match: Annotated[Any, WithJsonSchema({
         "anyOf": [{"type": "string"}, {"type": "null"}],
+        "description": "Optional Python regex with MULTILINE and DOTALL enabled. "
+                       "Use (?-s:^#+ .*$) to match heading lines with DOTALL off in that group. "
+                       "Python rejects the global (?-s) form. Omitted or null returns the full body.",
     })] = None,
 ) -> dict[str, Any]:
     """Retrieve one or more tickets by ID.
 
     Every ticket entry includes `priority`: the integer, or null when unset.
-    Optional `match` is a Python regex with MULTILINE and DOTALL enabled (inline
-    flags can override them). Each ticket returns `matches` instead of `body`:
+    Optional `match` is a Python regex with MULTILINE and DOTALL enabled. Use
+    `(?-s:^#+ .*$)` to match heading lines with DOTALL off in that group;
+    Python rejects the global `(?-s)` form. Each ticket returns `matches` instead of `body`:
     all non-empty, non-overlapping full match texts in body order. Other fields
     are unchanged. Omitted or null match returns the full body. No non-empty
     matches omits that ticket and adds an invalid_argument error naming the
@@ -666,7 +670,9 @@ async def show_ticket(
 
     Args:
         ticket_ids: List of ticket IDs to retrieve (e.g., ["b.amx", "b.xyz"]).
-        match: Optional regex to extract body text, e.g. "BEGIN.*?END".
+        match: Optional Python regex with MULTILINE and DOTALL enabled. Use
+            (?-s:^#+ .*$) to match heading lines with DOTALL off in that group.
+            Python rejects the global (?-s) form. Omitted or null returns the full body.
     """
     if ctx:
         resolved_root = await resolve_repo_root(ctx, repo_root)

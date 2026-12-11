@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Clarify CLI, sting and MCP match help with the scoped DOTALL override `(?-s:^#+ .*$)` for individual heading lines and note that Python rejects `(?-s)`. MULTILINE and DOTALL defaults are unchanged (b.6er).
+
 - Fix concurrent config commands losing unrelated changes: mutations retry against fresh state, and the later commit wins for the same key (b.bie, GH#46). Config writes now require hard links. Unconfirmed publication returns success with a warning; older bees and racing hand edits remain outside the concurrency guarantee.
 
 - Preserve a hive's description and resolver allowlist in its marker and registration when re-running `colonize-hive` without those flags, retaining resolver restrictions on ticket creation and updates. Explicit resolver null still removes the restriction; explicit MCP description null still removes the description (b.j7a, GH#45).
