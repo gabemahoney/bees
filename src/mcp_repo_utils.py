@@ -12,6 +12,7 @@ from pathlib import Path
 from fastmcp import Context
 from fastmcp.exceptions import NotFoundError
 from mcp.shared.exceptions import McpError
+from mcp.types import ClientCapabilities, RootsCapability
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -56,6 +57,10 @@ async def get_client_repo_root(ctx: Context) -> Path | None:
         >>> else:
         >>>     print("Client doesn't support roots protocol")
     """
+    # Unadvertised roots requests can wait forever on clients with no responder.
+    if not ctx.session.check_client_capability(ClientCapabilities(roots=RootsCapability())):
+        logger.info("Client did not advertise roots support")
+        return None
     try:
         logger.info(f"Calling ctx.list_roots() - ctx type: {type(ctx)}, ctx: {ctx}")
         roots = await ctx.list_roots()

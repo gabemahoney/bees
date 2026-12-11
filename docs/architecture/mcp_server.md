@@ -53,6 +53,7 @@ Repository root resolution follows an adapter pattern. `mcp_server.py` owns this
 
 **MCP Roots Protocol Support**:
 - The MCP roots protocol is an optional protocol that allows MCP servers to automatically detect which repository the client is working in
+- Root lookup sends `roots/list` only when the client advertises roots support; it does not require support for root-change notifications. A client initialized with `capabilities: {}` uses its explicit `repo_root` without a server-to-client request, or receives the existing required-parameter error when the tool requires a root. Capable clients still use their first root before the explicit parameter.
 - **Implementation**: `get_client_repo_root(ctx)` and `resolve_repo_root(ctx, explicit_root)` live in `src/mcp_roots.py`
   - `get_client_repo_root` reads the roots list from the FastMCP Context and returns the first root as a Path, or None if roots protocol is unsupported
   - `resolve_repo_root` tries roots protocol first, falls back to explicit `repo_root` parameter, raises ValueError if neither is available

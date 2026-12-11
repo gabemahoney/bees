@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Respect MCP clients' advertised roots capability before requesting `roots/list`, so basic HTTP clients use explicit `repo_root` or receive its required-parameter error without hanging (b.9oz).
+
 - Accept `up_dependencies` / `down_dependencies` as aliases for `up_deps` / `down_deps` on MCP `create_ticket` and `update_ticket`. Passing both spellings of one field is refused before writing, including equal, empty or null values. CLI flags remain `--up-deps` / `--down-deps` (b.dgq, GH#47).
 
 - Clarify CLI, sting and MCP match help with the scoped DOTALL override `(?-s:^#+ .*$)` for individual heading lines and note that Python rejects `(?-s)`. MULTILINE and DOTALL defaults are unchanged (b.6er).

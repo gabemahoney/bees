@@ -11,6 +11,8 @@ Install MCP support before configuring a server:
 pipx install 'bees-md[serve]'
 ```
 
+For tools that require a project root, Bees uses the client's first MCP root when the client advertises Roots support. Clients without that capability, including raw HTTP clients initialized with `capabilities: {}`, must pass `repo_root`. Bees then uses it directly; if it is missing, the tool returns an error asking for it without writing anything.
+
 ### Claude Code
 
 For a server available in all your projects, register stdio at user scope:

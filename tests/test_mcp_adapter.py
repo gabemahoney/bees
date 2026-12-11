@@ -33,6 +33,7 @@ from fastmcp.exceptions import NotFoundError
 from mcp.shared.exceptions import McpError
 from mcp.types import ErrorData
 
+from src.mcp_repo_utils import get_client_repo_root as legacy_get_client_repo_root
 from src.mcp_roots import get_client_repo_root, get_repo_root
 
 
@@ -60,6 +61,14 @@ def _make_mock_ctx(uri=None, empty=False, none_roots=False, raises=False, error=
 @pytest.mark.asyncio
 class TestGetClientRepoRoot:
     """Tests for get_client_repo_root()."""
+
+    @pytest.mark.parametrize("get_root", [get_client_repo_root, legacy_get_client_repo_root])
+    async def test_unadvertised_roots_are_not_requested(self, get_root):
+        ctx = Mock()
+        ctx.session.check_client_capability.return_value = False
+        ctx.list_roots = AsyncMock(return_value=[])
+        assert await get_root(ctx) is None
+        ctx.list_roots.assert_not_awaited()
 
     @pytest.mark.parametrize(
         "uri,expected_path",
