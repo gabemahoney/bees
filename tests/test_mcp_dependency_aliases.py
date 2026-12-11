@@ -91,12 +91,14 @@ async def test_both_forms_refused_without_writes(dependency_hive, mode, directio
     assert tree_snapshot(hive) == before
 
 
-@pytest.mark.parametrize("field", ["up_deps", "down_deps", "up_dependencies", "down_dependencies"])
+@pytest.mark.parametrize("up_name", ["up_deps", "up_dependencies"])
+@pytest.mark.parametrize("down_name", ["down_deps", "down_dependencies"])
 @pytest.mark.parametrize("value", [[], None], ids=["empty", "null"])
-async def test_create_without_dependencies(dependency_hive, field, value):
+async def test_create_without_dependencies(dependency_hive, up_name, down_name, value):
+    """Both dependency directions accept real null/[] with every spelling combination."""
     async with Client(mcp) as client:
         result = await call(client, dependency_hive, "create_ticket", ticket_type="bee", title="No deps",
-                            hive="backend", **{field: value})
+                            hive="backend", **{up_name: value, down_name: value})
         assert result.data["status"] == "success"
         ticket = await shown(client, dependency_hive, result.data["ticket_id"])
     assert ticket["up_dependencies"] == ticket["down_dependencies"] == []
@@ -136,4 +138,7 @@ async def test_dependency_schema(tool_name):
         assert name not in tool.inputSchema.get("required", [])
         assert "default" not in schema  # an omitted value must remain distinguishable from null
         assert schema["anyOf"] == [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]
-        assert name in tool.description
+        alias = (name.replace("_deps", "_dependencies") if name.endswith("_deps")
+                 else name.replace("_dependencies", "_deps"))
+        # Newer FastMCP moves Args documentation into individual schema properties.
+        assert alias in schema.get("description", "") or (name in tool.description and alias in tool.description)
