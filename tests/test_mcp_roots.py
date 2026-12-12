@@ -1,16 +1,19 @@
 """Tests for MCP roots protocol integration."""
 import asyncio
-from contextlib import asynccontextmanager
+from collections import deque
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
+from itertools import repeat
 from pathlib import Path
 from unittest.mock import Mock
 
 import anyio
 import pytest
+from fastmcp import Context
 from mcp import ClientSession, types
 from mcp.shared.memory import create_client_server_memory_streams
 
-from src import mcp_roots
+from src import mcp_repo_utils, mcp_roots
 from src.config import load_bees_config
 from src.mcp_repo_utils import get_client_repo_root, get_repo_root
 from src.repo_context import repo_root_context
@@ -18,17 +21,30 @@ from src.repo_context import repo_root_context
 
 @asynccontextmanager
 async def roots_reply_session(root, reply_mode, late_root):
+    replies = ([("delayed", late_root), ("prompt", root)] if reply_mode == "delayed"
+               else repeat((reply_mode, root)))
+    async with scripted_roots_session(replies) as session:
+        yield session
+
+
+@asynccontextmanager
+async def scripted_roots_session(replies, *, advertise_roots=True):
     """Run the real server/SDK, withholding roots replies at the transport boundary."""
     from src.mcp_server import mcp
 
+    replies = iter(replies)
+    reply_modes = deque()
+
     async def answer_roots(_ctx):
-        reply_root = late_root if reply_mode == "delayed" and first_roots_reply else root
-        return types.ListRootsResult(roots=[types.Root(uri=reply_root.as_uri())])
+        mode, root = next(replies)
+        reply_modes.append(mode)
+        if mode == "error":
+            return types.ErrorData(code=-32601, message="roots/list unavailable")
+        return types.ListRootsResult(roots=[] if root is None else [types.Root(uri=root.as_uri())])
 
     # SDK 1.26 awaits callbacks in its receive loop. Holding the wire reply instead
     # lets it read tool results while the server experiences an unanswered roots/list.
     held_replies = []
-    first_roots_reply = True
     exception = None
     async with create_client_server_memory_streams() as (client_streams, server_streams):
         client_read, client_write = client_streams
@@ -36,15 +52,15 @@ async def roots_reply_session(root, reply_mode, late_root):
         sdk_write, outgoing = anyio.create_memory_object_stream(1)
 
         async def relay_replies():
-            nonlocal first_roots_reply
             async with outgoing:
                 async for message in outgoing:
                     response = message.message.root
-                    if isinstance(response, types.JSONRPCResponse) and "roots" in response.result:
-                        if reply_mode == "never":
+                    if (isinstance(response, types.JSONRPCResponse) and "roots" in response.result
+                            or isinstance(response, types.JSONRPCError)):
+                        mode = reply_modes.popleft()
+                        if mode == "never":
                             continue
-                        if reply_mode == "delayed" and first_roots_reply:
-                            first_roots_reply = False
+                        if mode == "delayed":
                             held_replies.append(message)
                             continue
                     await client_write.send(message)
@@ -64,7 +80,8 @@ async def roots_reply_session(root, reply_mode, late_root):
             tasks.start_soon(relay_replies)
             try:
                 async with ClientSession(
-                    client_read, sdk_write, list_roots_callback=answer_roots,
+                    client_read, sdk_write,
+                    list_roots_callback=answer_roots if advertise_roots else None,
                     read_timeout_seconds=timedelta(seconds=3),
                 ) as client:
                     await client.initialize()
@@ -114,7 +131,7 @@ async def test_roots_reply_deadline_over_sdk(isolated_bees_env, monkeypatch, cap
             assert result.structuredContent["tickets"][0]["ticket_id"] == "t1.abc.de", result
         else:
             assert result.isError, result
-            assert "Please provide repo_root parameter" in str(result.content)
+            assert "repo_root" in str(result.content)
 
         if reply_mode != "prompt":
             assert any(
@@ -128,6 +145,182 @@ async def test_roots_reply_deadline_over_sdk(isolated_bees_env, monkeypatch, cap
             later = await asyncio.wait_for(client.call_tool("show_ticket", arguments), timeout=4)
             assert not later.isError, later
             assert later.structuredContent["tickets"][0]["ticket_id"] == "t1.abc.de", later
+
+
+@pytest.fixture
+def fast_roots_deadline(monkeypatch):
+    monkeypatch.setattr(mcp_roots, "ROOTS_LIST_TIMEOUT_SECONDS", 0.1)
+
+
+@pytest.fixture(params=[mcp_roots, mcp_repo_utils], ids=["mcp_roots", "mcp_repo_utils"])
+def root_probe(request, fast_roots_deadline):
+    """Expose each public helper through the bees server with a real MCP Context."""
+    from src.mcp_server import mcp
+
+    @mcp.tool(name="roots_regression_probe")
+    async def probe(ctx: Context, operation: str = "resolve_repo_root", repo_root: str | None = None) -> dict:
+        try:
+            if operation == "resolve_repo_root":
+                root = await request.param.resolve_repo_root(ctx, repo_root)
+            else:
+                root = await request.param.get_repo_root(ctx)
+        except ValueError as error:
+            return {"value_error": str(error)}
+        return {"root": str(root) if root is not None else None}
+
+    try:
+        yield "roots_regression_probe"
+    finally:
+        mcp.local_provider.remove_tool("roots_regression_probe")
+
+
+async def call_root_probe(client, tool, operation="resolve_repo_root", repo_root=None):
+    result = await asyncio.wait_for(client.call_tool(tool, {
+        "operation": operation, "repo_root": repo_root,
+    }), timeout=3)
+    assert not result.isError, result
+    return result.structuredContent
+
+
+def assert_roots_error(result, *, timed_out):
+    """Check the distinguishable cause and fallback advice, without pinning prose."""
+    message = result["value_error"].lower()
+    assert "repo_root" in message, result
+    is_timeout = "timed out" in message or "timeout" in message
+    assert is_timeout == timed_out, result
+    assert "root" in message, result
+    if not timed_out:
+        assert any(word in message for word in ("no roots", "support", "empty", "unavailable", "failed")), result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit_root", [False, True], ids=["no-explicit-root", "roots-beat-explicit"])
+async def test_show_ticket_match_remembers_root_after_slow_reply(
+    isolated_bees_env, fast_roots_deadline, explicit_root,
+):
+    """GH#51: a second show_ticket with match survives a slow roots/list reply."""
+    helper = isolated_bees_env
+    hive = helper.create_hive("remembered_roots")
+    helper.write_config()
+    helper.create_ticket(hive, "b.abc", "bee", "Remember me", body="1. one\n2. two\n3. three")
+    replies = [("prompt", helper.base_path), ("delayed", helper.base_path)]
+    async with scripted_roots_session(replies) as (client, release):
+        first = await asyncio.wait_for(client.call_tool("show_ticket", {
+            "ticket_ids": ["b.abc"], "match": r"(?-s:^1\. .*$)",
+        }), timeout=3)
+        assert not first.isError, first
+        assert first.structuredContent["tickets"][0]["matches"] == ["1. one"]
+        arguments = {"ticket_ids": ["b.abc"], "match": r"(?-s:^(1|3|5|9|11)\. .*$)"}
+        if explicit_root:
+            arguments["repo_root"] = str(helper.base_path.with_name(helper.base_path.name + "-wrong-scope"))
+        second = await asyncio.wait_for(client.call_tool("show_ticket", arguments), timeout=3)
+        assert not second.isError, second.content
+        assert second.structuredContent["tickets"], second.structuredContent
+        assert second.structuredContent["tickets"][0]["matches"] == ["1. one", "3. three"]
+        await release()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["resolve_repo_root", "get_repo_root"])
+@pytest.mark.parametrize("refresh", [False, True], ids=["first-root", "newest-root"])
+async def test_slow_roots_reply_uses_latest_session_root(root_probe, tmp_path, operation, refresh):
+    """A fresh successful reply replaces the root used on subsequent timeouts."""
+    first, newest = tmp_path / "first", tmp_path / "newest"
+    first.mkdir()
+    newest.mkdir()
+    replies = [("prompt", first)] + ([("prompt", newest)] if refresh else []) + [("delayed", first)]
+    async with scripted_roots_session(replies) as (client, release):
+        assert await call_root_probe(client, root_probe, operation) == {"root": str(first)}
+        expected = newest if refresh else first
+        if refresh:
+            assert await call_root_probe(client, root_probe, operation) == {"root": str(newest)}
+        assert await call_root_probe(
+            client, root_probe, operation, repo_root=str(tmp_path / "explicit"),
+        ) == {"root": str(expected)}
+        await release()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit_root", [False, True], ids=["missing-root", "explicit-root"])
+@pytest.mark.parametrize("keep_a_open", [False, True], ids=["a-ended", "a-open"])
+async def test_new_session_cannot_reuse_another_sessions_root(root_probe, tmp_path, explicit_root, keep_a_open):
+    """A silent B cannot inherit A's root on the same running bees server."""
+    root_a, root_b = tmp_path / "a", tmp_path / "b"
+    root_a.mkdir()
+    root_b.mkdir()
+    async with AsyncExitStack() as sessions:
+        client_a, _ = await sessions.enter_async_context(scripted_roots_session([("prompt", root_a)]))
+        assert await call_root_probe(client_a, root_probe) == {"root": str(root_a)}
+        if not keep_a_open:
+            await sessions.aclose()
+        client_b, _ = await sessions.enter_async_context(scripted_roots_session([("never", root_b)]))
+        result = await call_root_probe(client_b, root_probe, repo_root=str(root_b) if explicit_root else None)
+        if explicit_root:
+            assert result == {"root": str(root_b)}
+        else:
+            assert_roots_error(result, timed_out=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["resolve_repo_root", "get_repo_root"])
+async def test_concurrent_sessions_keep_separate_remembered_roots(root_probe, tmp_path, operation):
+    """Two answered sessions retain different roots when both later time out."""
+    root_a, root_b = tmp_path / "a", tmp_path / "b"
+    root_a.mkdir()
+    root_b.mkdir()
+    async with scripted_roots_session([("prompt", root_a), ("delayed", root_a)]) as (client_a, release_a):
+        async with scripted_roots_session([("prompt", root_b), ("delayed", root_b)]) as (client_b, release_b):
+            for client, expected in ((client_a, root_a), (client_b, root_b)):
+                assert await call_root_probe(client, root_probe, operation) == {"root": str(expected)}
+            results = await asyncio.gather(
+                call_root_probe(client_a, root_probe, operation),
+                call_root_probe(client_b, root_probe, operation),
+            )
+            assert results == [{"root": str(root_a)}, {"root": str(root_b)}]
+            await release_a()
+            await release_b()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["unsupported", "empty", "error", "never"])
+async def test_missing_roots_value_errors_distinguish_timeout(root_probe, mode):
+    """No capability, empty roots and McpError differ from a first-call timeout."""
+    async with scripted_roots_session(
+        [(mode, None)], advertise_roots=mode != "unsupported",
+    ) as (client, _):
+        result = await call_root_probe(client, root_probe)
+        assert_roots_error(result, timed_out=mode == "never")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["empty", "error"])
+@pytest.mark.parametrize(
+    "operation,explicit_root",
+    [
+        pytest.param("resolve_repo_root", True, id="resolve-explicit-fallback"),
+        pytest.param("resolve_repo_root", False, id="resolve-value-error"),
+        pytest.param("get_repo_root", False, id="get-none"),
+    ],
+)
+async def test_non_timeout_failure_preserves_root_for_later_timeout(
+    root_probe, tmp_path, mode, operation, explicit_root,
+):
+    """Empty/error replies bypass the remembered root but preserve it for a later timeout."""
+    root_a, root_b = tmp_path / "a", tmp_path / "b"
+    root_a.mkdir()
+    root_b.mkdir()
+    explicit = str(root_b) if explicit_root else None
+    replies = [("prompt", root_a), (mode, None), ("never", root_a)]
+    async with scripted_roots_session(replies) as (client, _):
+        assert await call_root_probe(client, root_probe, operation) == {"root": str(root_a)}
+        middle = await call_root_probe(client, root_probe, operation, repo_root=explicit)
+        if operation == "get_repo_root":
+            assert middle == {"root": None}
+        elif explicit_root:
+            assert middle == {"root": str(root_b)}
+        else:
+            assert_roots_error(middle, timed_out=False)
+        assert await call_root_probe(client, root_probe, operation, repo_root=explicit) == {"root": str(root_a)}
 
 
 @pytest.mark.asyncio

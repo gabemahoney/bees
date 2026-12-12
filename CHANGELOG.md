@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Changes:
+
+- Fix intermittent MCP `repo_root` errors after a successful roots reply: later `roots/list` timeouts reuse the same session's latest successful root, ahead of explicit `repo_root`, while keeping the 5-second bound and isolating roots between sessions. Errors now distinguish timeouts without an earlier root from unsupported roots, empty replies and roots request errors (b.t8n, GH#51).
+
 ## 0.9.8 (2026-12-12)
 
 Behaviour changes:

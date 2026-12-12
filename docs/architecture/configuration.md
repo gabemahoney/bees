@@ -288,7 +288,7 @@ Per-hive child_tiers resolution is enforced in ticket operations to ensure ticke
 The `get_types` MCP tool (and `bees get-types` CLI command) reads raw `child_tiers` from all three configuration levels independently, without inheritance resolution. This provides visibility into how child tiers are configured at each level before fallback is applied.
 
 **Parameters**:
-- `repo_root` (MCP only, optional): The repo root to look up, used when the client does not supply one through the roots protocol (see `resolve_repo_root()` in `src/mcp_roots.py`). The CLI takes no arguments and uses the repo root of the current directory.
+- `repo_root` (MCP only, optional): The repo root to look up, used when neither a live MCP root nor the same session's remembered root on timeout is available (see [Repository Root Resolution Strategy](mcp_server.md#repository-root-resolution-strategy)). The CLI takes no arguments and uses the repo root of the current directory.
 
 **Return value**:
 - `global`: The raw `child_tiers` from the top-level config (dict or null)
@@ -321,7 +321,7 @@ The `set_types` MCP tool (and `bees set-types` CLI command) writes or removes th
 - `hive` (CLI `--hive`): Required when `scope="hive"`; normalized before lookup
 - `child_tiers` (CLI `--child-tiers`): The value to write. `{}` is valid (bees-only). Required unless `unset=True`.
 - `unset`: Remove the `child_tiers` key from the target level (idempotent)
-- `repo_root` (MCP only, optional): The repo root to use when the client does not supply one through the roots protocol (see `resolve_repo_root()` in `src/mcp_roots.py`). A client without roots support must pass it for every scope, including `"global"`, because the tool checks the repo root before any write. The CLI has no such flag and uses the repo root of the current directory.
+- `repo_root` (MCP only, optional): The repo root to use when neither a live MCP root nor the same session's remembered root on timeout is available (see [Repository Root Resolution Strategy](mcp_server.md#repository-root-resolution-strategy)). A client without roots support must pass it for every scope, including `"global"`, because the tool checks the repo root before any write. The CLI has no such flag and uses the repo root of the current directory.
 
 **Scope targets**:
 - `global`: Reads/writes the top-level `child_tiers` key in `~/.bees/config.json`
@@ -594,7 +594,7 @@ The `set_status_values` MCP tool (and `bees set-status-values` CLI command) writ
 - `hive` (CLI `--hive`): Required when `scope="hive"`; normalized before lookup
 - `status_values` (CLI `--status-values`): List of allowed status strings to write (e.g., `["open", "worker", "finished"]`). Required unless `unset=True`. Empty list `[]` is treated identically to `unset=True`.
 - `unset`: If True, remove `status_values` from the target level (idempotent)
-- `repo_root` (MCP only, optional): The repo root to use when the client does not supply one through the roots protocol (see `resolve_repo_root()` in `src/mcp_roots.py`). A client without roots support must pass it for every scope, including `"global"`, because the tool checks the repo root before any write. The CLI has no such flag and uses the repo root of the current directory.
+- `repo_root` (MCP only, optional): The repo root to use when neither a live MCP root nor the same session's remembered root on timeout is available (see [Repository Root Resolution Strategy](mcp_server.md#repository-root-resolution-strategy)). A client without roots support must pass it for every scope, including `"global"`, because the tool checks the repo root before any write. The CLI has no such flag and uses the repo root of the current directory.
 
 **Scope targets**:
 - `global`: Reads/writes the top-level `status_values` key in `~/.bees/config.json`
@@ -638,7 +638,7 @@ bees set-status-values --scope=global --unset
 The `get_status_values` MCP tool (and `bees get-status-values` CLI command) reads raw `status_values` from all three configuration levels independently, without inheritance resolution. This provides visibility into how status values are configured at each level before fallback is applied.
 
 **Parameters**:
-- `repo_root` (MCP only, optional): The repo root to look up, used when the client does not supply one through the roots protocol (see `resolve_repo_root()` in `src/mcp_roots.py`). The CLI takes no arguments and uses the repo root of the current directory.
+- `repo_root` (MCP only, optional): The repo root to look up, used when neither a live MCP root nor the same session's remembered root on timeout is available (see [Repository Root Resolution Strategy](mcp_server.md#repository-root-resolution-strategy)). The CLI takes no arguments and uses the repo root of the current directory.
 
 **Return value**:
 - `global`: The raw `status_values` from the top-level config (list of strings or null)
@@ -821,7 +821,7 @@ The `colonize_hive` MCP tool creates and registers new hives with optional per-h
 - `scope`: Scope pattern under which to register the hive (str or None)
 - `description`: Short description of the hive's purpose (str or None). When given, it is stored in the hive's `.hive/identity.json` and its config.json entry, and returned by `colonize_hive` and `list_hives`.
 - `allowed_resolvers`: List of resolver names permitted for this hive (list of strings or None). Each name must exist in the global resolver registry or be one of the built-in names (`"file-path"`, `"github"`, `"bees"`, or `"default"`). Returns `unknown_resolver` error if any name is unregistered.
-- `repo_root` (MCP only, str or None): The repo root to use when the client does not supply one through the roots protocol (see `resolve_repo_root()` in `src/mcp_roots.py`), or when reading the roots fails with an unexpected error. The tool keeps the resolved root only when the hive path lies inside it, because `validate_hive_path()` rejects a hive outside the repo root. It uses the hive path itself as the repo root instead when the hive path lies outside the resolved root, or when neither the roots protocol nor `repo_root` gives a root. So a client without roots support may leave `repo_root` out. Without an MCP context, as in direct Python calls, the tool uses `repo_root` if given, else the hive path (see the `colonize_hive` adapter in `src/mcp_server.py`). The CLI has no such flag and uses the repo root of the current directory.
+- `repo_root` (MCP only, str or None): The repo root to use when neither a live MCP root nor the same session's remembered root on timeout is available (see [Repository Root Resolution Strategy](mcp_server.md#repository-root-resolution-strategy)), or when reading the roots fails with an unexpected error. The tool keeps the resolved root only when the hive path lies inside it, because `validate_hive_path()` rejects a hive outside the repo root. It uses the hive path itself as the repo root instead when the hive path lies outside the resolved root, or when neither the roots protocol nor `repo_root` gives a root. So a client without roots support may leave `repo_root` out. Without an MCP context, as in direct Python calls, the tool uses `repo_root` if given, else the hive path (see the `colonize_hive` adapter in `src/mcp_server.py`). The CLI has no such flag and uses the repo root of the current directory.
 
 ### scope Parameter Semantics
 

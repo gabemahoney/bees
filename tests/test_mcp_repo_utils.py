@@ -67,7 +67,7 @@ async def test_resolve_repo_root_with_bounded_roots(bounded_roots_module, tmp_pa
     explicit = str(tmp_path / "explicit") if explicit_root else None
     resolving = bounded_roots_module.resolve_repo_root(ctx, explicit)
     if not explicit_root:
-        with pytest.raises(ValueError, match="Please provide repo_root parameter"):
+        with pytest.raises(ValueError, match="repo_root"):
             await asyncio.wait_for(resolving, timeout=0.5)
     else:
         result = await asyncio.wait_for(resolving, timeout=0.5)

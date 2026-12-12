@@ -11,7 +11,9 @@ Install MCP support before configuring a server:
 pipx install 'bees-md[serve]'
 ```
 
-For tools that require a project root, Bees uses the client's first MCP root when the client advertises Roots support and replies within five seconds, even if `repo_root` was supplied. On timeout, Bees logs a warning and falls back to explicit `repo_root`; without it, the tool returns the existing error asking for `repo_root` without writing anything. A late roots reply is discarded and the session stays usable (the MCP SDK may log an unknown-request-ID error).
+For tools that require a project root, Bees uses the client's first MCP root when the client advertises Roots support and replies within five seconds, even if `repo_root` was supplied. Each successful, non-empty reply replaces the remembered root for that MCP session. On timeout, Bees logs a warning and uses that session's latest successful root, ahead of explicit `repo_root`. The remembered root ends with the session and is never shared with another session, including on a shared HTTP server.
+
+If a timeout occurs before the session has supplied any root, Bees falls back to explicit `repo_root`; without it, the tool returns an error asking for `repo_root` without writing anything. The error distinguishes this timeout from no advertised Roots support, an empty roots list, or a roots request error. A late reply is discarded and cannot update the remembered root; the session stays usable (the MCP SDK may log an unknown-request-ID error).
 
 Clients without Roots support, including raw HTTP clients initialized with `capabilities: {}`, must pass `repo_root`. Bees uses it directly without requesting roots. See [Repository Root Resolution Strategy](architecture/mcp_server.md#repository-root-resolution-strategy) for fallback details and the `colonize_hive` exception.
 

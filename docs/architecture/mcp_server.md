@@ -53,13 +53,14 @@ Repository root resolution follows an adapter pattern. `mcp_server.py` owns this
 
 **MCP Roots Protocol Support**:
 - The MCP roots protocol is an optional protocol that allows MCP servers to automatically detect which repository the client is working in
-- Root lookup sends `roots/list` only when the client advertises roots support; it does not require support for root-change notifications. The server bounds each request to five seconds (`ROOTS_LIST_TIMEOUT_SECONDS` in `src/mcp_roots.py`), even when `repo_root` is supplied. A timely first root takes precedence over the explicit parameter. On timeout, the server logs a warning and uses explicit `repo_root`, or returns the existing required-parameter error when the tool requires a root. A client initialized with `capabilities: {}` takes that fallback without a server-to-client request.
-- The MCP SDK discards a reply arriving after the timeout; it may log an unknown-request-ID error. The late reply cannot change the resolved root or satisfy a later request, and the session remains usable.
-- **Implementation**: `get_client_repo_root(ctx)` and `resolve_repo_root(ctx, explicit_root)` live in `src/mcp_roots.py`
-  - `get_client_repo_root` reads the roots list from the FastMCP Context and returns the first root as a Path, or None for unsupported roots, an empty list, a timeout or a handled protocol error. `mcp_repo_utils.py` imports this shared lookup.
-  - `resolve_repo_root` tries roots protocol first, falls back to explicit `repo_root` parameter, raises ValueError if neither is available
+- Root lookup sends `roots/list` only when the client advertises roots support; it does not require support for root-change notifications. The server bounds each request to five seconds (`ROOTS_LIST_TIMEOUT_SECONDS` in `src/mcp_roots.py`), even when `repo_root` is supplied. A timely reply's first root takes precedence over the explicit parameter and replaces this session's remembered root. On timeout, the server logs a warning and uses the same session's latest successful root, still ahead of explicit `repo_root`. With no earlier root, it uses `repo_root` or raises the required-root error. A client initialized with `capabilities: {}` takes the explicit-root/error fallback without a server-to-client request.
+- Remembered roots are weak-keyed by the actual SDK `ServerSession` object, so they end with the session and cannot cross into another session on stdio or a shared HTTP server. Stateless HTTP requests have separate session objects and cannot reuse another request's root. Only successful, non-empty replies replace the remembered root; it is consulted only on timeout, not on empty replies or protocol errors. Root-change notifications do not invalidate it.
+- The MCP SDK discards a reply arriving after the timeout; it may log an unknown-request-ID error. The late reply cannot update the remembered root, change the resolved root or satisfy a later request, and the session remains usable.
+- **Implementation**: `get_client_repo_root(ctx)`, `resolve_repo_root(ctx, explicit_root)` and `get_repo_root(ctx)` live in `src/mcp_roots.py`; `mcp_repo_utils.py` re-exports all three.
+  - `get_client_repo_root` returns the first root as a Path, including the session's remembered root on timeout, or None for unsupported roots, an empty list, a timeout without an earlier root or a handled protocol error.
+  - `resolve_repo_root` tries the client root (live or remembered on timeout), then explicit `repo_root`. If neither is available, it raises `ValueError` asking for `repo_root` and distinguishing no advertised roots support, no roots returned, a roots request error, and a timeout with no earlier root in this session.
 - **Client compatibility**:
-  - Roots-enabled clients (Claude Desktop, OpenCode): Do not need `repo_root` when they supply a root within the deadline; otherwise need the explicit fallback
+  - Roots-enabled clients (Claude Desktop, OpenCode): Do not need `repo_root` when they supply a root within the deadline or a later timeout can use the same session's earlier root; otherwise need the explicit fallback
   - Basic MCP clients without roots support: Must provide `repo_root` for tools that require a root
   - Exception: `colonize_hive` also resolves with `resolve_repo_root`, but uses the hive path itself as the repo root when neither the roots protocol nor `repo_root` gives a root or the hive path lies outside the root, so `repo_root` is optional for it even without roots support (see "colonize_hive Parameters" in `configuration.md`)
 
@@ -120,16 +121,16 @@ The `repo_utils` module provides transport-agnostic repository root detection. I
 
 ### mcp_roots Module
 
-The `mcp_roots` module owns the shared bounded `get_client_repo_root` lookup and the primary `resolve_repo_root` and `get_repo_root` wrappers. `mcp_repo_utils.py` keeps its own wrappers and imports the shared lookup.
+The `mcp_roots` module owns the shared bounded `get_client_repo_root` lookup, session root memory, and the `resolve_repo_root` and `get_repo_root` wrappers. `mcp_repo_utils.py` re-exports these helpers, sharing the same deadline, remembered roots and diagnostics.
 
 **Functions**:
-- `get_client_repo_root(ctx: Context) -> Path | None`: Shared bounded roots lookup described in Repository Root Resolution Strategy above. Returns `None` for unsupported roots, an empty list, a timeout or a handled protocol error.
-- `resolve_repo_root(ctx: Context, explicit_root: str | None) -> Path`: Resolves repo root by trying roots protocol first, then falling back to the explicit parameter. Raises `ValueError` if neither is available.
+- `get_client_repo_root(ctx: Context) -> Path | None`: Shared bounded roots lookup described in Repository Root Resolution Strategy above. Returns a live root or the same session's remembered root on timeout; otherwise `None`.
+- `resolve_repo_root(ctx: Context, explicit_root: str | None) -> Path`: Tries the live root or the same session's remembered root on timeout, then the explicit parameter. Raises `ValueError` identifying the lookup failure if neither is available.
 - `get_repo_root(ctx: Context | None) -> Path | None`: Wrapper for context-optional callers. Uses roots protocol when context is provided; falls back to `get_repo_root_from_path(Path.cwd())` when called without context (tests, CLI).
 
 **Module Dependencies**:
-- Used by: `mcp_server.py` (adapter layer), `mcp_repo_utils.py` (shared client-root lookup)
-- Imports: `anyio.fail_after` (request deadline), `fastmcp.Context`, MCP capabilities and exceptions, `repo_utils.get_repo_root_from_path`
+- Used by: `mcp_server.py` (adapter layer), `mcp_repo_utils.py` (helper re-exports)
+- Imports: `anyio.fail_after` (request deadline), `weakref.WeakKeyDictionary` (session root memory), `fastmcp.Context`, MCP session, capabilities and exceptions, `repo_utils.get_repo_root_from_path`
 
 **File Location**: `src/mcp_roots.py`
 
