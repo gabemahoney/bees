@@ -82,7 +82,7 @@ A scope is a path pattern in the config that maps a repository root (or set of r
 
 ### 2.4 Cemetery
 
-A special directory within each hive (`{hive_root}/cemetery/`) where archived tickets are stored. Cemetery contents are excluded from ordinary ticket reads and modifications, iteration, queries, linting and indexing. The location-only exception covers `show-ticket`, `update-ticket`, `delete-ticket`, `append-ticket-body`, `move-bee` and `clone` (MCP `show_ticket`, `update_ticket`, `delete_ticket`, `append_ticket_body`, `move_bee` and `clone_bee`): a matching unresolved input ID gets an `archive_hints` entry naming its hive and file path, without returning archived contents or changing the files. Open the reported files directly; see §16.3 for search scopes.
+A special directory within each hive (`{hive_root}/cemetery/`) where archived tickets are stored. Cemetery contents are excluded from ordinary ticket reads and modifications, iteration, queries, linting and indexing. The location-only exception covers `show-ticket`, `update-ticket`, `delete-ticket`, `append-ticket-body`, `edit-ticket-body`, `move-bee` and `clone` (MCP `show_ticket`, `update_ticket`, `delete_ticket`, `append_ticket_body`, `edit_ticket_body`, `move_bee` and `clone_bee`): a matching unresolved input ID gets an `archive_hints` entry naming its hive and file path, without returning archived contents or changing the files. Open the reported files directly; see §16.3 for search scopes.
 
 ---
 
@@ -1133,9 +1133,9 @@ Per-hive configuration in `undertaker_schedule`, inside the hive's entry under `
 
 ### 16.3 Archived Ticket Exclusion
 
-Cemetery contents are excluded from ordinary ticket reads and modifications, queries, linting, indexing and live path resolution via positive-match traversal (the live filesystem scanner only enters directories matching ticket ID patterns). The location-only exception covers the six CLI commands and MCP tools in §2.4. They can add optional top-level `archive_hints` for initially unresolved explicit target IDs, with the fields and ordering in §8.2. Archived bees and children match by original ticket ID, Long-Form ID (tier prefix plus a dot and its 32-character GUID), or bare GUID, including files whose archive rename was skipped. Each hint lists every matching registered hive name and absolute file path, including multiple matches within or across hives. No matches means no key. Live or reused-live IDs take precedence, including live children rejected by move/clone and targets whose later operation fails; relationship IDs get no hints. No archived frontmatter or body is returned and no archive file is changed; open the reported files directly.
+Cemetery contents are excluded from ordinary ticket reads and modifications, queries, linting, indexing and live path resolution via positive-match traversal (the live filesystem scanner only enters directories matching ticket ID patterns). The location-only exception covers the seven CLI commands and MCP tools in §2.4. They can add optional top-level `archive_hints` for initially unresolved explicit target IDs, with the fields and ordering in §8.2. Archived bees and children match by original ticket ID, Long-Form ID (tier prefix plus a dot and its 32-character GUID), or bare GUID, including files whose archive rename was skipped. Each hint lists every matching registered hive name and absolute file path, including multiple matches within or across hives. No matches means no key. Live or reused-live IDs take precedence, including live children rejected by move/clone and targets whose later operation fails; relationship IDs get no hints. No archived frontmatter or body is returned and no archive file is changed; open the reported files directly.
 
-Search is command-specific. `show-ticket` uses its live-lookup collection: the caller's matching scopes, or all scopes for a queen. Named-hive update/delete/append search only that hive. Without a hive name, those writes and destination-free clone use their current configuration view; a write queen in its original view also searches applicable accessible foreign hives from its by-ID lookup, skipping missing or unreadable foreign hives. An active owning-scope view stays narrowed to its merged inherited hives. Move and clone with a destination search the core's full configuration view (the destination's view for a write queen), including visible sibling and inherited hives, without expanding to all queen scopes. Archives outside the selected hives get no hint. Request-wide failures get no hints; clone's no-visible-hives `bee_not_found` also gets none. Existing validation and source/destination error precedence stays unchanged.
+Search is command-specific. `show-ticket` uses its live-lookup collection: the caller's matching scopes, or all scopes for a queen. Named-hive update/delete/append/edit search only that hive. Without a hive name, those writes and destination-free clone use their current configuration view; a write queen in its original view also searches applicable accessible foreign hives from its by-ID lookup, skipping missing or unreadable foreign hives. An active owning-scope view stays narrowed to its merged inherited hives. Move and clone with a destination search the core's full configuration view (the destination's view for a write queen), including visible sibling and inherited hives, without expanding to all queen scopes. Archives outside the selected hives get no hint. Request-wide failures get no hints; clone's no-visible-hives `bee_not_found` also gets none. Existing validation and source/destination error precedence stays unchanged.
 
 ---
 
@@ -1462,7 +1462,7 @@ The MCP server needs to know which repository the caller is working in, so it ca
 | `create_ticket` | `create-ticket` | |
 | `update_ticket` | `update-ticket` | A sentinel distinguishes omitted fields from explicit null; null `body` returns `invalid_argument` without writes, while omitted `body` stays unchanged. Use `body=""` to clear in single mode; optional `archive_hints` preserves single/batch outcomes (§8.3) |
 | `append_ticket_body` | `append-ticket-body` | Appends to a live ticket's body; missing targets keep `ticket_not_found`, with optional `archive_hints` (Appendix E) |
-| `edit_ticket_body` | `edit-ticket-body` | Exact find-and-replace within a live ticket body; optional replace-all and optimistic concurrent-change check (Appendix E) |
+| `edit_ticket_body` | `edit-ticket-body` | Exact find-and-replace within a live ticket body; optional replace-all and optimistic concurrent-change check; archived targets keep `ticket_not_found` with optional `archive_hints` (Appendix E) |
 | `delete_ticket` | `delete-ticket` | Accepts single ID or list; optional `archive_hints` preserves their distinct outcomes (§8.4) |
 | `show_ticket` | `show-ticket` | Optional `match` replaces `body` with regex `matches`; returns `{tickets, not_found, errors}` with optional `archive_hints` for matching archived input IDs (§8.2) |
 | `get_types` | `get-types` | |
@@ -1792,7 +1792,7 @@ Args:
 Replace exact text inside a live ticket's body. This is the intended way to insert, replace or delete text inside a section: include a unique heading and existing line in `old`, then the same context with the desired change in `new`.
 
 Parameters:
-- `ticket_id`: Required existing live ticket ID (one ticket per call).
+- `ticket_id`: Required target ticket ID (one ticket per call); archived IDs return location hints.
 - `old`: Required nonempty exact text to find, at most 10000 Unicode codepoints.
 - `new`: Required literal replacement text, at most 10000 Unicode codepoints. Empty explicitly deletes the match.
 - `replace_all`: Optional boolean, default false. Replace all non-overlapping matches; otherwise require exactly one.
@@ -1801,7 +1801,7 @@ Parameters:
 
 Text is case-sensitive and literal, including whitespace and backslashes: no regex, trimming or escape expansion. Pass actual newlines for multiline matches. The existing/resulting body's total length is uncapped. Identical `old` and `new` is a success no-op that leaves bytes and mtime unchanged. A rewrite retains supported frontmatter fields and drops unknown and deny-listed keys (§3.2).
 
-Missing or ambiguous matches (unless `replace_all=true`), and empty `old`, return `status: error`, `error_type: invalid_argument` without writing. The core also validates argument types and the per-argument size cap; the MCP input schema advertises `maxLength: 10000` on both strings. Other errors are `ticket_not_found`, `hive_not_found`, `read_error`, `write_error` and `concurrent_modification`. Archived tickets remain missing; this operation does not search archives.
+Missing or ambiguous matches (unless `replace_all=true`), and empty `old`, return `status: error`, `error_type: invalid_argument` without writing. The core also validates argument types and the per-argument size cap; the MCP input schema advertises `maxLength: 10000` on both strings. Other errors are `ticket_not_found`, `hive_not_found`, `read_error`, `write_error` and `concurrent_modification`. Archived targets keep `ticket_not_found` and its message, with optional top-level `archive_hints` following §8.3 (fields, ordering, ID forms, hive scope and exclusions). No match means no key. Archives remain read-only; no archived contents are returned and no archive file is changed. Open the reported files directly.
 
 Success returns `status: success`, `updated: [ticket_id]`, `replacements: <match count>`, `not_found: []` and `failed: []`. Failure leaves the target unchanged by this operation. Before rename, compare the current file bytes to those captured before the read; a detected change or deletion returns `concurrent_modification` without overwriting it. The check is best-effort, because the ticket writer has no atomic compare-and-swap or shared writer lock; another writer can race between comparison and rename. Keep one writer per ticket for stronger coordination.
 
@@ -2152,10 +2152,12 @@ usage: bees edit-ticket-body [-h] (--ticket-id ID | --ids ID)
                              (--new NEW | --new-file PATH)
                              [--replace-all] [--hive HIVE]
 
-Replace exact text inside a live ticket body.
+Replace exact text inside a live ticket body. Archived targets keep ticket_not_found
+with an archive_hints entry naming their hive and file path; open the files
+directly. Archives remain read-only.
 
 options:
-  --ticket-id ID  Existing live ticket ID
+  --ticket-id ID  Target ticket ID; archived IDs return location hints
   --ids ID        Alias for --ticket-id; accepts exactly one ticket ID
   --old OLD      Exact nonempty text to find; at most 10000 characters
   --old-file PATH Read text to find from a UTF-8 file, or '-' for stdin

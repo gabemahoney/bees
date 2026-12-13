@@ -44,6 +44,7 @@ write_case = archive_helpers.write_case
     pytest.param("update_ticket", ["b.abc", "b.xyz"], {"priority": 7}, id="update_batch"),
     pytest.param("delete_ticket", ["b.abc"], {}, id="delete_batch"),
     pytest.param("append_ticket_body", "b.abc", {"chunk": " More"}, id="append"),
+    pytest.param("edit_ticket_body", "b.abc", {"old": "Live", "new": "Edited"}, id="edit"),
 ])
 def test_unregistered_hive_prevents_archive_io(write_case, write_both, archive_io, operation, targets, kwargs):
     _, hive, _, _ = write_case
@@ -88,6 +89,7 @@ def test_schema_gate_precedes_archive_io(write_case, write_call, archive_io, mon
     pytest.param("update_ticket", "b.abc", {"priority": 7}, id="update"),
     pytest.param("delete_ticket", ["b.abc"], {}, id="delete"),
     pytest.param("append_ticket_body", "b.abc", {"chunk": " More"}, id="append"),
+    pytest.param("edit_ticket_body", "b.abc", {"old": "Live", "new": "Edited"}, id="edit"),
 ])
 def test_broken_global_config_precedes_archive_io(
     write_case, write_both, archive_io, mock_global_bees_dir, operation, targets, kwargs,
@@ -157,12 +159,16 @@ def test_one_worker_batch_only_initially_absent_explicit_targets(
         assert result["failed"] == []
 
 
-def test_append_lookup_is_one_awaited_worker_call(write_case, write_both, archive_io):
+@pytest.mark.parametrize("operation,kwargs", [
+    pytest.param("append_ticket_body", {"chunk": " More"}, id="append"),
+    pytest.param("edit_ticket_body", {"old": "Live", "new": "Edited"}, id="edit"),
+])
+def test_body_write_lookup_is_one_awaited_worker_call(write_case, write_both, archive_io, operation, kwargs):
     root, hive, name, specimens = write_case
     _, guid, path = specimens[1]
     main_thread = threading.get_ident()
     with patch.object(mcp_ticket_ops.asyncio, "to_thread", wraps=asyncio.to_thread) as threaded:
-        result = write_both("append_ticket_body", guid, [hive], chunk=" More", exit_code=1)
+        result = write_both(operation, guid, [hive], exit_code=1, **kwargs)
     assert threaded.call_count == archive_io.lookup.call_count == archive_io.walk.call_count == 2
     assert_hint(result["archive_hints"][0], guid, [(name, path)])
     assert all(obs.thread != main_thread and obs.root == root and obs.targets == [guid]
@@ -173,6 +179,7 @@ def test_append_lookup_is_one_awaited_worker_call(write_case, write_both, archiv
     pytest.param("update_ticket", {"priority": 7}, id="update"),
     pytest.param("delete_ticket", {}, id="delete"),
     pytest.param("append_ticket_body", {"chunk": " More"}, id="append"),
+    pytest.param("edit_ticket_body", {"old": "Live", "new": "Edited"}, id="edit"),
 ])
 @pytest.mark.parametrize("named", [False, True], ids=["visible_hives", "named_only"])
 def test_scope_boundaries_and_ordered_multiple_matches(
@@ -203,6 +210,7 @@ def test_scope_boundaries_and_ordered_multiple_matches(
     pytest.param("update_ticket", {"priority": 7}, id="update"),
     pytest.param("delete_ticket", {}, id="delete"),
     pytest.param("append_ticket_body", {"chunk": " More"}, id="append"),
+    pytest.param("edit_ticket_body", {"old": "Live", "new": "Edited"}, id="edit"),
 ])
 @pytest.mark.parametrize("named", [False, True], ids=["outside_caller_scope", "outside_named_hive"])
 def test_archive_only_outside_search_view_keeps_baseline_answer(
@@ -222,7 +230,8 @@ def test_archive_only_outside_search_view_keeps_baseline_answer(
     if operation == "delete_ticket":
         assert result == {"status": "success", "deleted": [], "not_found": ["b.abc"], "failed": []}
     else:
-        message = "Ticket does not exist: b.abc" if named else "Ticket not found in any configured hive: b.abc"
+        message = ("Ticket does not exist: b.abc" if named and operation != "edit_ticket_body"
+                   else "Ticket not found in any configured hive: b.abc")
         assert result == {"status": "error", "error_type": "ticket_not_found", "message": message}
     assert str(foreign) not in json.dumps(result)
 
@@ -247,6 +256,7 @@ def queen_case(hive_env, mock_global_bees_dir):
     pytest.param("update_ticket", {"priority": 7}, id="update"),
     pytest.param("delete_ticket", {}, id="delete"),
     pytest.param("append_ticket_body", {"chunk": " More"}, id="append"),
+    pytest.param("edit_ticket_body", {"old": "Live", "new": "Edited"}, id="edit"),
 ])
 @pytest.mark.parametrize("local", [False, True], ids=["no_local_hives", "own_and_foreign"])
 def test_queen_all_archived_search_skips_unavailable_foreign_hives(
@@ -295,6 +305,7 @@ def test_queen_all_archived_search_skips_unavailable_foreign_hives(
     pytest.param("update_ticket", {"priority": 7}, id="update"),
     pytest.param("delete_ticket", {}, id="delete"),
     pytest.param("append_ticket_body", {"chunk": " More"}, id="append"),
+    pytest.param("edit_ticket_body", {"old": "Live", "new": "Edited"}, id="edit"),
 ])
 def test_named_queen_stays_in_one_hive(queen_case, write_both, operation, kwargs):
     env = queen_case
@@ -305,8 +316,12 @@ def test_named_queen_stays_in_one_hive(queen_case, write_both, operation, kwargs
 
 @pytest.mark.parametrize("wildcard", [False, True], ids=["literal_owner", "wildcard_owner"])
 @pytest.mark.parametrize("named", [False, True], ids=["merged_owner_view", "named_inherited_hive"])
+@pytest.mark.parametrize("operation,kwargs", [
+    pytest.param("update_ticket", {"priority": 7}, id="update"),
+    pytest.param("edit_ticket_body", {"old": "Live", "new": "Edited"}, id="edit"),
+])
 def test_active_owner_uses_inherited_view_and_carries_context_to_worker(
-    queen_case, write_both, archive_io, wildcard, named,
+    queen_case, write_both, archive_io, wildcard, named, operation, kwargs,
 ):
     env = queen_case
     config = load_global_config()
@@ -321,8 +336,8 @@ def test_active_owner_uses_inherited_view_and_carries_context_to_worker(
     save_global_config(config)
     with owning_scope_context(owner, frozenset({ancestor, owner})):
         assert set(load_bees_config().hives) == {"inherited", "owned"}
-        result = write_both("update_ticket", "b.abc", env.hives, hive="inherited" if named else None,
-                            priority=7, exit_code=1, root=env.root)
+        result = write_both(operation, "b.abc", env.hives, hive="inherited" if named else None,
+                            exit_code=1, root=env.root, **kwargs)
     matches = [("inherited", env.paths[1])]
     if not named:
         matches.append(("owned", env.paths[2]))
@@ -371,6 +386,7 @@ def test_real_queen_batch_retains_live_effects_and_ordered_archive_hints(
     pytest.param("update_ticket", {"priority": 7}, id="update"),
     pytest.param("delete_ticket", {}, id="delete"),
     pytest.param("append_ticket_body", {"chunk": " More"}, id="append"),
+    pytest.param("edit_ticket_body", {"old": "Live", "new": "Edited"}, id="edit"),
 ])
 def test_all_live_queen_adds_no_foreign_archive_probes(
     queen_case, write_both, archive_io, monkeypatch, operation, kwargs,
@@ -397,6 +413,7 @@ def test_all_live_queen_adds_no_foreign_archive_probes(
     pytest.param("update_ticket", ["b.aaa", "b.abc"], {"priority": 7}, id="update"),
     pytest.param("delete_ticket", ["b.aaa", "b.abc"], {}, id="delete"),
     pytest.param("append_ticket_body", "b.abc", {"chunk": " More"}, id="append"),
+    pytest.param("edit_ticket_body", "b.abc", {"old": "Live", "new": "Edited"}, id="edit"),
 ])
 def test_readonly_queen_preflight_never_selects_archives(
     queen_case, write_both, archive_io, mock_global_bees_dir, operation, targets, kwargs,

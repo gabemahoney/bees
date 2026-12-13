@@ -35,7 +35,7 @@ hive_root/
 - `child_tiers`: (optional) Per-hive tier configuration override
 - `status_values`: (optional) Per-hive status values override — can be a list (override active), `null` (explicit override — use no labels), or absent (inherit from scope/global)
 
-**`/cemetery`**: Archive directory for retired tickets managed by the undertaker. Archived tickets keep their directory layout under `{tier}.{guid}` names (see [Location and File Naming](#location-and-file-naming)). Excluded from ordinary ticket reads and modifications, queries, linting, indexing and live path resolution; `show-ticket`, `update-ticket`, `delete-ticket`, `append-ticket-body`, `move-bee` and `clone` can report an unresolved archived ID's hive and file path as a hint. Not auto-created during colonization.
+**`/cemetery`**: Archive directory for retired tickets managed by the undertaker. Archived tickets keep their directory layout under `{tier}.{guid}` names (see [Location and File Naming](#location-and-file-naming)). Excluded from ordinary ticket reads and modifications, queries, linting, indexing and live path resolution; `show-ticket`, `update-ticket`, `delete-ticket`, `append-ticket-body`, `edit-ticket-body`, `move-bee` and `clone` can report an unresolved archived ID's hive and file path as a hint. Not auto-created during colonization.
 
 **`evicted/`**: Reserved directory for completed/archived tickets (not auto-created during colonization)
 
@@ -67,7 +67,7 @@ The marker stores the normalized and display names, creation timestamp and versi
 
 ### Purpose
 
-The cemetery is an archive for tickets that have been retired by the undertaker. When a ticket reaches the end of its lifecycle, it is moved to the cemetery rather than deleted, preserving a historical record outside ordinary ticket operations. The six commands listed above and their MCP tools can locate an unresolved archived ID's file through `archive_hints`, without returning its contents or changing it.
+The cemetery is an archive for tickets that have been retired by the undertaker. When a ticket reaches the end of its lifecycle, it is moved to the cemetery rather than deleted, preserving a historical record outside ordinary ticket operations. The seven commands listed above and their MCP tools can locate an unresolved archived ID's file through `archive_hints`, without returning its contents or changing it.
 
 ### Location and File Naming
 
@@ -86,7 +86,7 @@ Bee generation checks live candidate directories across the currently loaded hiv
 
 The cemetery is excluded from ordinary ticket reads and modifications, queries, linting, indexing and live path resolution. Strict traversal excludes it without a blocklist, as a natural consequence of the positive-match approach described in the Directory Traversal section below. The linter's deep traversal, which also enters non-ticket directories, skips `cemetery/` by name.
 
-The location-only exception covers `show-ticket`, `update-ticket`, `delete-ticket`, `append-ticket-body`, `move-bee` and `clone` (MCP `show_ticket`, `update_ticket`, `delete_ticket`, `append_ticket_body`, `move_bee` and `clone_bee`). Initially unresolved explicit archived targets can receive `archive_hints`, without returning contents or changing files; callers open the reported files directly. See [PRD §8.2](../PRD.md#82-show-ticket) for the schema, ordering and ID forms, and [§16.3](../PRD.md#163-archived-ticket-exclusion) for scope and eligibility.
+The location-only exception covers `show-ticket`, `update-ticket`, `delete-ticket`, `append-ticket-body`, `edit-ticket-body`, `move-bee` and `clone` (MCP `show_ticket`, `update_ticket`, `delete_ticket`, `append_ticket_body`, `edit_ticket_body`, `move_bee` and `clone_bee`). Initially unresolved explicit archived targets can receive `archive_hints`, without returning contents or changing files; callers open the reported files directly. See [PRD §8.2](../PRD.md#82-show-ticket) for the schema, ordering and ID forms, and [§16.3](../PRD.md#163-archived-ticket-exclusion) for scope and eligibility.
 
 Archive lookup receives only the command's searched hives; archives outside that collection supply no hints. The public boundary is defined in [PRD §16.3](../PRD.md#163-archived-ticket-exclusion), and selection is described in [MCP ticket operations](mcp_server.md#mcp_ticket_ops-module).
 

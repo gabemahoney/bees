@@ -615,9 +615,11 @@ async def edit_ticket_body(
     Supported frontmatter fields are retained; rewrites drop unknown keys.
     As with priority validation, the core checks uncoerced inputs so invalid
     values return an invalid_argument result over both CLI and MCP.
+    Archived targets keep ticket_not_found with an archive_hints entry naming
+    their hive and file path; open the files directly. Archives remain read-only.
 
     Args:
-        ticket_id: Existing live ticket ID.
+        ticket_id: Target ticket ID; archived IDs return location hints.
         old: Nonempty exact text to find, at most 10000 characters.
         new: Literal replacement, at most 10000 characters; empty deletes.
         replace_all: Replace all non-overlapping occurrences; default requires one.
@@ -627,7 +629,7 @@ async def edit_ticket_body(
     if err := _guard_queen_write(resolved_root):
         return err
     with repo_root_context(resolved_root):
-        return await _edit_ticket_body(ticket_id, old, new, replace_all, hive_name=hive)
+        return await _edit_ticket_body(ticket_id, old, new, replace_all, hive_name=hive, resolved_root=resolved_root)
 
 
 @mcp.tool()

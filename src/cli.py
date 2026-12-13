@@ -460,7 +460,8 @@ def handle_edit_ticket_body(args):
                 return
             setattr(args, name, text)
     _output_result(_run_in_repo(
-        _edit_ticket_body(args.ticket_id, args.old, args.new, args.replace_all, hive_name=args.hive),
+        _edit_ticket_body(args.ticket_id, args.old, args.new, args.replace_all,
+                          hive_name=args.hive, resolved_root=root),
         root=root,
     ))
 
@@ -1190,10 +1191,12 @@ def build_parser():
         help="Replace exact text inside a ticket body",
         description="Replace literal text inside a ticket body without rewriting it yourself. "
                     "Missing or ambiguous old text returns invalid_argument without writing. "
-                    "Concurrent changes detected before rename return concurrent_modification; reread and retry.",
+                    "Concurrent changes detected before rename return concurrent_modification; reread and retry. "
+                    "Archived targets keep ticket_not_found with an archive_hints entry naming "
+                    "their hive and file path; open the files directly. Archives remain read-only.",
     )
     p_edit_id = p_edit_body.add_mutually_exclusive_group(required=True)
-    p_edit_id.add_argument("--ticket-id", metavar="ID", help="Existing live ticket ID")
+    p_edit_id.add_argument("--ticket-id", metavar="ID", help="Target ticket ID; archived IDs return location hints")
     p_edit_id.add_argument("--ids", dest="ticket_id", metavar="ID",
                           help="Alias for --ticket-id; accepts exactly one ticket ID.")
     p_edit_old = p_edit_body.add_mutually_exclusive_group(required=True)

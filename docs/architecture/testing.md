@@ -163,7 +163,7 @@ Archive lookup coverage uses real temporary files and is split by responsibility
 - `test_id_utils.py`: archive-ID classification, separate from strict live IDs.
 - `test_paths.py` / `test_archive_paths.py`: walker, rename-layout and enumeration-error boundaries.
 - `test_cache.py` / `test_archive_hints.py`: uncached isolation, shared matching, resolved ownership, freshness and per-hive failure isolation.
-- `test_show_ticket_archive_hints.py`, `test_update_ticket_archive_hints.py`, `test_delete_ticket_archive_hints.py`, `test_append_ticket_archive_hints.py`, `test_move_bee_archive_hints.py` and `test_clone_bee_archive_hints.py`: CLI/MCP command contracts, including archived-only list shapes.
+- `test_show_ticket_archive_hints.py`, `test_update_ticket_archive_hints.py`, `test_delete_ticket_archive_hints.py`, `test_append_ticket_archive_hints.py`, `test_edit_ticket_archive_hints.py`, `test_move_bee_archive_hints.py` and `test_clone_bee_archive_hints.py`: CLI/MCP command contracts, including archived-only list shapes.
 - `test_write_archive_hints_scopes.py`: selection, queen routing, request gates, worker budgets, malformed-registration continuation and general selection fallback. The clone suite also protects its independent catch.
 
 Shared invariants are initial-live precedence, one awaited lookup batch per core invocation and at most one walk per selected cemetery, no archive I/O for all-live calls, unchanged cemetery locations/bytes/nanosecond mtimes, and no archived contents or internal-field leakage. Mutating parity cases restore live state and check effects separately for each transport. See [Archive Lookup Test Builders](../../tests/TESTING.md#archive-lookup-test-builders) for fixture APIs. The Undertaker end-to-end check stays in Docker CI.

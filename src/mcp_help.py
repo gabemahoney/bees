@@ -246,9 +246,11 @@ def _help() -> dict[str, Any]:
         {
             "name": "edit_ticket_body",
             "description": "Replace exact text within a body section; missing/ambiguous matches return "
-                           "invalid_argument without writes. Detected changes return concurrent_modification.",
+                           "invalid_argument without writes. Detected changes return concurrent_modification. "
+                           "Archived targets keep ticket_not_found with archive_hints; archives remain read-only.",
             "parameters": [
-                {"name": "ticket_id", "type": "str", "required": True, "description": "Existing live ticket ID"},
+                {"name": "ticket_id", "type": "str", "required": True,
+                 "description": "Target ticket ID; archived IDs return location hints"},
                 {"name": "old", "type": "str", "required": True,
                  "description": "Nonempty literal text to find; at most 10000 characters"},
                 {"name": "new", "type": "str", "required": True,
@@ -475,8 +477,8 @@ HIVES
 - Naming: Display name normalized (lowercase, spaces→underscores, special chars removed)
 - Config keys and ticket ID prefixes use normalized names
 - Discovery: Primary lookup in config.json, fallback scan_for_hive() for .hive markers
-- Archived IDs: show_ticket, update_ticket, delete_ticket, append_ticket_body, move_bee and clone_bee can return
-  archive_hints with hive/file locations; open the files directly to read them.
+- Archived IDs: show_ticket, update_ticket, delete_ticket, append_ticket_body, edit_ticket_body, move_bee and clone_bee
+  can return archive_hints with hive/file locations; open the files directly to read them.
 
 QUEEN REPOS
 - Registered manually in ~/.bees/config.json under queen_repos; list_hives, show_ticket and queries read all scopes.

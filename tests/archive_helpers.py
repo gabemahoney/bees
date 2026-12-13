@@ -114,7 +114,7 @@ def write_call(cli_runner, mock_mcp_context):
                 argv = ["clone" if operation == "clone_bee" else operation.replace("_", "-")]
                 if operation == "clone_bee":
                     argv += ["--bee-id", targets]
-                elif operation == "append_ticket_body":
+                elif operation in {"append_ticket_body", "edit_ticket_body"}:
                     argv += ["--ticket-id", targets]
                 else:
                     argv += ["--ids", *([targets] if isinstance(targets, str) else targets)]
@@ -132,7 +132,8 @@ def write_call(cli_runner, mock_mcp_context):
                 assert code == exit_code, result
             else:
                 key = {
-                    "append_ticket_body": "ticket_id", "move_bee": "bee_ids", "clone_bee": "bee_id",
+                    "append_ticket_body": "ticket_id", "edit_ticket_body": "ticket_id",
+                    "move_bee": "bee_ids", "clone_bee": "bee_id",
                 }.get(operation, "ticket_ids")
                 if root is not None:
                     kwargs.update(ctx=mock_mcp_context(root), repo_root=str(root))

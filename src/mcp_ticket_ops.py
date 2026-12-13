@@ -1375,6 +1375,7 @@ async def _edit_ticket_body(
     new: str,
     replace_all: bool = False,
     hive_name: str | None = None,
+    resolved_root: Path | None = None,
 ) -> dict[str, Any]:
     """Replace exact, non-overlapping body matches with an optimistic write guard.
 
@@ -1382,6 +1383,8 @@ async def _edit_ticket_body(
     existing and resulting bodies may be longer. Missing/ambiguous matches and
     invalid inputs leave the file untouched. Other fields use normal serialization.
     Blocking work runs in one worker through to_thread, inheriting request context.
+    Initial target misses may add location-only archive_hints; caller root and
+    hive_name restrict the shared lookup. Archived tickets remain read-only.
     """
     for name, value in (("old", old), ("new", new)):
         if not isinstance(value, str) or len(value) > BODY_MAX_LENGTH:
@@ -1391,10 +1394,12 @@ async def _edit_ticket_body(
         return {"status": "error", "error_type": "invalid_argument",
                 "message": "old must be nonempty and replace_all must be a boolean"}
 
-    return await asyncio.to_thread(_edit_ticket_body_sync, ticket_id, old, new, replace_all, hive_name)
+    return await asyncio.to_thread(_edit_ticket_body_sync, ticket_id, old, new, replace_all, hive_name, resolved_root)
 
 
-def _resolve_body_edit_hive(ticket_id: str, hive_name: str | None) -> str | dict[str, Any]:
+def _resolve_body_edit_hive(
+    ticket_id: str, hive_name: str | None, resolved_root: Path | None,
+) -> str | dict[str, Any]:
     """Resolve a live edit target in the worker's inherited owning-scope view."""
     if hive_name:
         hive_name = normalize_hive_name(hive_name)
@@ -1409,16 +1414,22 @@ def _resolve_body_edit_hive(ticket_id: str, hive_name: str | None) -> str | dict
         resolved_hive = _find_live_write_hive(ticket_id)
         found = bool(resolved_hive)
     if not found:
-        return {"status": "error", "error_type": "ticket_not_found",
-                "message": f"Ticket not found in any configured hive: {ticket_id}"}
+        result = {"status": "error", "error_type": "ticket_not_found",
+                  "message": f"Ticket not found in any configured hive: {ticket_id}"}
+        if classify_archive_id(ticket_id) != "other":
+            hints = _lookup_write_archive_hints([ticket_id], hive_name, resolved_root)
+            if hints:
+                result["archive_hints"] = hints
+        return result
     return resolved_hive
 
 
 def _edit_ticket_body_sync(
     ticket_id: str, old: str, new: str, replace_all: bool, hive_name: str | None,
+    resolved_root: Path | None,
 ) -> dict[str, Any]:
     """Keep live lookup, snapshot, read, replacement and guarded write in one worker."""
-    resolved_hive = _resolve_body_edit_hive(ticket_id, hive_name)
+    resolved_hive = _resolve_body_edit_hive(ticket_id, hive_name, resolved_root)
     if isinstance(resolved_hive, dict):
         return resolved_hive
     ticket_type = ticket_type_from_prefix(ticket_id)
