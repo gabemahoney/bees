@@ -29,7 +29,7 @@ async def shown(client, hive, ticket_id):
 
 @pytest.mark.parametrize("up_name", ["up_deps", "up_dependencies"])
 @pytest.mark.parametrize("down_name", ["down_deps", "down_dependencies"])
-@pytest.mark.parametrize("clear", [[], None], ids=["empty", "null"])
+@pytest.mark.parametrize("clear", [[], None, "null"], ids=["empty", "null", "null-text"])
 async def test_create_update_and_clear(dependency_hive, up_name, down_name, clear):
     """Either spelling, including mixed spellings, stores and syncs the same fields."""
     hive = dependency_hive
@@ -58,6 +58,7 @@ async def test_create_update_and_clear(dependency_hive, up_name, down_name, clea
         assert (await shown(client, hive, "b.new"))["down_dependencies"] == [target]
 
         result = await call(client, hive, "update_ticket", ticket_ids=target, **{up_name: clear, down_name: clear})
+        assert not result.is_error, result.content
         assert result.data["status"] == "success"
         assert (await shown(client, hive, target))["up_dependencies"] == []
         assert (await shown(client, hive, target))["down_dependencies"] == []
@@ -68,7 +69,7 @@ async def test_create_update_and_clear(dependency_hive, up_name, down_name, clea
 @pytest.mark.parametrize("mode", ["create", "update", "batch"])
 @pytest.mark.parametrize("direction", ["up", "down"])
 @pytest.mark.parametrize("short,long", [([], []), (None, None), (["b.one"], ["b.one"]),
-                                        (["b.one"], []), (None, [])])
+                                        (["b.one"], []), (None, []), ("null", "null")])
 async def test_both_forms_refused_without_writes(dependency_hive, mode, direction, short, long):
     """Presence of both forms is an error even for equal, empty or null values."""
     hive = dependency_hive
@@ -93,12 +94,13 @@ async def test_both_forms_refused_without_writes(dependency_hive, mode, directio
 
 @pytest.mark.parametrize("up_name", ["up_deps", "up_dependencies"])
 @pytest.mark.parametrize("down_name", ["down_deps", "down_dependencies"])
-@pytest.mark.parametrize("value", [[], None], ids=["empty", "null"])
+@pytest.mark.parametrize("value", [[], None, "null"], ids=["empty", "null", "null-text"])
 async def test_create_without_dependencies(dependency_hive, up_name, down_name, value):
-    """Both dependency directions accept real null/[] with every spelling combination."""
+    """Both directions accept null, exact null text and [] with every spelling combination."""
     async with Client(mcp) as client:
         result = await call(client, dependency_hive, "create_ticket", ticket_type="bee", title="No deps",
                             hive="backend", **{up_name: value, down_name: value})
+        assert not result.is_error, result.content
         assert result.data["status"] == "success"
         ticket = await shown(client, dependency_hive, result.data["ticket_id"])
     assert ticket["up_dependencies"] == ticket["down_dependencies"] == []
@@ -106,7 +108,9 @@ async def test_create_without_dependencies(dependency_hive, up_name, down_name, 
 
 @pytest.mark.parametrize("field", ["up_deps", "down_deps", "up_dependencies", "down_dependencies"])
 @pytest.mark.parametrize("tool", ["create_ticket", "update_ticket"])
-@pytest.mark.parametrize("value", ['["b.one"]', [1]], ids=["stringified-list", "non-string-item"])
+@pytest.mark.parametrize("value", ['["b.x"]', "[]", "Null", " null", '"null"', [1]],
+                         ids=["stringified-list", "stringified-empty", "capitalized-null", "padded-null",
+                              "quoted-null", "non-string-item"])
 async def test_invalid_dependency_input_without_writes(dependency_hive, field, tool, value):
     hive = dependency_hive
     arguments = ({"ticket_type": "bee", "title": "Invalid", "hive": "backend"}
@@ -119,12 +123,14 @@ async def test_invalid_dependency_input_without_writes(dependency_hive, field, t
 
 
 @pytest.mark.parametrize("field", ["up_deps", "down_deps", "up_dependencies", "down_dependencies"])
-async def test_batch_dependency_fields_still_refused(dependency_hive, field):
+@pytest.mark.parametrize("value", [["b.one"], "null"], ids=["list", "null-text"])
+async def test_batch_dependency_fields_still_refused(dependency_hive, field, value):
     hive = dependency_hive
     before = tree_snapshot(hive)
     async with Client(mcp) as client:
         result = await call(client, hive, "update_ticket", ticket_ids=["b.tgt", "b.two"],
-                            status="changed", **{field: ["b.one"]})
+                            status="changed", **{field: value})
+    assert not result.is_error, result.content
     assert result.data["error_type"] == "invalid_field"
     assert tree_snapshot(hive) == before
 

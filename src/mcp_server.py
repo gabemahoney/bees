@@ -16,7 +16,7 @@ from typing import Annotated, Any, Literal
 
 from fastmcp import Context, FastMCP
 from fastmcp.tools import FunctionTool
-from pydantic import Field, WithJsonSchema
+from pydantic import BeforeValidator, Field, WithJsonSchema
 from pydantic.json_schema import PydanticJsonSchemaWarning
 
 from .config import (  # noqa: F401 - re-exported for test mocking
@@ -130,13 +130,17 @@ def _tool_from_function(fn) -> FunctionTool:
         return FunctionTool.from_function(fn)
 
 
-def _null_text_to_none(priority: Any) -> Any:
+def _null_text_to_none(value: Any) -> Any:
     """Map the exact text "null" to None; pass every other value through untouched.
 
-    LLM tool-call layers can deliver JSON null as the text "null". Priority is never a
-    string, so "null" has no other meaning. Mirrors CLI ``--priority null``.
+    LLM tool-call layers can deliver JSON null as the text "null". Priority and
+    dependency lists cannot be strings. Mirrors CLI JSON-null handling.
     """
-    return None if isinstance(priority, str) and priority == "null" else priority
+    return None if isinstance(value, str) and value == "null" else value
+
+
+# Normalize before list validation and alias resolution, retaining the array-or-null schema.
+_DependencyParam = Annotated[list[str] | None, BeforeValidator(_null_text_to_none)]
 
 
 def _resolve_dependency_alias(short_name: str, long_name: str, short_value: Any, long_value: Any) -> Any:
@@ -318,16 +322,16 @@ async def create_ticket(
     body_file: str | None = None,
     parent: str | None = None,
     children: list[str] | None = None,
-    up_deps: list[str] | None = _DEPENDENCY_OMITTED,
-    down_deps: list[str] | None = _DEPENDENCY_OMITTED,
+    up_deps: _DependencyParam = _DEPENDENCY_OMITTED,
+    down_deps: _DependencyParam = _DEPENDENCY_OMITTED,
     tags: list[str] | None = None,
     status: str | None = None,
     ctx: Context | None = None,
     repo_root: str | None = None,
     reference_materials: list[dict] | None = None,
     priority: _PriorityParam = None,
-    up_dependencies: list[str] | None = _DEPENDENCY_OMITTED,
-    down_dependencies: list[str] | None = _DEPENDENCY_OMITTED,
+    up_dependencies: _DependencyParam = _DEPENDENCY_OMITTED,
+    down_dependencies: _DependencyParam = _DEPENDENCY_OMITTED,
 ) -> dict[str, Any]:
     """Create a new ticket in a hive.
 
@@ -357,6 +361,7 @@ async def create_ticket(
         up_dependencies: Alias for up_deps; pass only one spelling per field.
         down_dependencies: Alias for down_deps; pass only one spelling per field.
                            Sending both spellings is refused before writing, even for null or [].
+                           Null or the exact text "null" creates no dependencies with either spelling.
         tags: List of string tags.
         status: Freeform if no status_values are configured for the hive; otherwise must be
                 one of the hive's configured values. Required when status_values are configured.
@@ -404,8 +409,8 @@ async def update_ticket(
     title: str | None | Literal["__UNSET__"] = _UNSET,
     body: Annotated[str, Field(max_length=BODY_MAX_LENGTH)] | None | Literal["__UNSET__"] = _UNSET,
     body_file: str | None = None,
-    up_deps: list[str] | None = _DEPENDENCY_OMITTED,
-    down_deps: list[str] | None = _DEPENDENCY_OMITTED,
+    up_deps: _DependencyParam = _DEPENDENCY_OMITTED,
+    down_deps: _DependencyParam = _DEPENDENCY_OMITTED,
     tags: list[str] | None = _UNSET,  # type: ignore[assignment]
     add_tags: list[str] | None = None,
     remove_tags: list[str] | None = None,
@@ -415,8 +420,8 @@ async def update_ticket(
     repo_root: str | None = None,
     hive: str | None = None,
     priority: _PriorityParam = _PRIORITY_OMITTED,  # sentinel; advertised schema stays integer-or-null, no default
-    up_dependencies: list[str] | None = _DEPENDENCY_OMITTED,
-    down_dependencies: list[str] | None = _DEPENDENCY_OMITTED,
+    up_dependencies: _DependencyParam = _DEPENDENCY_OMITTED,
+    down_dependencies: _DependencyParam = _DEPENDENCY_OMITTED,
 ) -> dict[str, Any]:
     """Update one or more existing tickets.
 
@@ -451,7 +456,8 @@ async def update_ticket(
         up_dependencies: Alias for up_deps (single mode only); pass only one spelling per field.
         down_dependencies: Alias for down_deps (single mode only); pass only one spelling per field.
                            Sending both spellings is refused before writing, even for null or [].
-                           For either spelling, null or [] clears the field; omission keeps it unchanged.
+                           For either spelling, null, the exact text "null" or [] clears the field;
+                           omission keeps it unchanged.
         tags: Full replacement list of tags (single mode only).
         add_tags: Tags to add (single and batch).
         remove_tags: Tags to remove (single and batch).

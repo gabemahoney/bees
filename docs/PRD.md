@@ -524,7 +524,7 @@ Parameters:
 - `reference_materials`: optional; bee tickets only; list of `{value, resolver?}` dicts
 - `priority`: optional integer (zero and negative allowed) or null; null or omitted means no priority. Strictly an integer: a boolean, float, or string is rejected with `invalid_priority`, never coerced. Over MCP the rejection is a normal tool result, not a raw input-validation error. The one exception is the exact lowercase text `null` (how some LLM tool-call layers deliver JSON null), which is treated as null, as CLI `--priority null` is
 
-MCP accepts either dependency spelling, matching the long names returned by reads and query reports. Passing both spellings of one field is refused with a clear error before anything is written, including reciprocal links, even for equal lists, empty lists or null. Different fields may use different spellings. The CLI retains only `--up-deps` / `--down-deps`.
+MCP accepts either dependency spelling, matching the long names returned by reads and query reports. Null or the exact lowercase text `null` creates no dependencies; all other text, including JSON-text lists, is rejected. The advertised schema remains array-or-null. Passing both spellings of one field is refused with a clear error before anything is written, including reciprocal links, even for equal lists, empty lists, null or the text `null`. Different fields may use different spellings. The CLI retains only `--up-deps` / `--down-deps`.
 
 Process:
 1. Refuse duplicate MCP dependency spellings; validate `priority` is an integer or null and `children` is null or empty, before anything is written
@@ -595,7 +595,7 @@ Parameters:
 
 **Batch mode**: when `ticket_ids` is a list, only `status`, `priority`, `add_tags`, `remove_tags` are allowed.
 
-**Dependency aliases (MCP)**: either spelling replaces the full list in single mode; null or `[]` clears it and omission preserves it. Passing both spellings of the same field is refused with a clear error before any write, including accompanying field changes and reciprocal links, even for equal, empty or null values. Both spellings retain the batch restriction. CLI flags remain `--up-deps` / `--down-deps`.
+**Dependency aliases (MCP)**: either spelling replaces the full list in single mode; null, the exact lowercase text `null` or `[]` clears it and omission preserves it. All other text, including JSON-text lists, is rejected; the advertised schema remains array-or-null. Passing both spellings of the same field is refused with a clear error before any write, including accompanying field changes and reciprocal links, even for equal lists, empty lists, null or the text `null`. Both spellings retain the batch restriction. CLI flags remain `--up-deps` / `--down-deps`.
 
 **Immutable fields**: `parent` and `children` cannot be set via update — attempting to pass these returns an error.
 
@@ -1731,7 +1731,7 @@ Check the health status of the MCP server.
 ### `create_ticket`
 Create a new ticket in a hive.
 
-Pass only one dependency spelling per field. Both spellings are mutually exclusive and refused before writing, even for equal lists, empty lists or null.
+Pass only one dependency spelling per field. Both spellings are mutually exclusive and refused before writing, even for equal lists, empty lists, null or the exact lowercase text `null`. With either spelling, null or that exact text creates no dependencies; all other text is rejected. The advertised schema remains array-or-null.
 
 Args:
 - `ticket_type`: Tier type — "bee" (top-level) or a child tier by ID ("t1", "t2") or friendly name ("Task", "Epic"). Use get_types to see configured tiers.
@@ -1751,7 +1751,7 @@ Args:
 ### `update_ticket`
 Update one or more existing tickets.
 
-Pass only one dependency spelling per field. Both spellings are mutually exclusive and refused before writing, even for equal lists, empty lists or null. Either spelling replaces the full list; null or `[]` clears it, and omission preserves it.
+Pass only one dependency spelling per field. Both spellings are mutually exclusive and refused before writing, even for equal lists, empty lists, null or the exact lowercase text `null`. Either spelling replaces the full list; null, that exact text or `[]` clears it, and omission preserves it. All other text is rejected; the advertised schema remains array-or-null.
 
 Supports single update (ticket_ids as str) or batch update (ticket_ids as list[str]). Batch mode only allows status, priority, add_tags, and remove_tags — other fields are rejected.
 
