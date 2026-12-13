@@ -17,6 +17,7 @@ SCOPE - Tests that belong here:
 - JSON flag parsing: --reference-materials null, --tags '["a","b"]'
 - The --priority flag on create-ticket and update-ticket (set, clear, batch, rejection, help text)
 - No-subcommand invocation
+- Single-ticket body command ID flags, their alias and no-write usage errors
 
 SCOPE - Tests that DON'T belong here:
 - Linter CLI -> test_cli.py
@@ -40,8 +41,9 @@ from pathlib import Path
 import pytest
 
 from src.parser import parse_frontmatter
+from src.reader import read_ticket
 from tests.conftest import write_multi_scope_config
-from tests.helpers import break_config_with_trailing_comma, snapshot_diff, tree_snapshot
+from tests.helpers import break_config_with_trailing_comma, snapshot_diff, tree_snapshot, write_ticket_file
 from tests.test_constants import (
     HIVE_FEATURES,
     INVALID_PRIORITY_CLI_ARGS,
@@ -1099,6 +1101,68 @@ class TestTestConfigFlag:
             "error_type": "usage_error",
             "message": "Error: --config and --test-config are mutually exclusive.",
         }
+
+
+# ---------------------------------------------------------------------------
+# Single-ticket body command ID selectors (b.b6g)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("command,body_args,expected", [
+    pytest.param("append-ticket-body", ["--chunk", " changed"], "original changed", id="append"),
+    pytest.param("edit-ticket-body", ["--old", "original", "--new", "changed"], "changed", id="edit"),
+])
+@pytest.mark.parametrize("selector", [
+    pytest.param(["--ticket-id", "b.abc"], id="original-flag"),
+    pytest.param(["--ids", "b.abc"], id="alias"),
+    pytest.param(["--ids=b.abc"], id="alias-equals"),
+])
+def test_body_ticket_selector(cli_runner, make_hive, command, body_args, expected, selector):
+    path = write_ticket_file(make_hive(), "b.abc", body="original")
+
+    stdout, code = cli_runner([command, *selector, *body_args, "--hive", "test_hive"])
+
+    assert code == 0
+    assert json.loads(stdout)["status"] == "success"
+    assert read_ticket("b.abc", file_path=path).body == expected
+
+
+@pytest.mark.parametrize("command", ["append-ticket-body", "edit-ticket-body"])
+def test_body_ticket_selector_help(cli_runner, command):
+    text, code = cli_runner([command, "--help"])
+    assert code == 0
+    assert "--ticket-id ID" in text
+    assert "--ids ID" in text
+    assert "accepts exactly one ticket ID" in " ".join(text.split())
+
+
+@pytest.mark.parametrize("command,body_args", [
+    pytest.param("append-ticket-body", ["--chunk", " changed"], id="append"),
+    pytest.param("edit-ticket-body", ["--old", "original", "--new", "changed"], id="edit"),
+])
+@pytest.mark.parametrize("selector,error_terms", [
+    pytest.param([], ["required", "--ticket-id", "--ids"], id="missing-selector"),
+    pytest.param(["--ids"], ["--ids", "expected one argument"], id="missing-id"),
+    pytest.param(["--ids", "b.abc", "b.def"], ["unrecognized arguments", "b.def"], id="several-ids"),
+    pytest.param(["--ids", "b.abc", "--ticket-id", "b.abc"],
+                 ["--ids", "--ticket-id", "not allowed"], id="both-same-id"),
+    pytest.param(["--ticket-id", "b.abc", "--ids", "b.def"],
+                 ["--ids", "--ticket-id", "not allowed"], id="both-different-ids-reversed"),
+])
+def test_body_ticket_selector_errors(cli_runner, make_hive, tmp_path, command, body_args, selector, error_terms):
+    hive = make_hive()
+    for ticket_id in ("b.abc", "b.def"):
+        write_ticket_file(hive, ticket_id, body="original")
+    before = tree_snapshot(tmp_path)
+
+    stdout, code = cli_runner([command, *selector, *body_args])
+
+    assert code == 2
+    result = json.loads(stdout)
+    assert result["status"] == "error"
+    assert result["error_type"] == "usage_error"
+    assert all(term in result["message"] for term in error_terms)
+    assert tree_snapshot(tmp_path) == before
 
 
 # ---------------------------------------------------------------------------

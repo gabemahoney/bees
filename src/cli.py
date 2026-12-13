@@ -1155,13 +1155,15 @@ def build_parser():
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p_append_body.add_argument(
+    p_append_id = p_append_body.add_mutually_exclusive_group(required=True)
+    p_append_id.add_argument(
         "--ticket-id",
-        required=True,
         dest="ticket_id",
         metavar="ID",
         help="ID of the existing ticket whose body will be appended to (e.g. b.amx, t1.nha).",
     )
+    p_append_id.add_argument("--ids", dest="ticket_id", metavar="ID",
+                            help="Alias for --ticket-id; accepts exactly one ticket ID.")
     p_append_chunk = p_append_body.add_mutually_exclusive_group(required=True)
     p_append_chunk.add_argument(
         "--chunk",
@@ -1190,7 +1192,10 @@ def build_parser():
                     "Missing or ambiguous old text returns invalid_argument without writing. "
                     "Concurrent changes detected before rename return concurrent_modification; reread and retry.",
     )
-    p_edit_body.add_argument("--ticket-id", required=True, metavar="ID", help="Existing live ticket ID")
+    p_edit_id = p_edit_body.add_mutually_exclusive_group(required=True)
+    p_edit_id.add_argument("--ticket-id", metavar="ID", help="Existing live ticket ID")
+    p_edit_id.add_argument("--ids", dest="ticket_id", metavar="ID",
+                          help="Alias for --ticket-id; accepts exactly one ticket ID.")
     p_edit_old = p_edit_body.add_mutually_exclusive_group(required=True)
     p_edit_old.add_argument("--old", help="Exact nonempty text to find; at most 10000 characters. "
                             "Backslash escapes are literal; pass actual newlines for multiline matches.")

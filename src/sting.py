@@ -77,6 +77,8 @@ Run bees --version (or -V) to print the installed bees-md version as JSON.
   clone                   Copy a bee and its child subtree with fresh IDs
   update-config           Apply pending schema migrations to global config (--details for preview)
 
+append-ticket-body and edit-ticket-body take --ids ID or --ticket-id ID (exactly one ID).
+Passing both flags or several IDs is a usage error and writes nothing.
 For literal body edits, use --old TEXT or --old-file PATH and --new TEXT or --new-file PATH.
 File input is verbatim, nonblank and capped at 10000 characters per input; '-' reads stdin
 on at most one side. Use --new '' to delete the matched text.

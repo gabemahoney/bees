@@ -1401,8 +1401,8 @@ CLI argument errors use `usage_error` (exit 2), including malformed JSON. CLI JS
 | `create-ticket` | `--ticket-type --title --hive [--body \| --body-file --parent --children --up-deps --down-deps --tags --status --priority --reference-materials]` |
 | `show-ticket` | `--ids ID [ID ...] [--match REGEX]` |
 | `update-ticket` | `--ids ID [ID ...] [--title --body \| --body-file --status --priority --tags --up-deps --down-deps --reference-materials --add-tags --remove-tags --hive]` |
-| `append-ticket-body` | `--ticket-id (--chunk \| --chunk-file) [--hive]` |
-| `edit-ticket-body` | `--ticket-id (--old TEXT or --old-file PATH) (--new TEXT or --new-file PATH) [--replace-all] [--hive]` |
+| `append-ticket-body` | `(--ticket-id ID or --ids ID) (--chunk \| --chunk-file) [--hive]` |
+| `edit-ticket-body` | `(--ticket-id ID or --ids ID) (--old TEXT or --old-file PATH) (--new TEXT or --new-file PATH) [--replace-all] [--hive]` |
 | `delete-ticket` | `--ids ID [ID ...] [--hive]` |
 | `get-types` | (none) |
 | `set-types` | `--scope [--hive] [--child-tiers JSON] [--unset]` |
@@ -2102,7 +2102,7 @@ commands:
 ### `bees append-ticket-body`
 
 ```
-usage: bees append-ticket-body [-h] --ticket-id ID
+usage: bees append-ticket-body [-h] (--ticket-id ID | --ids ID)
                                (--chunk TEXT | --chunk-file PATH)
                                [--hive NAME] [--test-config [TEST_CONFIG]]
                                [--config CONFIG]
@@ -2120,6 +2120,7 @@ options:
   -h, --help            show this help message and exit
   --ticket-id ID        ID of the existing ticket whose body will be appended
                         to (e.g. b.amx, t1.nha).
+  --ids ID              Alias for --ticket-id; accepts exactly one ticket ID.
   --chunk TEXT          Text to append to the ticket body (required: one of
                         --chunk or --chunk-file). Literal \n and \t sequences
                         are expanded to a newline and tab. Must be 10000
@@ -2139,12 +2140,15 @@ options:
   --config CONFIG
 ```
 
+Select exactly one ticket with either `--ids ID` or `--ticket-id ID`. Passing both flags or several IDs is a usage error (exit 2) without writing.
+
 Note: `--chunk` and `--chunk-file` are mutually exclusive (exactly one is required); pass `--chunk-file -` to read the chunk from stdin.
 
 ### `bees edit-ticket-body`
 
 ```text
-usage: bees edit-ticket-body [-h] --ticket-id ID (--old OLD | --old-file PATH)
+usage: bees edit-ticket-body [-h] (--ticket-id ID | --ids ID)
+                             (--old OLD | --old-file PATH)
                              (--new NEW | --new-file PATH)
                              [--replace-all] [--hive HIVE]
 
@@ -2152,6 +2156,7 @@ Replace exact text inside a live ticket body.
 
 options:
   --ticket-id ID  Existing live ticket ID
+  --ids ID        Alias for --ticket-id; accepts exactly one ticket ID
   --old OLD      Exact nonempty text to find; at most 10000 characters
   --old-file PATH Read text to find from a UTF-8 file, or '-' for stdin
   --new NEW      Literal replacement; at most 10000 characters; empty deletes
@@ -2159,6 +2164,8 @@ options:
   --replace-all  Replace all non-overlapping matches; default requires exactly one
   --hive HIVE    Optional hive name for lookup
 ```
+
+Select exactly one ticket with either `--ids ID` or `--ticket-id ID`. Passing both flags or several IDs is a usage error (exit 2) without writing. These aliases are CLI-only; MCP tools keep their `ticket_id` parameter.
 
 Arguments are literal; pass actual newlines for multiline matches. Missing or ambiguous `old` returns an `invalid_argument` JSON result and exit 1 without writing. Detected concurrent changes return `concurrent_modification`; reread and retry. See the MCP tool reference above for success fields and the guard's limitations.
 
