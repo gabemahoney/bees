@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.10rc1 (2026-12-14)
 
 Changes:
 
