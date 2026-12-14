@@ -10,6 +10,10 @@ Changes:
 
 - Add `--ids ID` as a single-ticket alias for `--ticket-id ID` on `append-ticket-body` and `edit-ticket-body`. Passing both flags or several IDs is refused without writing; MCP tools are unchanged (b.b6g).
 
+## 0.9.9 (2026-12-13)
+
+Changes:
+
 - Fix intermittent MCP `repo_root` errors after a successful roots reply: later `roots/list` timeouts reuse the same session's latest successful root, ahead of explicit `repo_root`, while keeping the 5-second bound and isolating roots between sessions. Errors now distinguish timeouts without an earlier root from unsupported roots, empty replies and roots request errors (b.t8n, GH#51).
 
 ## 0.9.8 (2026-12-12)
