@@ -584,7 +584,8 @@ bees update-ticket --ids b.amx --add-tags '["reviewed"]' --remove-tags '["urgent
 bees update-ticket --ids b.amx b.x4f --status worker
 bees update-ticket --ids b.amx --body-file -    # read new body containing non-whitespace text from stdin
 bees append-ticket-body --ticket-id b.amx --chunk "more body text up to 10000 characters"
-bees append-ticket-body --ticket-id b.amx --chunk-file ./next-chunk.md
+bees append-ticket-body --id b.amx --text "more body text"
+bees append-ticket-body --ids b.amx --chunk-file ./next-chunk.md
 bees delete-ticket --ids b.amx
 bees get-types
 bees set-types --scope global --child-tiers '{"t1":["Epic","Epics"]}'
@@ -599,13 +600,15 @@ bees set-status-values --scope=global --unset
 
 `show-ticket` and `delete-ticket` accept multiple IDs. `update-ticket` accepts multiple IDs when using `--status`, `--priority`, `--add-tags`, or `--remove-tags` (batch updates do not support `--title`, `--body`, or `--reference-materials`).
 
-`create-ticket --body` and `update-ticket --body` cap the inline body at 10000 characters; oversized values are rejected up front. To write a longer body, create or update the ticket with a short stub body and then call `append-ticket-body` repeatedly with chunks of up to 10000 characters each. Chunks are concatenated to the end of the body in call order with no separator. Whitespace in bodies and chunks is kept as given, leading whitespace and trailing newlines included, so end a chunk with a newline to start the next one on a new line. An empty `--chunk` is a success no-op, so the subcommand is safe inside idempotent retry loops.
+`append-ticket-body` and `edit-ticket-body` select exactly one ticket with `--ticket-id ID`, `--id ID` or `--ids ID`. Combining any two selectors, even for the same ID, or supplying several IDs is a usage error (exit 2) without writing. `append-ticket-body --text TEXT` aliases `--chunk TEXT`, including escape expansion, the 10000-character cap and empty no-op; choose exactly one of `--chunk`, `--text` or `--chunk-file`. Combining them is also a usage error without writing. These aliases are CLI-only; MCP keeps its `ticket_id` and `chunk` parameters.
 
-`--body`/`--body-file` and `--chunk`/`--chunk-file` are mutually exclusive; the file flags read content from the named path (or stdin when the path is `-`). The 10000-character cap applies only to the inline `--body` and `--chunk` flags; `--body-file` and `--chunk-file` have no size limit.
+`create-ticket --body` and `update-ticket --body` cap the inline body at 10000 characters; oversized values are rejected up front. To write a longer body, create or update the ticket with a short stub body and then call `append-ticket-body` repeatedly with chunks of up to 10000 characters each. Chunks are concatenated to the end of the body in call order with no separator. Whitespace in bodies and chunks is kept as given, leading whitespace and trailing newlines included, so end a chunk with a newline to start the next one on a new line. An empty `--chunk` or `--text` is a success no-op, so the subcommand is safe inside idempotent retry loops.
+
+`--body`/`--body-file` and `--chunk`/`--text`/`--chunk-file` form mutually exclusive groups; the file flags read content from the named path (or stdin when the path is `-`). The 10000-character cap applies only to the inline `--body`, `--chunk` and `--text` flags; `--body-file` and `--chunk-file` have no size limit.
 
 `update-ticket --body-file` rejects empty or whitespace-only content from a file or stdin (`-` or `/dev/stdin`). It returns `status: error`, `error_type: invalid_argument` and exit 1, leaving every target file byte-identical in single or batch mode, including any accompanying field changes. To clear a body explicitly in single mode, pass `--body ""`. Inline `--body " "` remains accepted; file bodies containing text keep their leading and trailing whitespace.
 
-The two kinds of flag treat escape sequences differently. The inline `--body` and `--chunk` flags turn a literal `\n` or `\t` (a backslash followed by `n` or `t`) into a real newline or tab. Content from `--body-file` and `--chunk-file` is stored as written, with no escape processing, so a `\n` in the file stays a backslash followed by `n`. Use the file flags for content that must keep literal escape sequences, such as code examples.
+The two kinds of flag treat escape sequences differently. The inline `--body`, `--chunk` and `--text` flags turn a literal `\n` or `\t` (a backslash followed by `n` or `t`) into a real newline or tab. Content from `--body-file` and `--chunk-file` is stored as written, with no escape processing, so a `\n` in the file stays a backslash followed by `n`. Use the file flags for content that must keep literal escape sequences, such as code examples.
 
 The MCP tools expose equivalent `body_file` and `chunk_file` parameters with the same semantics: `create_ticket` and `update_ticket` accept `body_file` as an alternative to `body`, and `append_ticket_body` accepts `chunk_file` as an alternative to `chunk`. In both cases the parameters are mutually exclusive. The 10000-character cap applies only to the inline `body` and `chunk` parameters; `body_file` and `chunk_file` have no size limit. Escape sequences work as on the CLI: inline `body` and `chunk` expand a literal `\n` or `\t`, while `body_file` and `chunk_file` content is stored as written. The one difference from the CLI is that stdin (`"-"`) is not supported in the MCP context — content that would otherwise come from stdin must be passed inline, or written to a file first if it holds literal escape sequences.
 
@@ -628,14 +631,14 @@ An invalid regex, empty pattern or non-string, non-null `match` returns a reques
 Use `edit-ticket-body` (MCP `edit_ticket_body`) to change part of a body. Supply exact `old` text and its `new` replacement. Include enough surrounding text to identify the intended section uniquely.
 
 ```bash
-bees edit-ticket-body --ticket-id b.amx --old "- Pending decision" --new "- Approved decision"
+bees edit-ticket-body --id b.amx --old "- Pending decision" --new "- Approved decision"
 bees edit-ticket-body --ticket-id b.amx --old "obsolete line" --new ""
 bees edit-ticket-body --ticket-id b.amx --old "old wording" --new "new wording" --replace-all
 bees edit-ticket-body --ticket-id b.amx --old-file old.md --new-file new.md
 bees edit-ticket-body --ticket-id b.amx --old "old wording" --new-file -
 ```
 
-To insert a note under a heading, pass the heading and an existing line as `old`, and the same text followed by the new note as `new`. Multiline matches require actual newlines in the argument or MCP string. Both arguments are literal: a backslash followed by `n` or `t` stays that way, unlike inline `--body`/`--chunk`.
+To insert a note under a heading, pass the heading and an existing line as `old`, and the same text followed by the new note as `new`. Multiline matches require actual newlines in the argument or MCP string. Both arguments are literal: a backslash followed by `n` or `t` stays that way, unlike inline `--body`/`--chunk`/`--text`.
 
 Use `--old-file PATH` instead of `--old`, and `--new-file PATH` instead of `--new`, to read UTF-8 text verbatim, including literal backslashes, quotes, backticks and dollar signs. Each side requires exactly one of its string or file flags; mixing string and file input across sides is allowed. `-` reads stdin, on at most one side. Paths are opened as given, without shell, environment-variable, tilde or glob expansion. Empty or whitespace-only file input, unreadable files and invalid UTF-8 are refused without writing. To delete text, use `--new ''`; an empty replacement file is refused. These file flags are CLI-only; MCP `edit_ticket_body` continues to accept strings.
 

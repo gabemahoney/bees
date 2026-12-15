@@ -9,7 +9,7 @@ Covers Epic 5 of the chunked-ticket-body-API plan (Bee b.87r):
 - The ``args.body is None`` (create) and ``args.body is _UNSET`` (update) sentinel
   paths do NOT fire the helper.
 - ``--body`` help text on both subcommands names ``append-ticket-body``, its
-  ``--ticket-id`` and ``--chunk``/``--chunk-file`` flags, and the ``10000`` cap.
+  ``--ticket-id``/``--id``/``--ids`` and ``--chunk``/``--text``/``--chunk-file`` flags, and the ``10000`` cap.
 
 Also covers Epic 1 / Task 2 of the ``--body-file`` / ``--chunk-file`` feature
 (Bee ``b.jsz``, plan ``t1.jsz.de``):
@@ -239,7 +239,8 @@ def test_create_ticket_help_text_mentions_append_subcommand_and_cap(cli_runner):
     # argparse --help exits 0
     assert exit_code == 0
     flat = _normalize_help(stdout)
-    assert "'bees append-ticket-body' with --ticket-id and --chunk or --chunk-file" in flat
+    assert "'bees append-ticket-body' with one selector (--ticket-id, --id or --ids)" in flat
+    assert "one input (--chunk, --text or --chunk-file)" in flat
     assert "10000" in flat
 
 
@@ -248,7 +249,8 @@ def test_update_ticket_help_text_mentions_append_subcommand_and_cap(cli_runner):
     stdout, exit_code = cli_runner(["update-ticket", "-h"])
     assert exit_code == 0
     flat = _normalize_help(stdout)
-    assert "'bees append-ticket-body' with --ticket-id and --chunk or --chunk-file" in flat
+    assert "'bees append-ticket-body' with one selector (--ticket-id, --id or --ids)" in flat
+    assert "one input (--chunk, --text or --chunk-file)" in flat
     assert "10000" in flat
 
 

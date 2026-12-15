@@ -24,7 +24,7 @@ You are now ready to start using Bees.
 - No database required
 - Human-navigable `index.md` per hive (with optional Mermaid dependency graphs)
 - Tickets can carry an optional integer priority
-- Append or edit body text with `append-ticket-body` and `edit-ticket-body`, using `--ids ID` or `--ticket-id ID` for one ticket
+- Append or edit body text with `append-ticket-body` and `edit-ticket-body`, selecting one ticket with `--ticket-id ID`, `--id ID` or `--ids ID`; append with `--chunk TEXT`, `--text TEXT` or `--chunk-file PATH`, and edit with `--old TEXT`/`--old-file PATH` and `--new TEXT`/`--new-file PATH`
 - Extract body text with `show-ticket --match REGEX` (MCP `show_ticket`'s `match`) while keeping the ticket fields
 
 🐝 **Simple but powerful YAML query pipeline designed for your agent**
