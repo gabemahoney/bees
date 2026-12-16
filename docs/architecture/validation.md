@@ -95,6 +95,8 @@ Invalid types, including unconfigured child types in a bees-only hive, are rejec
 
 ### CLI Usage Errors
 
+Flags must be spelled in full; prefixes return a JSON `usage_error` on stdout, exit 2 and write nothing.
+
 `BeesArgumentParser.error` returns status `error`, error type `usage_error` and the original error message as JSON on stdout, exits 2 and leaves stderr empty. This covers unknown flags or subcommands, missing required arguments, invalid choices, mutually exclusive options, and malformed JSON parsed by either argparse or a command handler. No subcommand routes through the same method with message "a subcommand is required". Outside `serve`, combining `--config` with `--test-config` does too, with message "Error: --config and --test-config are mutually exclusive.", before loading either config or dispatching the command.
 
 `serve` keeps its separate startup handling: the config flag conflict prints the message on stderr and exits 1, while no transport flag prints usage and exits 2.

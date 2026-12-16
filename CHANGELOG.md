@@ -4,6 +4,8 @@
 
 Changes:
 
+- **Breaking:** CLI flags must be spelled in full on every command, including `setup` and `serve`. Undocumented prefixes now return JSON `usage_error`, exit 2 and write nothing. Use the full flag spelling; exact flags, `--flag=value`, short flags and documented aliases remain supported (b.qhp).
+
 - Add archive location hints to CLI `edit-ticket-body` and MCP `edit_ticket_body` for archived ticket IDs, Long-Form IDs and bare GUIDs. They retain `ticket_not_found`; archived tickets stay read-only (b.cp3).
 
 - Accept the exact text `null` as null for `up_deps`, `up_dependencies`, `down_deps` and `down_dependencies` on MCP `create_ticket` and `update_ticket`: create stores no dependencies and update clears the field. Duplicate spellings remain mutually exclusive before writing; other text stays rejected and schemas stay array-or-null (b.c17).

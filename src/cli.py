@@ -76,6 +76,10 @@ _UNSET = "__UNSET__"
 class BeesArgumentParser(argparse.ArgumentParser):
     """ArgumentParser that writes usage errors as JSON to stdout."""
 
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
+
     def error(self, message):
         json.dump({"status": "error", "error_type": "usage_error", "message": message}, sys.stdout)
         print()
