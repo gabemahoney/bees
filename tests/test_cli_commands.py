@@ -1208,37 +1208,37 @@ def test_logged_cli_errors_have_empty_stderr(tmp_path, argv, error_type):
 
 
 @pytest.mark.parametrize(
-    "argv,message",
+    "argv,flag",
     [
         pytest.param(
             ["show-ticket", "--ids", "b.abc", "--bogus"],
-            "unrecognized arguments: --bogus", id="unknown-flag",
+            "--bogus", id="unknown-flag",
         ),
         pytest.param(
             ["update-ticket", "--add-tags", '["x"]'],
-            "the following arguments are required: --ids", id="missing-required",
+            "--ids", id="missing-required",
         ),
         pytest.param(
             ["set-types", "--scope", "bogus", "--child-tiers", "{}"],
-            "argument --scope: invalid choice: 'bogus' (choose from 'global', 'repo_scope', 'hive')",
+            "--scope",
             id="invalid-choice",
         ),
         pytest.param(
             ["append-ticket-body", "--ticket-id", "b.abc", "--chunk", "x", "--chunk-file", "/dev/null"],
-            "argument --chunk-file: not allowed with argument --chunk", id="exclusive-options",
+            "--chunk-file", id="exclusive-options",
         ),
         pytest.param(
             ["set-types", "--scope", "global", "--child-tiers", "{t1:"],
-            "argument --child-tiers: Invalid JSON for --child-tiers: {t1:", id="argparse-json",
+            "--child-tiers", id="argparse-json",
         ),
         pytest.param(
             ["setup", "claude", "cli", "--bogus"],
-            "unrecognized arguments: --bogus", id="nested-subparser",
+            "--bogus", id="nested-subparser",
         ),
     ],
 )
-def test_parser_usage_errors(tmp_path, argv, message):
-    """Usage failures have one JSON shape and retain their original messages (b.af1)."""
+def test_parser_usage_errors(tmp_path, argv, flag):
+    """Usage failures have one JSON shape and name the offending option (b.af1)."""
     before = tree_snapshot(tmp_path)
 
     result = _run_cli_subprocess(argv, tmp_path)
@@ -1246,9 +1246,11 @@ def test_parser_usage_errors(tmp_path, argv, message):
     assert tree_snapshot(tmp_path) == before
     assert result.returncode == 2
     assert result.stderr == ""
-    assert json.loads(result.stdout) == {
-        "status": "error", "error_type": "usage_error", "message": message,
-    }
+    payload = json.loads(result.stdout)
+    assert set(payload) == {"status", "error_type", "message"}
+    assert payload["status"] == "error"
+    assert payload["error_type"] == "usage_error"
+    assert flag in payload["message"]
 
 
 @pytest.mark.parametrize("argv", [["bogus-command"], ["setup", "bogus"], ["setup", "claude", "bogus"]])

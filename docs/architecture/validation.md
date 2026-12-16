@@ -96,6 +96,7 @@ Invalid types, including unconfigured child types in a bees-only hive, are rejec
 ### CLI Usage Errors
 
 Flags must be spelled in full; prefixes return a JSON `usage_error` on stdout, exit 2 and write nothing.
+Each flag may be given at most once per command, except `-h`/`--help` and `-V`/`--version`; a repeat, as `--flag value` or `--flag=value`, returns a JSON `usage_error` on stdout naming the flag, exit 2, and reads or writes nothing (give several IDs as one `--ids A B`).
 
 `BeesArgumentParser.error` returns status `error`, error type `usage_error` and the original error message as JSON on stdout, exits 2 and leaves stderr empty. This covers unknown flags or subcommands, missing required arguments, invalid choices, mutually exclusive options, and malformed JSON parsed by either argparse or a command handler. No subcommand routes through the same method with message "a subcommand is required". Outside `serve`, combining `--config` with `--test-config` does too, with message "Error: --config and --test-config are mutually exclusive.", before loading either config or dispatching the command.
 
