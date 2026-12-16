@@ -52,7 +52,7 @@ Run bees --version (or -V) to print the installed bees-md version as JSON.
   create-ticket           Create a bee or child-tier ticket
   show-ticket             Retrieve tickets; --match REGEX extracts body text into matches
   update-ticket           Update ticket fields; supports batch mode for status/tags
-  append-ticket-body      Append text to a ticket's body
+  append-ticket-body      Append text to a ticket's body; --line appends whole lines
   edit-ticket-body        Replace exact text inside a ticket's body; --old-file/--new-file read UTF-8
   delete-ticket           Delete tickets and their child subtrees (cascading)
   execute-freeform-query  Run an ad-hoc YAML query pipeline
@@ -79,6 +79,12 @@ Run bees --version (or -V) to print the installed bees-md version as JSON.
 
 append-ticket-body and edit-ticket-body take --ids ID or --ticket-id ID (exactly one ID).
 Passing both flags or several IDs is a usage error and writes nothing.
+Appends concatenate exactly by default. With --line, add one newline before a nonempty
+chunk only if the nonempty body lacks a final newline; nothing else is added or changed.
+Works with --chunk and --chunk-file; empty chunks remain success no-ops.
+To continue a line from an earlier chunk, append without --line.
+To place text before later text, read the text to insert after with show-ticket (optionally
+--match), then use edit-ticket-body to replace that text with itself followed by the new lines.
 For literal body edits, use --old TEXT or --old-file PATH and --new TEXT or --new-file PATH.
 File input is verbatim, nonblank and capped at 10000 characters per input; '-' reads stdin
 on at most one side. Use --new '' to delete the matched text.

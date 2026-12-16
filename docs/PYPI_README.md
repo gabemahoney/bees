@@ -25,6 +25,8 @@ You are now ready to start using Bees.
 - Human-navigable `index.md` per hive (with optional Mermaid dependency graphs)
 - Tickets can carry an optional integer priority
 - Append or edit body text with `append-ticket-body` and `edit-ticket-body`, using `--ids ID` or `--ticket-id ID` for one ticket
+- Use `append-ticket-body --line` (MCP `line: true`) for whole lines: add one newline before the chunk only if the nonempty body lacks one. Works with inline or file chunks; empty chunks are success no-ops. To continue a line from an earlier chunk, append without `--line` (the default joins exactly)
+- To place text before later text, read the text to insert after with `show-ticket` (optionally `--match`), then use `edit-ticket-body` to replace that text with itself followed by the new lines
 - Extract body text with `show-ticket --match REGEX` (MCP `show_ticket`'s `match`) while keeping the ticket fields
 
 🐝 **Simple but powerful YAML query pipeline designed for your agent**

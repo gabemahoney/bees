@@ -1401,7 +1401,7 @@ CLI argument errors use `usage_error` (exit 2), including malformed JSON. CLI JS
 | `create-ticket` | `--ticket-type --title --hive [--body \| --body-file --parent --children --up-deps --down-deps --tags --status --priority --reference-materials]` |
 | `show-ticket` | `--ids ID [ID ...] [--match REGEX]` |
 | `update-ticket` | `--ids ID [ID ...] [--title --body \| --body-file --status --priority --tags --up-deps --down-deps --reference-materials --add-tags --remove-tags --hive]` |
-| `append-ticket-body` | `(--ticket-id ID or --ids ID) (--chunk \| --chunk-file) [--hive]` |
+| `append-ticket-body` | `(--ticket-id ID or --ids ID) (--chunk \| --chunk-file) [--line] [--hive]` |
 | `edit-ticket-body` | `(--ticket-id ID or --ids ID) (--old TEXT or --old-file PATH) (--new TEXT or --new-file PATH) [--replace-all] [--hive]` |
 | `delete-ticket` | `--ids ID [ID ...] [--hive]` |
 | `get-types` | (none) |
@@ -1775,7 +1775,11 @@ Args:
 ### `append_ticket_body`
 Append a chunk of text to the end of an existing ticket's body.
 
-Call `create_ticket` or `update_ticket` first, then loop `append_ticket_body` to build a longer body. Inline chunks are capped at 10000 Unicode codepoints; file-sourced chunks have no size cap. Exactly one of `chunk` or `chunk_file` must be provided. MCP does not support stdin (`"-"`) for `chunk_file`. Inline chunks expand literal \n and \t; file content is appended verbatim. Chunks follow call order from a single caller, with no separator, newline or framing added. A nonempty append rewrites the ticket: supported frontmatter fields are retained, but unknown and deny-listed keys are dropped (section 3.2).
+Call `create_ticket` or `update_ticket` first, then loop `append_ticket_body` to build a longer body. Inline chunks are capped at 10000 Unicode codepoints; file-sourced chunks have no size cap. Exactly one of `chunk` or `chunk_file` must be provided. MCP does not support stdin (`"-"`) for `chunk_file`. Inline chunks expand literal \n and \t; file content is appended verbatim. Chunks follow call order from a single caller, with no separator, newline or framing added by default. A nonempty append rewrites the ticket: supported frontmatter fields are retained, but unknown and deny-listed keys are dropped (section 3.2).
+
+With optional `line: true` (CLI `--line`), one newline is added before a nonempty chunk only when the body is nonempty and does not already end with a newline; nothing else is added or changed. An empty body gets the chunk as is. No blank lines or trailing newline are added. Successive line-mode chunks `- a` and `- b` after `x` give `x\n- a\n- b`. This works with both chunk sources. To continue a line from an earlier chunk, append without `--line` (MCP omit `line` or set it to false).
+
+To place text before later text, read the text to insert after with `show-ticket` (optionally `--match`; MCP `show_ticket` / `match`), then use `edit-ticket-body` (MCP `edit_ticket_body`) to replace that text with itself followed by the new lines. This covers placing progress before later text such as a `## Retrospective notes` heading. Append only writes at the end.
 
 An empty chunk is a success no-op for an existing live ticket, leaving its file bytes and modification time unchanged. Success returns `status: success`, `appended: [ticket_id]`, and empty `not_found` and `failed` lists. Missing targets, including archived ones with an empty chunk, keep `status: error`, `error_type: ticket_not_found` and their original message (CLI exit 1); live success exits 0. Other error types include `hive_not_found`, `read_error` and `write_error`.
 
@@ -1785,6 +1789,7 @@ Args:
 - `ticket_id`: The ticket whose body is being appended to.
 - `chunk`: Text to append, possibly empty; at most 10000 characters. Literal \n and \t sequences expand to a newline and tab. Mutually exclusive with chunk_file.
 - `chunk_file`: Path to a UTF-8 file whose contents are appended verbatim, without escape processing or a size cap. Mutually exclusive with chunk.
+- `line`: Optional boolean, default false. Append whole lines using the newline rule above. Empty chunks remain success no-ops for live tickets.
 - `hive`: Optional hive name for faster lookup.
 
 ### `edit_ticket_body`
@@ -2104,11 +2109,22 @@ commands:
 ```
 usage: bees append-ticket-body [-h] (--ticket-id ID | --ids ID)
                                (--chunk TEXT | --chunk-file PATH)
+                               [--line]
                                [--hive NAME] [--test-config [TEST_CONFIG]]
                                [--config CONFIG]
 
 Append a chunk to an existing ticket's body. Each call concatenates --chunk
-onto the end of the existing body with no separator. Use this whenever the
+onto the end of the existing body with no separator by default. With --line,
+add one newline before a nonempty chunk if the body is nonempty and does
+not end with a newline; nothing else is added or changed. An empty body
+gets the chunk as is. No blank lines or trailing newline are added.
+To continue a line from an earlier chunk, append without --line.
+
+To place text before later text, read the text to insert after with
+show-ticket (optionally --match), then use edit-ticket-body to replace
+that text with itself followed by the new lines.
+
+Use this whenever the
 full body would exceed 10000 characters on create-ticket / update-ticket:
 create the ticket with the first 10000-character chunk, then call
 append-ticket-body repeatedly with subsequent chunks of up to 10000 characters
@@ -2135,6 +2151,9 @@ options:
                         content larger than 10000 characters in a single call.
                         Alternative to --chunk for harnesses where shell
                         substitution / quoting is awkward.
+  --line                Append whole lines: add a newline before the chunk only
+                        when the nonempty body does not end with one. Works with
+                        --chunk and --chunk-file; empty chunks stay no-ops.
   --hive NAME           Hive name for O(1) ticket lookup (optional).
   --test-config [TEST_CONFIG]
   --config CONFIG
