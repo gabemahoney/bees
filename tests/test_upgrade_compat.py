@@ -172,12 +172,32 @@ def test_body_reads_as_given_to_084(compat_084, ticket_id):
     assert body == (stored.strip() if _role(ticket_id) in BODY_STRIPPED_BY_084_SAVE else stored)
 
 
+def _get_types_with_bdyo_delta(old: dict, root: Path) -> dict:
+    """b.dyo: add only matching-scope hives omitted by 0.8.4's get-types."""
+    omitted = {
+        hive["normalized_name"]: hive
+        for hive in EXPECTED["config"]["list_hives"]["hives"]
+        if hive["normalized_name"] not in old["hives"]
+    }
+    assert omitted, "b.dyo's intended read change must add at least one hive to the 0.8.4 expectation"
+    additional_tiers = {}
+    for name, hive in omitted.items():
+        hive_path = Path(hive["path"].replace(COMPAT_084_ROOT, str(root)))
+        identity = json.loads((hive_path / ".hive" / "identity.json").read_text(encoding="utf-8"))
+        additional_tiers[name] = identity.get("child_tiers")
+    return {**old, "hives": {**old["hives"], **additional_tiers}}
+
+
 @pytest.mark.parametrize("command", ["list-hives", "get-types", "get-status-values", "list-named-queries"])
 def test_config_reads_match_084(compat_084, cli_runner, command):
-    """The 0.8.4 global config (repo scope, glob scope, global level, hive identity files) reads the same."""
-    expected = json.dumps(EXPECTED["config"][command.replace("-", "_")]).replace(COMPAT_084_ROOT, str(compat_084))
+    """Config reads match 0.8.4, except b.dyo adds omitted matching-scope hives to get-types."""
+    expected = json.loads(
+        json.dumps(EXPECTED["config"][command.replace("-", "_")]).replace(COMPAT_084_ROOT, str(compat_084))
+    )
+    if command == "get-types":
+        expected = _get_types_with_bdyo_delta(expected, compat_084)
 
-    assert cli_success(cli_runner, command) == json.loads(expected)
+    assert cli_success(cli_runner, command) == expected
 
 
 @pytest.mark.parametrize("hive", sorted(EXPECTED["queries"]))
