@@ -605,7 +605,7 @@ async def edit_ticket_body(
 ) -> dict[str, Any]:
     """Edit text inside a live ticket's body with exact find-and-replace.
 
-    Use edit_ticket_body to insert, replace or delete text within a section.
+    Use edit_ticket_body for plain-text find-and-replace of exact text you supply.
     Missing or ambiguous old text returns invalid_argument without writing.
     Each old/new argument is capped at 10000 characters; the total body is not.
     Text is literal: backslash escapes are not expanded. Send actual newlines

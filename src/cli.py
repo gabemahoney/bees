@@ -1105,7 +1105,7 @@ def build_parser():
         description=(
             "Update an existing ticket's fields. Only provided flags are changed; omitted flags\n"
             "are left as-is. Pass null to JSON fields to clear them (e.g. --tags null).\n"
-            "Use 'bees edit-ticket-body' to change text inside one body section.\n"
+            "Use 'bees edit-ticket-body' for plain-text find-and-replace of exact text you supply.\n"
             "An archived ticket's ID gets an archive_hints entry with its hive and file path."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,

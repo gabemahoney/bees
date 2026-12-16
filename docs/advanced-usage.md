@@ -623,9 +623,9 @@ Matching applies independently to each requested ID. A ticket with no non-empty 
 
 An invalid regex, empty pattern or non-string, non-null `match` returns a request-wide structured `status: error`, `error_type: invalid_argument` result (CLI exit 1). MCP returns this as normal tool data rather than a framework validation error; values are not coerced. An empty string is an error, while omitted or null `match` returns the full body.
 
-### Edit text within a section
+### Plain-text find-and-replace of exact text
 
-Use `edit-ticket-body` (MCP `edit_ticket_body`) to change part of a body. Supply exact `old` text and its `new` replacement. Include enough surrounding text to identify the intended section uniquely.
+Use `edit-ticket-body` (MCP `edit_ticket_body`) for plain-text find-and-replace in a body. Supply the exact text to find in `old` and its replacement in `new`. Include enough surrounding text in both to make the match unique.
 
 ```bash
 bees edit-ticket-body --ticket-id b.amx --old "- Pending decision" --new "- Approved decision"

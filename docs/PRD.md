@@ -1789,7 +1789,7 @@ Args:
 
 ### `edit_ticket_body`
 
-Replace exact text inside a live ticket's body. This is the intended way to insert, replace or delete text inside a section: include a unique heading and existing line in `old`, then the same context with the desired change in `new`.
+Perform a plain-text find-and-replace of exact caller-supplied text inside a live ticket's body. Supply the text to find in `old` and its replacement in `new`; include enough surrounding text in both to make the match unique.
 
 Parameters:
 - `ticket_id`: Required target ticket ID (one ticket per call); archived IDs return location hints.
@@ -2257,7 +2257,7 @@ usage: bees update-ticket [-h] --ids ID [ID ...] [--title TITLE]
 
 Update an existing ticket's fields. Only provided flags are changed; omitted flags
 are left as-is. Pass null to JSON fields to clear them (e.g. --tags null).
-Use 'bees edit-ticket-body' to change text inside one body section.
+Use 'bees edit-ticket-body' for plain-text find-and-replace of exact text you supply.
 An archived ticket's ID gets an archive_hints entry with its hive and file path.
 
 options:

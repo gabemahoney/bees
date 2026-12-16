@@ -245,7 +245,7 @@ def _help() -> dict[str, Any]:
         },
         {
             "name": "edit_ticket_body",
-            "description": "Replace exact text within a body section; missing/ambiguous matches return "
+            "description": "Plain-text find-and-replace of exact text you supply; missing/ambiguous matches return "
                            "invalid_argument without writes. Detected changes return concurrent_modification. "
                            "Archived targets keep ticket_not_found with archive_hints; archives remain read-only.",
             "parameters": [
