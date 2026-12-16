@@ -2232,6 +2232,17 @@ async def _show_ticket(
     return result
 
 
+def _read_raw_hive_child_tiers(hive_path: str | None) -> dict | None:
+    """Read stored hive tiers, returning null for absent or unreadable identity."""
+    if not hive_path:
+        return None
+    try:
+        identity = read_identity(Path(hive_path) / ".hive")
+    except ValueError:
+        return None
+    return identity.get("child_tiers") if identity else None
+
+
 async def _get_types(
     resolved_root: Path | None = None,
 ) -> dict[str, Any]:
@@ -2263,7 +2274,10 @@ async def _get_types(
                 "message": "No scope pattern matches repo root '...'"
             }
 
-        The "hives" dict contains every registered hive in the matched scope.
+        The "scope" value comes from find_matching_scope: most-specific,
+        with the first in insertion order winning specificity ties.
+        The "hives" dict contains every registered hive across all matching
+        scopes; the most-specific scope's entry wins for duplicate names.
         Hives without explicit child_tiers appear with null value.
         Keys are normalized hive names.
     """
@@ -2272,35 +2286,27 @@ async def _get_types(
     # Read global-level child_tiers (raw)
     global_child_tiers = global_config.get("child_tiers", None)
 
-    # Find matching scope
-    pattern_key = find_matching_scope(resolved_root, global_config)
-    if pattern_key is None:
+    # Match repo_scope writes, including their first-in-insertion-order tie-break.
+    scope_pattern = find_matching_scope(resolved_root, global_config)
+    if scope_pattern is None:
         return {
             "status": "error",
             "error_type": "no_matching_scope",
             "message": f"No scope pattern matches repo root '{resolved_root}'",
         }
 
-    scope_block = global_config["scopes"][pattern_key]
+    scope_block = global_config["scopes"][scope_pattern]
 
     # Read scope-level child_tiers (raw)
     scope_child_tiers = scope_block.get("child_tiers", None)
 
-    # Read hive-level child_tiers for every hive from identity.json (raw)
+    # Ascending specificity gives the most-specific entry precedence for duplicate hives.
     hives_child_tiers: dict[str, dict | None] = {}
-    hives_data = scope_block.get("hives", {})
-    for hive_key in hives_data:
-        normalized = normalize_hive_name(hive_key)
-        hive_path = hives_data[hive_key].get("path")
-        if hive_path:
-            marker_path = Path(hive_path) / ".hive"
-            try:
-                identity = read_identity(marker_path)
-            except ValueError:
-                identity = None
-            hives_child_tiers[normalized] = identity.get("child_tiers") if identity else None
-        else:
-            hives_child_tiers[normalized] = None
+    for pattern_key, _ in find_all_matching_scopes(resolved_root, global_config):
+        hives_data = global_config["scopes"][pattern_key].get("hives", {})
+        for hive_key in hives_data:
+            normalized = normalize_hive_name(hive_key)
+            hives_child_tiers[normalized] = _read_raw_hive_child_tiers(hives_data[hive_key].get("path"))
 
     return {
         "status": "success",

@@ -1,12 +1,13 @@
 """Tests for _get_types core function, get_types MCP adapter, and get-types CLI."""
 
+import asyncio
 import json
 from pathlib import Path
 
 import pytest
 
 from src.config import load_global_config, save_global_config
-from src.mcp_ticket_ops import _get_types
+from src.mcp_ticket_ops import _get_types, _set_types
 from tests.test_constants import (
     CHILD_TIERS_GLOBAL,
     CHILD_TIERS_HIVE,
@@ -15,6 +16,137 @@ from tests.test_constants import (
     HIVE_BUGS,
     HIVE_FEATURES,
 )
+
+
+@pytest.fixture(params=["core", "mcp", "cli"])
+def get_types_via(request, cli_runner):
+    """Call get_types through the core, MCP adapter or CLI."""
+
+    def call(root):
+        if request.param == "core":
+            return asyncio.run(_get_types(resolved_root=root))
+        if request.param == "mcp":
+            from src.mcp_server import get_types
+
+            return asyncio.run(get_types(ctx=None, repo_root=str(root)))
+        stdout, exit_code = cli_runner(["get-types"])
+        result = json.loads(stdout)
+        assert exit_code == (0 if result["status"] == "success" else 1)
+        return result
+
+    return call
+
+
+@pytest.mark.parametrize("duplicate", [False, True], ids=["hive-less-specific", "duplicate-hive"])
+@pytest.mark.parametrize("scope_tiers", [None, CHILD_TIERS_SCOPE], ids=["scope-unset", "scope-set"])
+def test_get_types_overlapping_scopes(isolated_bees_env, get_types_via, duplicate, scope_tiers):
+    """All matching scopes contribute hives; the most specific entry wins."""
+    helper = isolated_bees_env
+    broad_hive = helper.create_hive(HIVE_FEATURES)
+    helper.create_hive(HIVE_BUGS)
+    helper.write_config(CHILD_TIERS_GLOBAL)
+    marker = broad_hive / ".hive" / "identity.json"
+    marker.parent.mkdir()
+    marker.write_text(json.dumps({"normalized_name": HIVE_FEATURES, "child_tiers": CHILD_TIERS_HIVE}))
+
+    specific_hives = {}
+    expected_hives = {HIVE_FEATURES: CHILD_TIERS_HIVE, HIVE_BUGS: None}
+    if duplicate:
+        specific_hive = helper.create_hive(HIVE_BACKEND)
+        specific_marker = specific_hive / ".hive" / "identity.json"
+        specific_marker.parent.mkdir()
+        specific_marker.write_text(json.dumps({"normalized_name": HIVE_FEATURES, "child_tiers": {}}))
+        specific_hives[HIVE_FEATURES] = {"path": str(specific_hive)}
+        expected_hives[HIVE_FEATURES] = {}
+
+    config = load_global_config()
+    broad_scope = config["scopes"][str(helper.base_path)]
+    specific_scope = {"hives": specific_hives}
+    if scope_tiers is not None:
+        specific_scope["child_tiers"] = scope_tiers
+    # Put the exact scope first to prove specificity, not insertion order, wins.
+    config["scopes"] = {
+        str(helper.base_path): specific_scope,
+        f"{helper.base_path}/**": broad_scope,
+        str(helper.base_path / "unmatched"): {"hives": {HIVE_BACKEND: {"path": str(broad_hive)}}},
+    }
+    config["child_tiers"] = CHILD_TIERS_GLOBAL
+    save_global_config(config)
+
+    result = get_types_via(helper.base_path)
+
+    assert result == {
+        "status": "success",
+        "global": CHILD_TIERS_GLOBAL,
+        "scope": scope_tiers,
+        "hives": expected_hives,
+    }
+
+
+def test_get_types_no_matching_scope_all_interfaces(isolated_bees_env, get_types_via):
+    """Each interface preserves the no_matching_scope error."""
+    helper = isolated_bees_env
+    helper.write_config()
+    config = load_global_config()
+    config["scopes"] = {str(helper.base_path / "unmatched"): {"hives": {}}}
+    save_global_config(config)
+
+    result = get_types_via(helper.base_path)
+
+    assert result["status"] == "error"
+    assert result["error_type"] == "no_matching_scope"
+
+
+def test_get_types_scope_tie_reads_repo_scope_update(isolated_bees_env, get_types_via, monkeypatch):
+    """Scope reads and writes both choose the first equally specific match."""
+    root = isolated_bees_env.base_path / "project"
+    root.mkdir()
+    monkeypatch.chdir(root)
+    isolated_bees_env.write_config()
+    config = load_global_config()
+    first_pattern = str(root.parent / "proj*")
+    second_pattern = str(root.parent / "proje*")
+    config["scopes"] = {
+        first_pattern: {"hives": {}, "child_tiers": CHILD_TIERS_GLOBAL},
+        second_pattern: {"hives": {}, "child_tiers": CHILD_TIERS_SCOPE},
+    }
+    save_global_config(config)
+
+    updated = asyncio.run(_set_types(scope="repo_scope", child_tiers=CHILD_TIERS_HIVE, resolved_root=root))
+
+    assert updated["status"] == "success"
+    stored = load_global_config()["scopes"]
+    assert stored[first_pattern]["child_tiers"] == CHILD_TIERS_HIVE
+    assert stored[second_pattern]["child_tiers"] == CHILD_TIERS_SCOPE
+    result = get_types_via(root)
+    assert result["status"] == "success"
+    assert result["scope"] == CHILD_TIERS_HIVE
+
+
+@pytest.mark.parametrize(
+    "identity_case", ["missing-path", "missing-marker", "corrupt-marker", "unset", "null", "empty"]
+)
+def test_get_types_raw_identity_edge_cases(isolated_bees_env, identity_case):
+    """Identity edge cases preserve raw null and explicitly empty tiers."""
+    helper = isolated_bees_env
+    hive = helper.create_hive(HIVE_FEATURES)
+    helper.write_config(CHILD_TIERS_SCOPE)
+    if identity_case == "missing-path":
+        config = load_global_config()
+        config["scopes"][str(helper.base_path)]["hives"][HIVE_FEATURES].pop("path")
+        save_global_config(config)
+    elif identity_case != "missing-marker":
+        marker = hive / ".hive" / "identity.json"
+        marker.parent.mkdir()
+        identity = {"normalized_name": HIVE_FEATURES}
+        if identity_case in ("null", "empty"):
+            identity["child_tiers"] = {} if identity_case == "empty" else None
+        marker.write_text("{" if identity_case == "corrupt-marker" else json.dumps(identity))
+
+    result = asyncio.run(_get_types(resolved_root=helper.base_path))
+
+    assert result["status"] == "success"
+    assert result["hives"] == {HIVE_FEATURES: {} if identity_case == "empty" else None}
 
 
 class TestGetTypesCore:
