@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+Behaviour changes:
+
+- Unknown `hive=` names or names outside the query's configured hive collection now return `hive_not_found`, listing available hives (CLI exit 1), instead of succeeding with empty results. This affects saved named queries and undertaker queries, including `undertaker_schedule`. Freeform/named queries use scope-merged hives (all scopes for queens); undertaker queries retain their current/owning-scope view, including for queens. `hive~` with no match still succeeds empty (b.np4, GH#57).
+
 Changes:
+
+- Normalize `hive=` values like other hive-name inputs, accepting display names, any case and space/hyphen spellings in freeform, named and undertaker queries on CLI and MCP (b.np4, GH#57).
 
 - Add archive location hints to CLI `edit-ticket-body` and MCP `edit_ticket_body` for archived ticket IDs, Long-Form IDs and bare GUIDs. They retain `ticket_not_found`; archived tickets stay read-only (b.cp3).
 

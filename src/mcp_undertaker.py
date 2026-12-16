@@ -77,7 +77,7 @@ from .config import (
 from .id_utils import is_ticket_id, normalize_hive_name
 from .index_generator import generate_index
 from .paths import hive_crossing_reason, iter_ticket_files, walk_hive
-from .pipeline import PipelineEvaluator
+from .pipeline import HiveNotFoundError, PipelineEvaluator
 from .queen_write import queen_write_scope
 from .query_parser import QueryParser, QueryValidationError
 from .reader import read_ticket
@@ -165,6 +165,8 @@ def _undertaker_core(
         evaluator = PipelineEvaluator()
         result_ids = evaluator.execute_query(stages)
         result_ids = {tid for tid in result_ids if evaluator.tickets.get(tid, {}).get("hive") == normalized_hive}
+    except HiveNotFoundError as e:
+        return hive_not_found_error(str(e))
     except Exception as e:
         return {"status": "error", "error_type": "execution_error", "message": f"Query execution failed: {e}"}
 

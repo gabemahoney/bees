@@ -1155,8 +1155,12 @@ async def execute_freeform_query(
         id~<regex>                          regex match on ticket ID (case-insensitive)
         parent=<ticket_id>                  exact match on parent
         guid=<guid>                         exact match on GUID
-        hive=<name>                         exact match on hive name
-        hive~<regex>                        regex match on hive name
+        hive=<name>                         match after normalizing display name or hive key
+        hive~<regex>                        case-insensitive regex on normalized hive key
+
+    hive= accepts any case and space/hyphen spellings. Unknown or out-of-scope
+    names return hive_not_found with available hives, including in saved named
+    and undertaker queries. hive~ with no match returns empty success.
 
     Priority terms (search stages, AND logic with the other search terms):
         @PRIORITY_TERMS_HELP@

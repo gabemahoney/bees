@@ -1341,8 +1341,11 @@ def build_parser():
             "  id~<regex>                          regex match on ticket ID (case-insensitive)\n"
             "  parent=<ticket_id>                  exact match on parent\n"
             "  guid=<guid>                         exact match on GUID\n"
-            "  hive=<name>                         exact match on hive name\n"
-            "  hive~<regex>                        regex match on hive name\n\n"
+            "  hive=<name>                         match after normalizing display name or hive key\n"
+            "  hive~<regex>                        case-insensitive regex on normalized hive key\n\n"
+            "hive= accepts any case and space/hyphen spellings. Unknown or out-of-scope\n"
+            "names return hive_not_found with available hives (exit 1), including in saved\n"
+            "named and undertaker queries. hive~ with no match returns empty success.\n\n"
             + _QUERY_PRIORITY_HELP
             + "\n\n"
             "Graph stages — traverse relationships from current result set:\n"

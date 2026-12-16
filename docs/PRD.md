@@ -833,14 +833,18 @@ bees execute-freeform-query --query-yaml '{stages: [["id~^(b[.]aaa|b[.]bbb)$"]],
 | `status=pupa` | Exact match on status |
 | `parent=b.abc` | Exact match on parent field |
 | `guid=abc...` | Exact match on GUID |
-| `hive=backend` | Exact match on hive normalized name |
+| `hive=backend` | Match after normalizing the display name or hive key |
 | `title~regex` | Regex match on title (case-insensitive) |
 | `tag~regex` | Regex match on any tag (case-insensitive) |
-| `hive~regex` | Regex match on hive name (case-insensitive) |
+| `hive~regex` | Case-insensitive regex on the normalized hive key |
 | `priority=N` | Priority equals the integer N |
 | `priority!=N` | Priority is set and not N |
 | `priority<N`, `priority<=N`, `priority>N`, `priority>=N` | Numeric comparison of priority with N |
 | `priority=none` | Ticket has no priority (lowercase `none`, `=` only) |
+
+`hive=` accepts display names, any case and space/hyphen spellings: `hive=Back End`, `hive=BACK_END` and `hive=back-end` all select `back_end`. Before any stage runs, every exact hive value is normalized and checked against the query evaluator's configured hive collection. An unknown name or one outside that collection, including one that normalizes to empty, returns `hive_not_found` listing the available hive keys (CLI exit 1), even if an earlier stage would produce no results. Registered empty hives in the collection remain valid; a registered hive whose directory is missing retains its current warning. `hive~` patterns are not normalized, and a regex matching no hive succeeds with empty results.
+
+These rules apply to freeform, saved named and undertaker queries on CLI and MCP. Freeform and named queries use the caller's scope-merged hives, or all scopes' hives for a queen. Undertaker queries (inline, saved or in `undertaker_schedule`) use the current/owning-scope configuration view, including for queens. A global named query can be accessible while its `hive=` term fails because that hive is outside the executing evaluator's collection. A queen's undertaker also returns `hive_not_found` for a hive outside its current/owning-scope view. The undertaker still archives only from its target hive.
 
 Priority term rules:
 - `N` is an integer literal: an optional leading `-`, then ASCII digits; negatives and zero are allowed and leading zeros are accepted (`priority=007` is 7). A `+` sign, whitespace, a decimal, or an empty value is not an integer.
@@ -864,13 +868,13 @@ Priority term rules:
 - All terms within a stage are **ANDed**; two different `id=` terms never match. Use `id~` alternation to select several known tickets
 - A stage must be **pure**: either all search terms OR a single graph traversal term
 - **Cannot mix** search and graph terms within a single stage
-- Empty result at any stage **short-circuits** (returns empty immediately)
+- After all `hive=` terms have been validated, an empty result at any stage **short-circuits** (returns empty immediately)
 
 ### 12.5 Pipeline Execution
 
-1. Load ALL tickets from all hives into memory (fresh load, bypasses cache)
-2. Execute stages sequentially (search stages filter, graph stages traverse)
-3. Short-circuit on empty results
+1. Load tickets from the query evaluator's configured hive collection (§12.2) into memory (fresh load, bypasses cache)
+2. Validate every `hive=` term against that collection's registered hive keys (§12.2)
+3. Execute stages sequentially (search stages filter, graph stages traverse), short-circuiting on empty results
 4. Deduplicate results
 5. Return the sorted ticket IDs, or, when the query has `report`, one dict per ticket with the reported fields (§12.7)
 
@@ -963,7 +967,7 @@ With `report` (§12.7), `tickets` replaces `ticket_ids`:
 
 `execute_named_query` returns `query_name` in place of `stages_executed`. A named query uses the `report` list stored with it.
 
-Errors: `query_not_found` (includes `available_queries` list), `query_out_of_scope`, `parse_error`
+Errors: `query_not_found` (includes `available_queries` list), `query_out_of_scope`, `parse_error`, `hive_not_found` for an unknown or out-of-scope `hive=` term (§12.2).
 
 ---
 
@@ -1107,7 +1111,7 @@ Returns: `{status, archived_count, archived_guids, skipped}`
 
 Errors:
 - Both `query_yaml` and `query_name` → `conflicting_params` from the core; the CLI rejects both options as a usage error (exit 2). Neither query input → `invalid_query` JSON from the core (CLI exit 1).
-- Unknown hive or no visible hives → `hive_not_found`.
+- Unknown target hive or no visible hives → `hive_not_found`. An unknown or out-of-scope `hive=` term in either query input also returns `hive_not_found`, listing available hive keys (CLI exit 1); nothing moved (§12.2).
 - Named query missing → `query_not_found`; named query outside the current scope → `query_out_of_scope`.
 - Query parsing or validation failure → `parse_error`; query execution failure → `execution_error`. Nothing moved.
 - Phase 1 preflight refusal: bee directory not found → `ticket_not_found`; a move that would carry or enter another hive, or a cemetery target that already exists → `execution_error`. The error names the bee and the cause; nothing moved.
@@ -1127,6 +1131,7 @@ Per-hive configuration in `undertaker_schedule`, inside the hive's entry under `
 
 - `interval_seconds`: required positive int
 - `query_yaml` OR `query_name` required (not both)
+- Query hive terms follow §12.2: an unknown or out-of-scope `hive=` returns `hive_not_found` and archives nothing; `hive~` with no match succeeds empty.
 - Background daemon thread
 - After each successful run: regenerates index for the hive
 - **Only active in HTTP mode** (not stdio, not CLI): `bees serve --http` starts it for the hives in the scopes matching the directory the server is launched from
@@ -1958,8 +1963,10 @@ Search stages — filter tickets (AND logic within stage):
 - `id~<regex>` — regex match on ticket ID (case-insensitive)
 - `parent=<ticket_id>` — exact match on parent
 - `guid=<guid>` — exact match on GUID
-- `hive=<name>` — exact match on hive name
-- `hive~<regex>` — regex match on hive name
+- `hive=<name>` — match after normalizing display name or hive key
+- `hive~<regex>` — case-insensitive regex on normalized hive key
+
+`hive=` accepts any case and space/hyphen spellings. Unknown or out-of-scope names return `hive_not_found` with available hives, including in saved named and undertaker queries. `hive~` with no match returns empty success (§12.2).
 
 Priority terms (search stages, AND logic with the other search terms):
     priority=N | priority!=N | priority<N | priority<=N | priority>N | priority>=N

@@ -499,7 +499,7 @@ class TestExecute:
             "b.eqt": {"id": "b.eqt", "title": "x a=b y", "hive": "z"},
             "b.eqg": {"id": "b.eqg", "title": "plain", "tags": ["k=v"], "hive": "z"},
             "b.eqh": {"id": "b.eqh", "title": "plain", "hive": "h=1"},
-            "b.tld": {"id": "b.tld", "title": "tilde", "hive": "a~b"},
+            "b.tld": {"id": "b.tld", "title": "tilde", "hive": "ab"},
         }
         assert executor.execute(tickets, terms) == expected
 
