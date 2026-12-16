@@ -292,13 +292,14 @@ The `get_types` MCP tool (and `bees get-types` CLI command) reads raw `child_tie
 
 **Return value**:
 - `global`: The raw `child_tiers` from the top-level config (dict or null)
-- `scope`: The raw `child_tiers` from the matched scope block (dict or null)
+- `scope`: The raw `child_tiers` from the most-specific matching scope block (dict or null); on a specificity tie, the first in insertion order wins, as with `set_types` targeting `repo_scope`
 - `hives`: A dictionary mapping each normalized hive name to its raw `child_tiers` (dict or null per hive)
 
-All values are raw/stored — not resolved through the fallback chain. Null indicates the key is absent or unset at that level. `{}` (empty dict) indicates explicitly configured bees-only mode. Every registered hive in the matched scope appears in the `hives` dictionary regardless of whether it has explicit child_tiers.
+All values are raw/stored — not resolved through the fallback chain. Null indicates the key is absent or unset at that level. `{}` (empty dict) indicates explicitly configured bees-only mode. Every hive registered in any scope that matches the repo root appears in the `hives` dictionary regardless of whether it has explicit child_tiers. When a hive name appears in multiple matching scopes, the most-specific scope's entry wins.
 
 **Scope targets**:
-- Uses `find_matching_scope()` to locate the matching scope block for the current repo root
+- Uses `find_matching_scope()` for the raw `scope` value, preserving the same selection and tie-break as `set_types` targeting `repo_scope`
+- Uses `find_all_matching_scopes()` only for the hive merge, iterating in ascending specificity and applying last-write-wins for duplicate names (including specificity ties)
 - Returns `no_matching_scope` error if no scope pattern matches
 
 **Error types**: `no_matching_scope`
