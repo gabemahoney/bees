@@ -22,6 +22,7 @@ Code should be consistent with its neighbors and no more complex than necessary.
 - **YAGNI.** Don't build abstractions for hypothetical future requirements. Three similar lines of code are better than a premature helper function.
 - **Keep interfaces consistent.** If similar modules expose similar APIs, a new module should too.
 - **Treat ticket bodies as plain text.** Bees never assumes a lexical or semantic structure in ticket bodies: no headings, sections or markup are required or interpreted. Body features work on plain text and caller-supplied patterns.
+- **Lock-free designs for read-then-write paths need a full Idea, PRD and SRD.** A lock-free design for any read-then-write path goes through a full Idea → PRD → SRD, and the SRD needs a TLA+ Formal Model of the concurrent write protocol. (The User, 2026-10-25, Slack C0C7J562ML6 ts 1792950652.291689: "This is any case where there is a read then a write." … "This needs a proper prd, srd treatment. The srd needs a tla model". The User approved this text on 2026-12-16: https://thehive-3122986.slack.com/archives/C0CDXQLSK1Q/p1797447012802409.)
 
 ## 3. Security & Correctness
 
