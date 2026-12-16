@@ -24,7 +24,7 @@ SUPPORTED_RANGES: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {
 # Distributions whose installed version is shown in the message (fastmcp >=3.3 keeps its files in fastmcp-slim).
 REPORTED_DISTRIBUTIONS = ("fastmcp", "fastmcp-slim", "mcp")
 
-# (module, names that src/ imports from it) -- see mcp_server.py, mcp_roots.py, mcp_repo_utils.py.
+# (module, names that src/ imports from it) -- see mcp_server.py, mcp_roots.py.
 REQUIRED_NAMES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("fastmcp", ("Context", "FastMCP")),
     ("fastmcp.exceptions", ("NotFoundError",)),

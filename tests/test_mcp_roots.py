@@ -13,9 +13,9 @@ from fastmcp import Context
 from mcp import ClientSession, types
 from mcp.shared.memory import create_client_server_memory_streams
 
-from src import mcp_repo_utils, mcp_roots
+from src import mcp_roots
 from src.config import load_bees_config
-from src.mcp_repo_utils import get_client_repo_root, get_repo_root
+from src.mcp_roots import get_client_repo_root, get_repo_root
 from src.repo_context import repo_root_context
 
 
@@ -152,8 +152,8 @@ def fast_roots_deadline(monkeypatch):
     monkeypatch.setattr(mcp_roots, "ROOTS_LIST_TIMEOUT_SECONDS", 0.1)
 
 
-@pytest.fixture(params=[mcp_roots, mcp_repo_utils], ids=["mcp_roots", "mcp_repo_utils"])
-def root_probe(request, fast_roots_deadline):
+@pytest.fixture
+def root_probe(fast_roots_deadline):
     """Expose each public helper through the bees server with a real MCP Context."""
     from src.mcp_server import mcp
 
@@ -161,9 +161,9 @@ def root_probe(request, fast_roots_deadline):
     async def probe(ctx: Context, operation: str = "resolve_repo_root", repo_root: str | None = None) -> dict:
         try:
             if operation == "resolve_repo_root":
-                root = await request.param.resolve_repo_root(ctx, repo_root)
+                root = await mcp_roots.resolve_repo_root(ctx, repo_root)
             else:
-                root = await request.param.get_repo_root(ctx)
+                root = await mcp_roots.get_repo_root(ctx)
         except ValueError as error:
             return {"value_error": str(error)}
         return {"root": str(root) if root is not None else None}

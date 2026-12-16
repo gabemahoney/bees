@@ -24,7 +24,7 @@ Repository = "https://github.com/gabemahoney/bees"
 
 [project.optional-dependencies]
 # Upper bounds are required: fastmcp 4 needs mcp 2, which renamed mcp.shared.exceptions.McpError
-# (imported by src/mcp_roots.py and src/mcp_repo_utils.py). mcp is listed because src imports it directly.
+# (imported by src/mcp_roots.py). mcp is listed because src imports it directly.
 serve = ["fastmcp>=3.0.2,<4", "mcp>=1.24.0,<2"]
 
 [project.scripts]
