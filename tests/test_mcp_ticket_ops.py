@@ -795,8 +795,8 @@ class TestBatchUpdateTicket:
             assert TAG_BATCH_FOO in ticket.tags
             assert TAG_BATCH_BAR not in ticket.tags
 
-    async def test_batch_add_and_remove_same_tag_ends_up_removed(self, isolated_bees_env):
-        """Same tag in both add_tags and remove_tags — tag ends up removed."""
+    async def test_batch_add_and_remove_same_tag_ends_up_present(self, isolated_bees_env):
+        """Same tag in both add_tags and remove_tags ends up present."""
         isolated_bees_env.create_hive(HIVE_BACKEND)
         isolated_bees_env.write_config()
 
@@ -813,7 +813,7 @@ class TestBatchUpdateTicket:
         assert ids[0] in result["updated"]
 
         ticket = read_ticket(ids[0], file_path=get_ticket_path(ids[0], "bee", HIVE_BACKEND))
-        assert TAG_BATCH_BAZ not in (ticket.tags or [])
+        assert ticket.tags == [TAG_BATCH_BAZ]
 
     async def test_batch_empty_list_returns_noop_success(self, isolated_bees_env):
         """Empty ticket_id list returns no-op success with all arrays empty."""

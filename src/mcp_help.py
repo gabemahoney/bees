@@ -186,6 +186,8 @@ def _help() -> dict[str, Any]:
             "name": "update_ticket",
             "description": (
                 "Update one ticket, or batch-update status, priority, add_tags and remove_tags. "
+                "Per ticket in CLI and MCP, apply tags full replacement (single mode only), then remove_tags, "
+                "then add_tags; a tag in both lists ends up present, regardless of CLI flag order. "
                 "Dependency fields accept short or long names in single mode; both spellings of one field "
                 "are mutually exclusive and refused before writing, even for null or []."
             ),
@@ -220,9 +222,18 @@ def _help() -> dict[str, Any]:
                     "name": "down_dependencies", "type": "list[str] | null", "required": False,
                     "description": "Alias for down_deps (single mode); pass only one spelling. Omitted keeps the field",
                 },
-                {"name": "tags", "type": "list[str]", "required": False, "description": "New tags"},
-                {"name": "add_tags", "type": "list[str]", "required": False, "description": "Tags to add"},
-                {"name": "remove_tags", "type": "list[str]", "required": False, "description": "Tags to remove"},
+                {
+                    "name": "tags", "type": "list[str]", "required": False,
+                    "description": "Full replacement first (single mode)",
+                },
+                {
+                    "name": "add_tags", "type": "list[str]", "required": False,
+                    "description": "Tags to add last (single and batch); overlap stays present",
+                },
+                {
+                    "name": "remove_tags", "type": "list[str]", "required": False,
+                    "description": "Tags to remove before additions (single and batch)",
+                },
                 {"name": "status", "type": "str", "required": False, "description": "New status"},
                 {
                     "name": "reference_materials", "type": "list[dict] | null", "required": False,

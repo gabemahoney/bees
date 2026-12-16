@@ -595,6 +595,8 @@ Parameters:
 
 **Batch mode**: when `ticket_ids` is a list, only `status`, `priority`, `add_tags`, `remove_tags` are allowed.
 
+**Tag operation order (CLI and MCP)**: per ticket, apply `tags` full replacement first (single mode only), then `remove_tags`, then `add_tags`. A tag in both incremental lists ends up present, whether or not it was present before. This order applies in single and batch mode regardless of CLI flag order.
+
 **Dependency aliases (MCP)**: either spelling replaces the full list in single mode; null, the exact lowercase text `null` or `[]` clears it and omission preserves it. All other text, including JSON-text lists, is rejected; the advertised schema remains array-or-null. Passing both spellings of the same field is refused with a clear error before any write, including accompanying field changes and reciprocal links, even for equal lists, empty lists, null or the text `null`. Both spellings retain the batch restriction. CLI flags remain `--up-deps` / `--down-deps`.
 
 **Immutable fields**: `parent` and `children` cannot be set via update — attempting to pass these returns an error.

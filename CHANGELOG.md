@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Behaviour changes:
+
+- CLI `update-ticket` and MCP `update_ticket` now apply `tags` full replacement (single mode only), then `remove_tags`, then `add_tags` per ticket. A tag in both incremental lists ends up present instead of removed, in single and batch updates regardless of CLI flag order (b.syj, GH#59).
+
 Changes:
 
 - Add archive location hints to CLI `edit-ticket-body` and MCP `edit_ticket_body` for archived ticket IDs, Long-Form IDs and bare GUIDs. They retain `ticket_not_found`; archived tickets stay read-only (b.cp3).
