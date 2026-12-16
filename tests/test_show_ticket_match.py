@@ -92,16 +92,21 @@ def test_mixed_batch_keeps_matching_tickets(show, make_hive):
     assert [error["id"] for error in result["errors"]] == ["b.def"]
 
 
-def test_heading_example_from_help(show, make_hive, cli_runner):
+@pytest.mark.parametrize("pattern,body,expected", [
+    pytest.param("(?-s:^#+ .*$)", "intro\n# Alpha\nfirst\n## Beta\nsecond\n### Gamma\nlast",
+                 ["# Alpha", "## Beta", "### Gamma"], id="heading-lines"),
+    pytest.param(r"^## Progress.*?(?=^## |\Z)", "intro\n## Progress\nfirst\nsecond\n## Next\nomit",
+                 ["## Progress\nfirst\nsecond\n"], id="lazy-to-next-line"),
+    pytest.param(r"^## Progress.*?(?=^## |\Z)", "intro\n## Progress\nfirst\nsecond",
+                 ["## Progress\nfirst\nsecond"], id="lazy-to-body-end"),
+])
+def test_body_patterns_from_help(show, make_hive, cli_runner, pattern, body, expected):
     help_text, code = cli_runner(["show-ticket", "--help"])
     assert code == 0
-    pattern = "(?-s:^#+ .*$)"
     assert pattern in help_text
-    write_ticket_file(make_hive(), "b.abc", body=(
-        "intro\n# Alpha\nfirst paragraph\n## Beta\nsecond paragraph\n### Gamma\nlast paragraph\n"
-    ))
+    write_ticket_file(make_hive(), "b.abc", body=body)
     result = show(["b.abc"], pattern)
-    assert result["tickets"][0]["matches"] == ["# Alpha", "## Beta", "### Gamma"]
+    assert result["tickets"][0]["matches"] == expected
 
 
 @pytest.mark.parametrize("pattern", [
@@ -163,6 +168,7 @@ async def test_mcp_match_schema_and_transport(make_hive):
         assert {"type": "null"} in schema["anyOf"]
         assert "(?-s:^#+ .*$)" in schema["description"]
         assert "(?-s)" in schema["description"]
+        assert r"^## Progress.*?(?=^## |\Z)" in schema["description"]
         assert "match" not in tool.inputSchema["required"]
         assert "sections" not in tool.inputSchema["properties"]
         assert "match" in tool.description

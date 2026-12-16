@@ -679,14 +679,25 @@ async def show_ticket(
         "anyOf": [{"type": "string"}, {"type": "null"}],
         "description": "Optional Python regex with MULTILINE and DOTALL enabled. "
                        "Use (?-s:^#+ .*$) to match heading lines with DOTALL off in that group. "
+                       r"Use ^## Progress.*?(?=^## |\Z) for text from a caller-chosen line up to the next line "
+                       "starting with caller-chosen text, or body end, using a lazy match and lookahead. "
+                       "These are caller patterns; bees interprets no headings or sections. "
                        "Python rejects the global (?-s) form. Omitted or null returns the full body.",
     })] = None,
 ) -> dict[str, Any]:
-    """Retrieve one or more tickets by ID.
+    r"""Retrieve one or more tickets by ID.
+
+    Always returns body (or matches). For fields without the body, use
+    execute_freeform_query with an id= stage and report, e.g.:
+        {stages: [[id=b.amx]], report: [ticket_status, tags]}
 
     Every ticket entry includes `priority`: the integer, or null when unset.
     Optional `match` is a Python regex with MULTILINE and DOTALL enabled. Use
     `(?-s:^#+ .*$)` to match heading lines with DOTALL off in that group;
+    use `^## Progress.*?(?=^## |\Z)` for text from a caller-chosen line up to
+    the next line starting with caller-chosen text, or the body's end, using
+    a lazy match (.*?) and lookahead ((?=...)). These are caller patterns;
+    bees interprets no headings or sections.
     Python rejects the global `(?-s)` form. Each ticket returns `matches` instead of `body`:
     all non-empty, non-overlapping full match texts in body order. Other fields
     are unchanged. Omitted or null match returns the full body. No non-empty
@@ -706,6 +717,10 @@ async def show_ticket(
         ticket_ids: List of ticket IDs to retrieve (e.g., ["b.amx", "b.xyz"]).
         match: Optional Python regex with MULTILINE and DOTALL enabled. Use
             (?-s:^#+ .*$) to match heading lines with DOTALL off in that group.
+            Use ^## Progress.*?(?=^## |\Z) for text from a caller-chosen line up to
+            the next line starting with caller-chosen text, or body end, using
+            a lazy match and lookahead. These are caller patterns; bees interprets
+            no headings or sections.
             Python rejects the global (?-s) form. Omitted or null returns the full body.
     """
     if ctx:
@@ -1138,6 +1153,9 @@ async def execute_freeform_query(
 
     Example (one line, YAML flow style):
         {stages: [[type=bee, status=pupa], [children]]}
+
+    For one ticket's fields without its body, use an id= stage and report:
+        {stages: [[id=b.amx]], report: [ticket_status, tags]}
 
     Double-quote a term that contains , [ ] { } : or #, e.g. ["title~p[0-4]"].
     Inside double quotes, write each regex backslash twice: ["title~\\[bug\\]"].

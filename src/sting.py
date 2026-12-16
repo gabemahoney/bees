@@ -88,11 +88,18 @@ Match body text with one Python regex (MULTILINE and DOTALL; inline flags can ov
 Turn DOTALL off in a scoped group to match heading lines individually:
   bees show-ticket --ids b.amx --match "(?-s:^#+ .*$)"
 Python rejects the global (?-s) form.
+For text from a caller-chosen line up to the next line starting with caller-chosen text,
+or the body's end, use a lazy match (.*?) and a lookahead ((?=...)), e.g.:
+  bees show-ticket --ids b.amx --match "^## Progress.*?(?=^## |\\Z)"
+These are caller patterns; bees interprets no headings or sections.
 Each ticket returns matches instead of body: all non-empty, non-overlapping full match texts
 in body order; other fields stay unchanged. Bodies are plain text, with no markup interpreted.
 No non-empty matches omits that ticket with a per-ID invalid_argument error naming the pattern;
 other IDs still return with status success (exit 0). An invalid regex or empty pattern fails
 the request (invalid_argument, exit 1). Omit --match for full bodies (MCP match: null also works).
+show-ticket always returns body (or matches). For one ticket's fields without its body,
+use execute-freeform-query with an id= stage and report:
+  bees execute-freeform-query --query-yaml '{{stages: [[id=b.amx]], report: [ticket_status, tags]}}'
 
 Queries: pass --query-yaml as one single-quoted YAML flow-style argument, e.g.
   bees execute-freeform-query --query-yaml '{QUERY_YAML_EXAMPLE}'

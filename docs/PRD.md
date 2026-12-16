@@ -1821,6 +1821,8 @@ Args:
 ### `show_ticket`
 Retrieve one or more tickets by ID.
 
+Always returns `body` (or `matches`). For fields without the body, use `execute_freeform_query` with an `id=` stage and `report`, e.g. `{stages: [[id=b.amx]], report: [ticket_status, tags]}`.
+
 Every ticket entry includes `priority`: the integer, or null when unset. Invalid-format IDs go to `errors` with `id`, `reason` and `error_type: invalid_ticket_id`, except matching archived Long-Form IDs and bare GUIDs, which stay in `errors` with `error_type: archived_ticket` and the hint message as `reason`; other IDs are still reported. Even an all-invalid call returns `status: success`.
 
 An archived ticket's ID gets an `archive_hints` entry with its hive and file path. The list is absent when no input ID matches an archive; hinted ticket IDs remain in `not_found` (§8.2).
@@ -1828,6 +1830,8 @@ An archived ticket's ID gets an `archive_hints` entry with its hive and file pat
 Args:
 - `ticket_ids`: List of ticket IDs to retrieve (e.g., ["b.amx", "b.xyz"]).
 - `match`: Optional Python regex string with MULTILINE and DOTALL enabled. Use `(?-s:^#+ .*$)` to match heading lines with DOTALL off in that group. Python rejects the global `(?-s)` form. Returns `matches` instead of `body`: all non-empty, non-overlapping full match texts in body order. Omitted or null returns full bodies. No non-empty matches omits that ticket with a per-ID `invalid_argument` error naming the pattern; other IDs still return. An invalid regex, empty pattern or non-string value returns a request-wide structured `invalid_argument` result (§8.2).
+
+Use `^## Progress.*?(?=^## |\Z)` for text from a caller-chosen line up to the next line starting with caller-chosen text, or body end, using a lazy match and lookahead. These are caller patterns; bees interprets no headings or sections.
 
 ### `get_types`
 Shows allowed ticket types for all available hives.
@@ -1945,6 +1949,9 @@ Use id~ alternation to select several known tickets, e.g.:
 The query must be a YAML dict with a "stages" key and an optional "report" key. Each stage is a list of terms. Stages execute sequentially — results from stage N are passed into stage N+1 as the working set to filter or traverse.
 
 Example (one line, YAML flow style): `{stages: [[type=bee, status=pupa], [children]]}`
+
+For one ticket's fields without its body, use an id= stage and report:
+    {stages: [[id=b.amx]], report: [ticket_status, tags]}
 
 Double-quote a term that contains , [ ] { } : or #, e.g. `["title~p[0-4]"]`.
 Inside double quotes, write each regex backslash twice: `["title~\\[bug\\]"]`.
@@ -2221,6 +2228,10 @@ Note: `--body` and `--body-file` are mutually exclusive; pass `--body-file -` to
 usage: bees show-ticket [-h] --ids ID [ID ...] [--match REGEX]
                         [--test-config [TEST_CONFIG]] [--config CONFIG]
 
+Always returns body (or matches). For fields without the body, use
+execute-freeform-query with an id= stage and report, e.g.:
+  bees execute-freeform-query --query-yaml '{stages: [[id=b.amx]], report: [ticket_status, tags]}'
+
 Retrieve one or more tickets. Invalid-format IDs go to errors with id, reason
 and error_type: invalid_ticket_id, except matching archived Long-Form IDs and
 bare GUIDs, which stay in errors with error_type: archived_ticket and the hint
@@ -2234,14 +2245,23 @@ options:
   --match REGEX         Return matches instead of body: all non-empty, non-
                         overlapping full regex matches in body order. Python
                         MULTILINE and DOTALL are enabled; use (?-s:^#+ .*$) to
-                        match heading lines with DOTALL off. Python rejects
-                        the global (?-s) form. Other fields stay unchanged. No
-                        match adds a per-ticket invalid_argument error (status
-                        success, exit 0); an invalid regex or empty pattern
-                        fails the request (invalid_argument, exit 1). Omit for
-                        full bodies.
+                        match heading lines with DOTALL off. Use ^##
+                        Progress.*?(?=^## |\Z) for text from a caller-chosen
+                        line up to the next line starting with caller-chosen
+                        text, or body end: .*? is lazy and (?=...) is a
+                        lookahead. These are caller patterns; bees interprets
+                        no headings or sections. Python rejects the global
+                        (?-s) form. Other fields stay unchanged. No match adds
+                        a per-ticket invalid_argument error (status success,
+                        exit 0); an invalid regex or empty pattern fails the
+                        request (invalid_argument, exit 1). Omit for full
+                        bodies.
   --test-config [TEST_CONFIG]
   --config CONFIG
+
+Caller pattern examples (bees interprets no headings or sections):
+  bees show-ticket --ids b.amx --match "(?-s:^#+ .*$)"
+  bees show-ticket --ids b.amx --match "^## Progress.*?(?=^## |\Z)"
 ```
 
 ### `bees update-ticket`
@@ -2428,6 +2448,8 @@ The query must be a YAML dict with a 'stages' key and an optional 'report' key.
 Pass the query as one single-quoted argument in YAML flow style:
   bees execute-freeform-query --query-yaml '{stages: [[type=bee, status=pupa], [children]]}'
   bees execute-freeform-query --query-yaml '{stages: [[type=bee, status=pupa]], report: [title, ticket_status]}'
+For one ticket's fields without its body, use an id= stage and report:
+  bees execute-freeform-query --query-yaml '{stages: [[id=b.amx]], report: [ticket_status, tags]}'
 Double-quote a term that contains , [ ] { } : or #, e.g. ["title~p[0-4]"].
 Inside double quotes, write each regex backslash twice: ["title~\\[bug\\]"].
 
