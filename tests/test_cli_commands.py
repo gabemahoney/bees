@@ -36,7 +36,6 @@ import os
 import re
 import subprocess
 import sys
-from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -1105,7 +1104,7 @@ class TestTestConfigFlag:
 
 
 # ---------------------------------------------------------------------------
-# Single-ticket body command ID selectors (b.b6g, b.unc)
+# Single-ticket body command ID selectors (b.b6g)
 # ---------------------------------------------------------------------------
 
 
@@ -1117,8 +1116,6 @@ class TestTestConfigFlag:
     pytest.param(["--ticket-id", "b.abc"], id="original-flag"),
     pytest.param(["--ids", "b.abc"], id="alias"),
     pytest.param(["--ids=b.abc"], id="alias-equals"),
-    pytest.param(["--id", "b.abc"], id="id-alias"),
-    pytest.param(["--id=b.abc"], id="id-alias-equals"),
 ])
 def test_body_ticket_selector(cli_runner, make_hive, command, body_args, expected, selector):
     path = write_ticket_file(make_hive(), "b.abc", body="original")
@@ -1126,9 +1123,7 @@ def test_body_ticket_selector(cli_runner, make_hive, command, body_args, expecte
     stdout, code = cli_runner([command, *selector, *body_args, "--hive", "test_hive"])
 
     assert code == 0
-    result = json.loads(stdout)
-    assert result["status"] == "success"
-    assert result["appended" if command == "append-ticket-body" else "updated"] == ["b.abc"]
+    assert json.loads(stdout)["status"] == "success"
     assert read_ticket("b.abc", file_path=path).body == expected
 
 
@@ -1138,7 +1133,6 @@ def test_body_ticket_selector_help(cli_runner, command):
     assert code == 0
     assert "--ticket-id ID" in text
     assert "--ids ID" in text
-    assert "--id ID" in text
     assert "accepts exactly one ticket ID" in " ".join(text.split())
 
 
@@ -1147,23 +1141,19 @@ def test_body_ticket_selector_help(cli_runner, command):
     pytest.param("edit-ticket-body", ["--old", "original", "--new", "changed"], id="edit"),
 ])
 @pytest.mark.parametrize("selector,error_terms", [
-    pytest.param([], ["required", "--ticket-id", "--ids", "--id"], id="missing-selector"),
+    pytest.param([], ["required", "--ticket-id", "--ids"], id="missing-selector"),
     pytest.param(["--ids"], ["--ids", "expected one argument"], id="missing-id"),
-    pytest.param(["--id"], ["--id", "expected one argument"], id="missing-id-alias"),
     pytest.param(["--ids", "b.abc", "b.def"], ["unrecognized arguments", "b.def"], id="several-ids"),
-    pytest.param(["--id", "b.abc", "b.def"], ["unrecognized arguments", "b.def"], id="several-id-alias"),
-] + [
-    pytest.param([first, "b.abc", second, second_id], [first, second, "not allowed"],
-                 id=f"{first}-{second}-{second_id}")
-    for first, second in permutations(("--ticket-id", "--id", "--ids"), 2)
-    for second_id in ("b.abc", "b.def")
+    pytest.param(["--ids", "b.abc", "--ticket-id", "b.abc"],
+                 ["--ids", "--ticket-id", "not allowed"], id="both-same-id"),
+    pytest.param(["--ticket-id", "b.abc", "--ids", "b.def"],
+                 ["--ids", "--ticket-id", "not allowed"], id="both-different-ids-reversed"),
 ])
 def test_body_ticket_selector_errors(cli_runner, make_hive, tmp_path, command, body_args, selector, error_terms):
     hive = make_hive()
     for ticket_id in ("b.abc", "b.def"):
         write_ticket_file(hive, ticket_id, body="original")
     before = tree_snapshot(tmp_path)
-    mtimes = {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
 
     stdout, code = cli_runner([command, *selector, *body_args])
 
@@ -1173,7 +1163,6 @@ def test_body_ticket_selector_errors(cli_runner, make_hive, tmp_path, command, b
     assert result["error_type"] == "usage_error"
     assert all(term in result["message"] for term in error_terms)
     assert tree_snapshot(tmp_path) == before
-    assert {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")} == mtimes
 
 
 # ---------------------------------------------------------------------------

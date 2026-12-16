@@ -52,9 +52,9 @@ Run bees --version (or -V) to print the installed bees-md version as JSON.
   create-ticket           Create: --ticket-type TYPE --title TEXT --hive NAME [--body TEXT | --body-file PATH]
   show-ticket             Retrieve: --ids ID [ID ...] [--match REGEX]; match extracts body text
   update-ticket           Update: --ids ID [ID ...] [--body TEXT | --body-file PATH]; batch mode for status/tags
-  append-ticket-body      Append: (--ticket-id ID | --id ID | --ids ID)
-                          (--chunk TEXT | --text TEXT | --chunk-file PATH) [--hive NAME]
-  edit-ticket-body        Replace: (--ticket-id ID | --id ID | --ids ID)
+  append-ticket-body      Append: (--ticket-id ID | --ids ID)
+                          (--chunk TEXT | --chunk-file PATH) [--hive NAME]
+  edit-ticket-body        Replace: (--ticket-id ID | --ids ID)
                           (--old TEXT | --old-file PATH) (--new TEXT | --new-file PATH) [--replace-all] [--hive NAME]
   delete-ticket           Delete: --ids ID [ID ...] [--hive NAME]; cascades to child subtrees
   execute-freeform-query  Run an ad-hoc YAML query pipeline
@@ -79,12 +79,11 @@ Run bees --version (or -V) to print the installed bees-md version as JSON.
   clone                   Copy a bee and its child subtree with fresh IDs: --bee-id ID [--hive NAME]
   update-config           Apply pending schema migrations to global config (--details for preview)
 
-append-ticket-body and edit-ticket-body select exactly one ID with one of --ticket-id, --id or --ids.
-Combining selectors or passing several IDs is a usage error and writes nothing.
-append-ticket-body requires one of --chunk, --text or --chunk-file; combining them is a no-write usage error.
---text aliases --chunk: backslash-n and backslash-t expand; cap 10000 characters; empty text is a no-op.
+append-ticket-body and edit-ticket-body take --ids ID or --ticket-id ID (exactly one ID).
+Passing both flags or several IDs is a usage error and writes nothing.
+append-ticket-body requires one of --chunk or --chunk-file; combining them is a no-write usage error.
 --chunk-file reads UTF-8 verbatim without a size cap; '-' reads stdin.
-For edit-ticket-body, --old/--new are literal; --old-file/--new-file read UTF-8.
+For literal body edits, use --old TEXT or --old-file PATH and --new TEXT or --new-file PATH.
 File input is verbatim, nonblank and capped at 10000 characters per input; '-' reads stdin
 on at most one side. Use --new '' to delete the matched text.
 

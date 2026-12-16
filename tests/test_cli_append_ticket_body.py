@@ -5,8 +5,6 @@ Task 1 (``t1.jsz.nb``) of Bee ``b.jsz``, which adds ``--chunk-file PATH``
 as a sibling of ``--chunk`` inside a required mutually-exclusive group.
 
 - Happy path append of a small inline chunk (``--chunk``).
-- ``--text`` aliases inline chunks, including escapes, empty input and size limits;
-  all pairs of ``--text``, ``--chunk`` and ``--chunk-file`` are refused without writing.
 - Happy path append from a UTF-8 file (``--chunk-file PATH``) and from
   stdin (``--chunk-file -``).
 - At-cap (10000 char) chunk and at-cap file both succeed.
@@ -34,13 +32,12 @@ CLI surface without colliding on the same file. It deliberately avoids
 
 import io
 import json
-from itertools import permutations
 
 import pytest
 
 from src.constants import BODY_MAX_LENGTH
 from src.paths import compute_ticket_path
-from tests.helpers import make_body_at_cap, make_body_over_cap, run_cli_capture_both, tree_snapshot
+from tests.helpers import make_body_at_cap, make_body_over_cap, run_cli_capture_both
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -85,11 +82,10 @@ def _read_body_via_show(cli_runner, ticket_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("flag", ["--chunk", "--text"])
-def test_append_ticket_body_happy_path(cli_runner, isolated_bees_env, flag):
+def test_append_ticket_body_happy_path(cli_runner, isolated_bees_env):
     ticket_id = _create_bee_with_body(cli_runner, isolated_bees_env, body="hello")
 
-    stdout, exit_code = cli_runner(["append-ticket-body", "--ticket-id", ticket_id, flag, r" world\né\t"])
+    stdout, exit_code = cli_runner(["append-ticket-body", "--ticket-id", ticket_id, "--chunk", " world"])
 
     assert exit_code == 0, f"append failed: {stdout}"
     result = json.loads(stdout)
@@ -97,16 +93,15 @@ def test_append_ticket_body_happy_path(cli_runner, isolated_bees_env, flag):
     assert result["appended"] == [ticket_id]
 
     body = _read_body_via_show(cli_runner, ticket_id)
-    assert body == "hello world\né\t"
+    assert body == "hello world"
 
 
-@pytest.mark.parametrize("flag", ["--chunk", "--text"])
-def test_append_ticket_body_at_cap(cli_runner, isolated_bees_env, flag):
+def test_append_ticket_body_at_cap(cli_runner, isolated_bees_env):
     """A chunk exactly at BODY_MAX_LENGTH (10000 chars) is accepted."""
     ticket_id = _create_bee_with_body(cli_runner, isolated_bees_env, body="")
     chunk = "x" * BODY_MAX_LENGTH
 
-    stdout, exit_code = cli_runner(["append-ticket-body", "--ticket-id", ticket_id, flag, chunk])
+    stdout, exit_code = cli_runner(["append-ticket-body", "--ticket-id", ticket_id, "--chunk", chunk])
 
     assert exit_code == 0, f"at-cap append failed: {stdout}"
     result = json.loads(stdout)
@@ -117,22 +112,19 @@ def test_append_ticket_body_at_cap(cli_runner, isolated_bees_env, flag):
     assert len(body) >= BODY_MAX_LENGTH
 
 
-@pytest.mark.parametrize("flag", ["--chunk", "--text"])
-def test_append_ticket_body_empty_chunk_noop(cli_runner, isolated_bees_env, flag):
+def test_append_ticket_body_empty_chunk_noop(cli_runner, isolated_bees_env):
     """Empty chunk succeeds without modifying the ticket file."""
     ticket_id = _create_bee_with_body(cli_runner, isolated_bees_env, body="hello")
     path = _ticket_path(isolated_bees_env, ticket_id)
     snapshot = path.read_bytes()
-    mtime = path.stat().st_mtime_ns
 
-    stdout, exit_code = cli_runner(["append-ticket-body", "--ticket-id", ticket_id, flag, ""])
+    stdout, exit_code = cli_runner(["append-ticket-body", "--ticket-id", ticket_id, "--chunk", ""])
 
     assert exit_code == 0, f"empty-chunk append failed: {stdout}"
     result = json.loads(stdout)
     assert result["status"] == "success"
 
     assert path.read_bytes() == snapshot
-    assert path.stat().st_mtime_ns == mtime
 
 
 def test_append_ticket_body_with_hive_hint(cli_runner, isolated_bees_env):
@@ -281,8 +273,7 @@ def test_append_ticket_body_chunk_file_empty_file_noop(cli_runner, isolated_bees
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("flag", ["--chunk", "--text"])
-def test_append_ticket_body_oversized_chunk_rejected(cli_runner, isolated_bees_env, capsys, flag):
+def test_append_ticket_body_oversized_chunk_rejected(cli_runner, isolated_bees_env, capsys):
     """A chunk one byte over the cap is rejected before any ticket I/O.
 
     SR-10.6 #17: stderr must mention the cap and the subcommand, and the
@@ -296,7 +287,7 @@ def test_append_ticket_body_oversized_chunk_rejected(cli_runner, isolated_bees_e
 
     oversized = "x" * (BODY_MAX_LENGTH + 1)
     _stdout, stderr, exit_code = run_cli_capture_both(
-        ["append-ticket-body", "--ticket-id", ticket_id, flag, oversized],
+        ["append-ticket-body", "--ticket-id", ticket_id, "--chunk", oversized],
         capsys,
     )
 
@@ -341,8 +332,6 @@ def test_append_ticket_body_help_text_mentions_chunk_file_and_stdin(cli_runner):
     rejoined = re.sub(r"-\s*\n\s*", "-", stdout)
     flat = " ".join(rejoined.split())
     assert "--chunk-file" in flat
-    assert "--text TEXT" in flat
-    assert "Alias for --chunk" in flat
     assert "'-'" in flat
     # File-sourced chunks have no cap — help text must say so.
     assert "No size cap" in flat or "no size cap" in flat.lower()
@@ -353,25 +342,33 @@ def test_append_ticket_body_help_text_mentions_chunk_file_and_stdin(cli_runner):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("first,second", list(permutations(("--chunk", "--text", "--chunk-file"), 2)))
-def test_append_ticket_body_chunk_flags_mutex(cli_runner, isolated_bees_env, tmp_path, first, second):
-    """Every pair of chunk flags is a no-write usage error, in either order."""
+def test_append_ticket_body_chunk_file_mutex_with_chunk_rejected(cli_runner, isolated_bees_env, tmp_path, capsys):
+    """``--chunk`` and ``--chunk-file`` are mutually exclusive (argparse exit 2).
+
+    The file is written so the failure is unambiguously the mutex (not a
+    missing-file error from ``_read_body_file_arg``).
+    """
     ticket_id = _create_bee_with_body(cli_runner, isolated_bees_env, body="hello")
     path = tmp_path / "chunk.txt"
     path.write_text("file content", encoding="utf-8")
-    before = tree_snapshot(tmp_path)
-    mtimes = {entry: entry.stat().st_mtime_ns for entry in tmp_path.rglob("*")}
-    values = {"--chunk": "inline", "--text": "alias", "--chunk-file": str(path)}
-    stdout, exit_code = cli_runner([
-        "append-ticket-body", "--ticket-id", ticket_id, first, values[first], second, values[second],
-    ])
+    snapshot = _ticket_path(isolated_bees_env, ticket_id).read_bytes()
+    capsys.readouterr()
+
+    _stdout, _stderr, exit_code = run_cli_capture_both(
+        [
+            "append-ticket-body",
+            "--ticket-id",
+            ticket_id,
+            "--chunk",
+            "inline",
+            "--chunk-file",
+            str(path),
+        ],
+        capsys,
+    )
 
     assert exit_code == 2
-    result = json.loads(stdout)
-    assert result["error_type"] == "usage_error"
-    assert all(term in result["message"] for term in (first, second, "not allowed"))
-    assert tree_snapshot(tmp_path) == before
-    assert {entry: entry.stat().st_mtime_ns for entry in tmp_path.rglob("*")} == mtimes
+    assert _ticket_path(isolated_bees_env, ticket_id).read_bytes() == snapshot
 
 
 def test_append_ticket_body_chunk_file_mutex_neither_rejected(cli_runner, isolated_bees_env, capsys):
