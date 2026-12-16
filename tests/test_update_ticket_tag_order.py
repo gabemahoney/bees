@@ -15,6 +15,16 @@ from src.mcp_server import mcp
 from tests.helpers import cli_success, write_ticket_file
 
 
+async def test_update_ticket_served_description_states_tag_order():
+    """MCP tools/list tells callers the tag operation order and overlap result."""
+    async with Client(mcp) as client:
+        tools = await client.list_tools()
+    tool = next(tool for tool in tools if tool.name == "update_ticket")
+    description = " ".join(tool.description.split())
+    assert "Per ticket: `tags` full replace first, then `remove_tags`, then `add_tags`." in description
+    assert "A tag in both `add_tags` and `remove_tags` ends up present." in description
+
+
 async def _mcp_call(root, tool, **arguments):
     """Call the registered tool with real argument validation and explicit scope."""
     async with Client(mcp) as client:

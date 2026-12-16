@@ -428,6 +428,9 @@ async def update_ticket(
     Supports single update (ticket_ids as str) or batch update (ticket_ids as list[str]).
     Batch mode only allows status, priority, add_tags, and remove_tags — other fields return invalid_field.
 
+    Per ticket: `tags` full replace first, then `remove_tags`, then `add_tags`.
+    A tag in both `add_tags` and `remove_tags` ends up present.
+
     An archived ticket's ID gets an `archive_hints` entry with its hive and file path.
 
     For bodies longer than 10000 characters, update the ticket with a short
