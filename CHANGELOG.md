@@ -4,6 +4,8 @@
 
 Changes:
 
+- Return JSON `invalid_argument` errors on stdout for CLI body-text file and stdin read/decode failures (`--body-file`, `--chunk-file`, `--old-file`, `--new-file`), with empty stderr, exit 1 and no writes or content echoed (b.1ig).
+
 - Add archive location hints to CLI `edit-ticket-body` and MCP `edit_ticket_body` for archived ticket IDs, Long-Form IDs and bare GUIDs. They retain `ticket_not_found`; archived tickets stay read-only (b.cp3).
 
 - Accept the exact text `null` as null for `up_deps`, `up_dependencies`, `down_deps` and `down_dependencies` on MCP `create_ticket` and `update_ticket`: create stores no dependencies and update clears the field. Duplicate spellings remain mutually exclusive before writing; other text stays rejected and schemas stay array-or-null (b.c17).
