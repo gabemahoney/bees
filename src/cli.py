@@ -700,33 +700,49 @@ def handle_undertaker(args):
 # ---------------------------------------------------------------------------
 
 
+class _TestConfigError(ValueError):
+    """Resolution failure with CLI classification and the original serve diagnostic."""
+
+    def __init__(self, message: str, *, usage: bool = False, path: str | None = None):
+        super().__init__(f"{message}: {path}" if path is not None else message)
+        self.usage = usage
+        self.serve_message = message
+
+
 def _resolve_test_config(value: str) -> dict:
-    """Resolve --test-config value to a config dict. Exits on error."""
+    """Resolve --test-config as UTF-8 JSON, raising without writing to either stream."""
     if value == "":
         return {"schema_version": GLOBAL_SCHEMA_VERSION, "scopes": {}}
     elif value.startswith("{"):
         try:
             resolved = json.loads(value)
         except json.JSONDecodeError as e:
-            print(f"Error: --test-config value is not valid JSON: {e}", file=sys.stderr)
-            sys.exit(1)
+            raise _TestConfigError(f"--test-config value is not valid JSON: {e}", usage=True) from None
     else:
         config_path = Path(value)
-        if not config_path.exists():
-            print(f"Error: --test-config file not found: {value}", file=sys.stderr)
-            sys.exit(1)
         try:
-            resolved = json.loads(config_path.read_text())
+            data = config_path.read_bytes()
+        except FileNotFoundError:
+            raise _TestConfigError(f"--test-config file not found: {value}") from None
+        except OSError as e:
+            raise _TestConfigError(f"--test-config could not read {value}: {e}") from None
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise _TestConfigError(f"--test-config could not decode {value} as UTF-8: {e}") from None
+        try:
+            resolved = json.loads(text)
         except json.JSONDecodeError as e:
-            print(f"Error: --test-config file contains invalid JSON: {e}", file=sys.stderr)
-            sys.exit(1)
+            raise _TestConfigError(f"--test-config file contains invalid JSON: {e}", path=value) from None
     if (
         not isinstance(resolved, dict)
         or "schema_version" not in resolved
         or "scopes" not in resolved
     ):
-        print("Error: --test-config config must have 'schema_version' and 'scopes' keys.", file=sys.stderr)
-        sys.exit(1)
+        raise _TestConfigError(
+            "--test-config config must have 'schema_version' and 'scopes' keys.",
+            path=None if value.startswith("{") else value,
+        )
     return resolved
 
 
@@ -791,7 +807,12 @@ def handle_serve(args):
         set_config_path(args.config)
 
     if args.test_config is not None:
-        set_test_config_override(_resolve_test_config(args.test_config))
+        try:
+            resolved = _resolve_test_config(args.test_config)
+        except _TestConfigError as e:
+            print(f"Error: {e.serve_message}", file=sys.stderr)
+            sys.exit(1)
+        set_test_config_override(resolved)
         logger.info("Test mode active: running with in-memory config, no changes will be persisted")
 
     if args.http:
@@ -1633,7 +1654,12 @@ def main():
         if getattr(args, "config", None):
             set_config_path(args.config)
         elif getattr(args, "test_config", None) is not None:
-            resolved = _resolve_test_config(args.test_config)
+            try:
+                resolved = _resolve_test_config(args.test_config)
+            except _TestConfigError as e:
+                if e.usage:
+                    parser.error(str(e))
+                _output_result({"status": "error", "error_type": "invalid_argument", "message": str(e)})
             set_test_config_override(resolved)
             logger.info("Test mode active: running with in-memory config, no changes will be persisted")
     try:
