@@ -2274,8 +2274,8 @@ async def _get_types(
                 "message": "No scope pattern matches repo root '...'"
             }
 
-        The "scope" value comes from find_matching_scope: most-specific,
-        with the first in insertion order winning specificity ties.
+        The "scope" value comes from the most-specific matching scope.
+        Canonically equivalent stored scope keys are invalid.
         The "hives" dict contains every registered hive across all matching
         scopes; the most-specific scope's entry wins for duplicate names.
         Hives without explicit child_tiers appear with null value.
@@ -2286,7 +2286,7 @@ async def _get_types(
     # Read global-level child_tiers (raw)
     global_child_tiers = global_config.get("child_tiers", None)
 
-    # Match repo_scope writes, including their first-in-insertion-order tie-break.
+    # Match the scope selected by repo_scope writes.
     scope_pattern = find_matching_scope(resolved_root, global_config)
     if scope_pattern is None:
         return {

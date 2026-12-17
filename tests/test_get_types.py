@@ -6,8 +6,16 @@ from pathlib import Path
 
 import pytest
 
-from src.config import load_global_config, save_global_config
-from src.mcp_ticket_ops import _get_types, _set_types
+from src.config import (
+    ConfigLoadError,
+    config_load_error_result,
+    get_global_config_path,
+    load_global_config,
+    save_global_config,
+    set_config_path,
+)
+from src.mcp_ticket_ops import _get_types
+from tests.helpers import assert_scope_repair_hint, tree_snapshot
 from tests.test_constants import (
     CHILD_TIERS_GLOBAL,
     CHILD_TIERS_HIVE,
@@ -24,12 +32,18 @@ def get_types_via(request, cli_runner):
 
     def call(root):
         if request.param == "core":
-            return asyncio.run(_get_types(resolved_root=root))
+            try:
+                return asyncio.run(_get_types(resolved_root=root))
+            except ConfigLoadError as exc:
+                return config_load_error_result(exc)
         if request.param == "mcp":
             from src.mcp_server import get_types
 
             return asyncio.run(get_types(ctx=None, repo_root=str(root)))
-        stdout, exit_code = cli_runner(["get-types"])
+        try:
+            stdout, exit_code = cli_runner(["get-types", "--config", str(get_global_config_path())])
+        finally:
+            set_config_path(None)
         result = json.loads(stdout)
         assert exit_code == (0 if result["status"] == "success" else 1)
         return result
@@ -97,30 +111,29 @@ def test_get_types_no_matching_scope_all_interfaces(isolated_bees_env, get_types
     assert result["error_type"] == "no_matching_scope"
 
 
-def test_get_types_scope_tie_reads_repo_scope_update(isolated_bees_env, get_types_via, monkeypatch):
-    """Scope reads and writes both choose the first equally specific match."""
-    root = isolated_bees_env.base_path / "project"
-    root.mkdir()
-    monkeypatch.chdir(root)
-    isolated_bees_env.write_config()
+@pytest.mark.parametrize("reverse", [False, True], ids=["bare-first", "slash-first"])
+def test_get_types_rejects_canonical_twins(isolated_bees_env, get_types_via, reverse):
+    """Equivalent stored keys are invalid regardless of their insertion order."""
+    helper = isolated_bees_env
+    root = helper.base_path
+    helper.create_hive("hv")
+    helper.write_config()
     config = load_global_config()
-    first_pattern = str(root.parent / "proj*")
-    second_pattern = str(root.parent / "proje*")
-    config["scopes"] = {
-        first_pattern: {"hives": {}, "child_tiers": CHILD_TIERS_GLOBAL},
-        second_pattern: {"hives": {}, "child_tiers": CHILD_TIERS_SCOPE},
-    }
-    save_global_config(config)
+    entries = [(str(root), config["scopes"][str(root)]), (f"{root}/", {})]
+    config["scopes"] = dict(reversed(entries) if reverse else entries)
+    # Seed invalid input without using an API whose successful output must be valid.
+    (helper.global_bees_dir / "config.json").write_text(json.dumps(config))
+    before = tree_snapshot(root)
 
-    updated = asyncio.run(_set_types(scope="repo_scope", child_tiers=CHILD_TIERS_HIVE, resolved_root=root))
-
-    assert updated["status"] == "success"
-    stored = load_global_config()["scopes"]
-    assert stored[first_pattern]["child_tiers"] == CHILD_TIERS_HIVE
-    assert stored[second_pattern]["child_tiers"] == CHILD_TIERS_SCOPE
     result = get_types_via(root)
-    assert result["status"] == "success"
-    assert result["scope"] == CHILD_TIERS_HIVE
+
+    assert result["status"] == "error", result
+    assert result["error_type"] == "config_load_error", result
+    assert "invalid config" in result["message"].lower()
+    assert_scope_repair_hint(result["message"])
+    for key, _ in entries:
+        assert f"'{key}'" in result["message"] or f'"{key}"' in result["message"]
+    assert tree_snapshot(root) == before
 
 
 @pytest.mark.parametrize(

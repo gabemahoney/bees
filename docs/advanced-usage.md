@@ -260,15 +260,13 @@ Bees adds an internal `config_revision` stamp and retains revision files beside 
 
 ### Scopes
 
-Scopes map repository paths to their settings. When you run a bees command, bees finds the most specific scope whose path pattern matches your current repo.
+Scopes map repository paths to settings and hives. Bees uses the most specific matching scope for repo settings.
 
-Path patterns support glob wildcards:
-- Exact path: matches one specific repo
-- `*` matches within a single directory segment
-- `**` matches recursively
+`bees colonize-hive` targets the exact repo path by default. To share a hive across worktrees or related repos, pass a wildcard pattern with `--scope`. Either way, bees reuses an existing key for the same scope, keeping its spelling. For a new key, the default stores the bare path (`/projects/myrepo`) and an explicit `--scope` stores the canonical form (`/projects/myrepo/` for an exact path).
 
-Most specific matching scope wins. `colonize_hive` creates exact-path entries automatically.
-To share config _across_ worktrees or related repos, ask your LLM to update the scope key in `~/.bees/config.json` to a wildcard pattern.
+**Keep only one key per scope.** If the config contains both `/projects/myrepo` and `/projects/myrepo/`, reads and writes that use scopes fail with `config_load_error`, even from another repo. The “Invalid config” message identifies the source, both keys and their shared canonical scope. Merge the two blocks by hand under one key, keeping the hives and settings you need from each.
+
+An exact scope and a recursive scope can coexist. In this example, `myrepo` uses its own settings and sees hives from both scopes.
 
 ```json
 {
@@ -279,19 +277,26 @@ To share config _across_ worktrees or related repos, ask your LLM to update the 
 }
 ```
 
-A non-queen directory that no scope matches sees no hives. From there `list_hives` returns an empty list whose message names the directory and says no scope matches it, and commands that look up a hive by name (such as create, update, delete, move, abandon, rename or generate-index with `--hive`) fail with an error that says the same (`hive_not_found` for most). Run bees from a matched directory, or add a scope for that one.
+If no scope matches a non-queen directory, `list_hives` returns an empty list. When another scope has hives, the message names the directory and says no scope matches it. When the registry is empty, the message is "No hives configured". Commands that look up a hive by name usually return `hive_not_found`. Run bees from a matched directory or register a scope for the current one.
 
-Hive paths in the config are absolute. A wildcard scope shared by several worktrees of one repo therefore points every worktree at the same hive directory, usually the main checkout's: tickets created or changed from any worktree are written to the main checkout's files, not to the worktree's own copy of the hive on its branch. To keep each worktree's tickets on its own branch instead, give each worktree its own hive: run `colonize_hive` from the worktree on the hive directory inside it (e.g. `<worktree>/.bees/bugs`) with `--scope "<worktree>/**"`, so the worktree's subdirectories match too (the default exact-path scope matches only the worktree root). Then run `abandon_hive` from the worktree before removing it: abandoning a scope's last hive also deletes the scope once nothing else is set on it, so the config keeps no entry for a deleted directory. If the worktree is already gone, name its scope instead, from any directory: `bees abandon-hive --hive bugs --scope "<worktree>/**"` (MCP: `abandon_hive` with `scope`). `--scope` takes the scope's exact key in `~/.bees/config.json`. For non-queen callers, `list_hives` shows only scopes matching the current directory, so read the key of a deleted directory's scope from the config file. [Queen repos](#queen-repos) list hives across all scopes. If that scope also holds other keys, such as a named query saved with `scope=repo` or tiers or status values set at `repo_scope` from the worktree, `abandon-hive --scope` removes the hive but the scope stays, and only editing `~/.bees/config.json` removes it. The per-worktree setup works only when no scope that already holds that hive name matches the worktree: a worktree under the main checkout's `<repo>/**` scope (e.g. in `<repo>/.worktrees/`) gets `duplicate_hive_name`, so keep worktrees outside it or give the main checkout an exact-path scope.
+Hive paths are absolute. Worktrees that share a wildcard scope write tickets to the same hive directory, usually in the main checkout. To keep tickets on each worktree’s branch, give each worktree its own hive.
+
+1. From the worktree, register a hive inside it (for example, `<worktree>/.bees/bugs`) with `--scope "<worktree>/**"` to include its subdirectories. If the main checkout already registers that hive name under `<repo>/**`, a worktree inside `<repo>` gets `cross_scope_hive_conflict`. Keep worktrees outside that scope or give the main checkout an exact scope.
+2. Run `abandon_hive` from the worktree before removing it. If the worktree is already gone, run `bees abandon-hive --hive bugs --scope "<worktree>/**"` from any directory. For `abandon-hive --scope` (MCP `abandon_hive` with `scope`), copy the stored key exactly, including any trailing slash. Read it from the config file if the scope is no longer visible to `list_hives`. [Queen repos](#queen-repos) can list hives across all scopes.
+
+Bees removes an empty scope when you abandon its last hive. If the scope still holds a named query, tiers or status values, it stays in the config until you remove it by hand.
 
 ### Scope Specificity
 
 Scope patterns have three canonical forms:
 
-- **Exact path** (e.g. `/projects/myrepo`): matches only that one directory. This is the default form created by `colonize_hive` when no `--scope` is provided: the repo path with no trailing slash.
+- **Exact path** (e.g. `/projects/myrepo/`) matches only that directory. The bare path `/projects/myrepo` means the same thing.
 - **`/*`** (e.g. `/projects/*`): matches any immediate child directory of the prefix — exactly one level deeper.
 - **`/**`** (e.g. `/projects/**`): matches the prefix directory itself and any descendant directory at any depth.
 
-When multiple scope patterns match a repository root, `list_hives` returns hives from **all** matching scopes, merging them into a single list. Each hive entry includes a `scope` field indicating which scope owns it. If the same normalized hive name appears in more than one matching scope, the most-specific scope's definition wins. Specificity is ranked by depth first (more path segments wins), then by wildcard tier (exact = tier 0, `/*` = tier 1, `/**` = tier 2; lower tier is more specific at the same depth). If two overlapping scopes at equal specificity define the same hive name, the system enters a degraded state and returns a configuration conflict error instead of ambiguous results.
+Deeper paths are more specific. At the same depth, an exact path outranks `/*`, which outranks `/**`.
+
+`list_hives` includes hives from all matching scopes and shows the owning scope’s stored key in each hive’s `scope` field. If two distinct scopes matching your repo contain the same normalized hive name, `list_hives` returns `config_conflict`. This can happen even when one scope is more specific.
 
 To register a hive under a shared scope instead of the default exact-path scope, pass `--scope <pattern>` to `bees colonize-hive` (or `scope` to the `colonize_hive` MCP tool):
 
@@ -299,7 +304,7 @@ To register a hive under a shared scope instead of the default exact-path scope,
 bees colonize-hive --name Shared --path /projects/shared/tickets --scope "/projects/**"
 ```
 
-This registers the hive under the `"/projects/**"` scope key. Any repo under `/projects/` that matches no more-specific scope will see this hive when running `list_hives`.
+Any repo matching `/projects/**` can see the shared hive, including a repo with its own exact scope.
 
 **Worked example**: After the call above, `~/.bees/config.json` contains:
 
@@ -319,10 +324,20 @@ This registers the hive under the `"/projects/**"` scope key. Any repo under `/p
 }
 ```
 
-Running `bees list-hives` from `/projects/myrepo` (which matches `/projects/**`) shows:
+From `/projects/myrepo`, `bees list-hives` returns the shared hive with its stored scope key.
 
-```
-shared  /projects/shared/tickets
+```json
+{
+  "status": "success",
+  "hives": [
+    {
+      "display_name": "Shared",
+      "normalized_name": "shared",
+      "path": "/projects/shared/tickets",
+      "scope": "/projects/**"
+    }
+  ]
+}
 ```
 
 ### Queen Repos
