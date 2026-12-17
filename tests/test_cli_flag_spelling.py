@@ -1,6 +1,9 @@
-"""Exact flag spelling across the parser tree and the installed CLI entry point (b.qhp)."""
+"""Exact flag spelling and single occurrences across the CLI parser tree (b.qhp, b.3sk)."""
 
+import argparse
+import itertools
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -18,33 +21,40 @@ def _parsers():
     class RecordingParser(BeesArgumentParser):
         def __init__(self, *args, **kwargs):
             self.flag_spellings = set()
+            self.option_actions = []
+            self.required_groups = []
             super().__init__(*args, **kwargs)
             parsers.append(self)
 
         def add_argument(self, *args, **kwargs):
             self.flag_spellings.update(flag for flag in args if flag.startswith("--"))
-            return super().add_argument(*args, **kwargs)
+            action = super().add_argument(*args, **kwargs)
+            self.option_actions.append(action)
+            return action
 
         def add_mutually_exclusive_group(self, **kwargs):
             group = super().add_mutually_exclusive_group(**kwargs)
             original_add = group.add_argument
+            actions = []
+            if kwargs.get("required"):
+                self.required_groups.append(actions)
 
             def add_argument(*args, **kwargs):
                 self.flag_spellings.update(flag for flag in args if flag.startswith("--"))
-                return original_add(*args, **kwargs)
+                action = original_add(*args, **kwargs)
+                self.option_actions.append(action)
+                actions.append(action)
+                return action
 
             group.add_argument = add_argument
             return group
 
-        def error(self, message):
-            raise AssertionError(message)
-
     with patch("src.cli.BeesArgumentParser", RecordingParser):
         build_parser()
-    return [pytest.param(parser, id=parser.prog) for parser in parsers]
+    return parsers
 
 
-@pytest.mark.parametrize("parser", _parsers())
+@pytest.mark.parametrize("parser", _parsers(), ids=lambda parser: parser.prog)
 def test_every_parser_rejects_flag_prefixes(parser):
     """Every prefix stays unknown and leaves a valid baseline namespace unchanged."""
     assert parser.allow_abbrev is False
@@ -92,18 +102,22 @@ def spelling_cli(isolated_bees_env):
     """Run this checkout's console script against two tickets and an explicit scratch config."""
     env = isolated_bees_env
     hive = env.create_hive("test", "Test")
+    env.create_hive("other", "Other")
     env.write_config()
     env.create_ticket(hive, "b.abc", "bee", "Alpha", body="T")
     env.create_ticket(hive, "b.def", "bee", "Beta", body="T")
     config = str(env.global_bees_dir / "config.json")
+    for name, content in (("first.txt", "F1"), ("second.txt", "F2")):
+        (env.base_path / name).write_text(content)
 
-    def run(*args):
-        args = [arg.replace("{config}", config) for arg in args]
-        if args[0] not in ("--vers", "--version", "-V", "-h"):
+    def run(*args, add_config=True):
+        args = [arg.replace("{config}", config).replace("{root}", str(env.base_path)) for arg in args]
+        if add_config and args[0] not in ("--vers", "--version", "-V", "-h"):
             args += ["--config", config]
         return subprocess.run(
             [str(Path(sys.executable).with_name("bees")), *args],
             cwd=env.base_path, capture_output=True, text=True, timeout=15,
+            env={**os.environ, "HOME": str(env.base_path), "USERPROFILE": str(env.base_path)},
         )
 
     return env.base_path, run
@@ -174,3 +188,170 @@ def test_cli_short_flags_and_version_still_work(spelling_cli, flag):
         assert "usage: bees" in result.stdout
     else:
         assert json.loads(result.stdout)["status"] == "success"
+
+
+def _option_args(action, equals=False):
+    """Valid parser-level input, without invoking handlers or inspecting argparse internals."""
+    flag = action.option_strings[0]
+    if action.nargs == 0:
+        return [flag]
+    value = {"child_tiers": "{}", "status_values": "[]"}.get(action.dest, "value")
+    if action.choices is not None:
+        value = next(iter(action.choices))
+    elif action.type in (int, float):
+        value = "123"
+    if equals:
+        return [f"{flag}={value}"]
+    return [flag, value, value] if action.nargs == "+" else [flag, value]
+
+
+def _repeat_cases():
+    for parser in _parsers():
+        for action in parser.option_actions:
+            if action.option_strings and not {"-h", "-V"}.intersection(action.option_strings):
+                yield pytest.param(parser, action, id=f"{parser.prog}:{action.option_strings[0]}")
+
+
+def _assert_usage_error(stdout, stderr, code, flag):
+    assert code == 2, stdout
+    assert stderr == ""
+    error = json.loads(stdout)
+    assert error["status"] == "error"
+    assert error["error_type"] == "usage_error"
+    assert flag in error["message"]
+
+
+@pytest.mark.parametrize("parser,action", _repeat_cases())
+def test_every_option_rejects_repeats(parser, action, capsys):
+    required = [a for a in parser.option_actions if a.required and a is not action]
+    for group in parser.required_groups:
+        if action not in group:
+            required.append(group[0])
+    baseline = [arg for a in required for arg in _option_args(a)]
+    forms = [_option_args(action, equals=False)]
+    if action.nargs != 0:
+        forms.append(_option_args(action, equals=True))
+    if action.nargs == "?":
+        forms.append([action.option_strings[0]])
+    for first, second in itertools.product(forms, repeat=2):
+        parser.parse_args([*baseline, *first])
+        assert capsys.readouterr() == ("", "")
+        with pytest.raises(SystemExit) as exc:
+            parser.parse_args([*baseline, *first, *second])
+        captured = capsys.readouterr()
+        _assert_usage_error(captured.out, captured.err, exc.value.code, action.option_strings[0])
+
+
+@pytest.mark.parametrize("parser", _parsers(), ids=lambda parser: parser.prog)
+def test_repeated_help_still_exits_on_first_occurrence(parser, capsys):
+    with pytest.raises(SystemExit) as exc:
+        parser.parse_args(["-h", "--help"])
+    captured = capsys.readouterr()
+    assert exc.value.code == 0
+    assert "usage:" in captured.out
+    assert captured.err == ""
+
+
+@pytest.mark.parametrize("method", ["parse_args", "parse_known_args"])
+def test_occurrences_reset_between_parse_calls(method, capsys):
+    parser = BeesArgumentParser()
+    parser.add_argument("--flag", "-f", default="same")
+    parse = getattr(parser, method)
+    namespace = argparse.Namespace(flag="same")
+    for _ in range(2):
+        parse(["--flag", "same"], namespace)
+        assert vars(namespace) == {"flag": "same"}
+        with pytest.raises(SystemExit) as exc:
+            parse(["--flag=same", "-f", "same"], namespace)
+        captured = capsys.readouterr()
+        _assert_usage_error(captured.out, captured.err, exc.value.code, "-f")
+    parse(["--flag=--flag"], namespace)
+    assert vars(namespace) == {"flag": "--flag"}
+
+
+@pytest.mark.parametrize("flag,nargs", [("--config", None), ("--test-config", "?")])
+def test_repeats_across_subparser_namespaces(flag, nargs, capsys):
+    parser = BeesArgumentParser()
+    parser.add_argument(flag, nargs=nargs)
+    child = parser.add_subparsers(parser_class=BeesArgumentParser).add_parser("child")
+    child.add_argument(flag, nargs=nargs)
+    with pytest.raises(SystemExit) as exc:
+        parser.parse_args([flag, "first", "child", f"{flag}=second"])
+    captured = capsys.readouterr()
+    _assert_usage_error(captured.out, captured.err, exc.value.code, flag)
+    parser.parse_args(["child", flag, "single"])
+
+
+def test_distinct_options_sharing_destination_are_not_repeats():
+    parser = BeesArgumentParser()
+    parser.add_argument("--one", dest="shared")
+    child = parser.add_subparsers(parser_class=BeesArgumentParser).add_parser("child")
+    child.add_argument_group("options").add_argument("--two", dest="shared")
+    assert vars(parser.parse_args(["--one=A", "child", "--two=B"])) == {"shared": "B"}
+
+
+def test_named_group_rejects_repeated_option(capsys):
+    parser = BeesArgumentParser()
+    parser.add_argument_group("options").add_argument("--flag")
+    with pytest.raises(SystemExit) as exc:
+        parser.parse_args(["--flag=A", "--flag=B"])
+    captured = capsys.readouterr()
+    _assert_usage_error(captured.out, captured.err, exc.value.code, "--flag")
+
+
+def test_option_action_without_parse_scope_fails_closed():
+    parser = BeesArgumentParser()
+    action = parser.add_argument("--flag")
+    namespace = argparse.Namespace()
+    with pytest.raises(RuntimeError):
+        action(parser, namespace, "value", "--flag")
+    assert vars(namespace) == {}
+
+
+@pytest.mark.parametrize("args,flag", [
+    (["append-ticket-body", "--ids", "b.abc", "--ids", "b.def", "--chunk", "Z"], "--ids"),
+    (["append-ticket-body", "--ticket-id", "b.abc", "--ticket-id=b.def", "--chunk", "Z"], "--ticket-id"),
+    (["append-ticket-body", "--ids", "b.abc", "--chunk", "X", "--chunk=Y"], "--chunk"),
+    (["append-ticket-body", "--ids", "b.abc", "--chunk-file", "{root}/first.txt",
+      "--chunk-file={root}/second.txt"], "--chunk-file"),
+    (["append-ticket-body", "--ids", "b.abc", "--chunk", "Z", "--hive", "other", "--hive=test"], "--hive"),
+    (["edit-ticket-body", "--ids", "b.abc", "--ids=b.def", "--old", "T", "--new", "U"], "--ids"),
+    (["edit-ticket-body", "--ids", "b.abc", "--old", "missing", "--old=T", "--new", "U"], "--old"),
+    (["edit-ticket-body", "--ids", "b.abc", "--old", "T", "--new", "U", "--new=V"], "--new"),
+    (["edit-ticket-body", "--ids", "b.abc", "--old", "T", "--new", "U",
+      "--replace-all", "--replace-all"], "--replace-all"),
+    (["show-ticket", "--ids", "b.abc", "--ids=b.def"], "--ids"),
+    (["show-ticket", "--ids", "b.abc", "--match", "T", "--match=T"], "--match"),
+    (["update-ticket", "--ids", "b.abc", "--ids=b.def", "--status", "done"], "--ids"),
+    (["update-ticket", "--ids", "b.abc", "--status", "open", "--status=done"], "--status"),
+    (["update-ticket", "--ids", "b.abc", "--title", "X", "--title=Y"], "--title"),
+    (["update-ticket", "--ids", "b.abc", "--add-tags", '["x"]', '--add-tags=["y"]'], "--add-tags"),
+    (["update-ticket", "--ids", "b.abc", "--priority", "1", "--priority=-3"], "--priority"),
+    (["create-ticket", "--ticket-type", "bee", "--title", "X", "--title=Y", "--hive", "test"], "--title"),
+    (["create-ticket", "--ticket-type", "bee", "--title", "X", "--hive", "test", "--hive=other"], "--hive"),
+    (["delete-ticket", "--ids", "b.abc", "--ids=b.def"], "--ids"),
+    (["move-bee", "--ids", "b.abc", "--ids=b.def", "--hive", "other"], "--ids"),
+    (["move-bee", "--ids", "b.abc", "--hive", "other", "--force", "--force"], "--force"),
+    (["execute-freeform-query", "--query-yaml", "{stages: [[type=bee]]}",
+      "--query-yaml={stages: [[type=bee]]}"], "--query-yaml"),
+    (["list-hives", "--config", "{root}/missing.json", "--config={config}"], "--config"),
+    (["list-hives", "--config", "{config}", "--config={root}/missing.json"], "--config"),
+    (["list-hives", "--test-config", "{}", "--test-config={config}"], "--test-config"),
+    (["list-hives", "--test-config", "--test-config"], "--test-config"),
+    (["setup", "claude", "cli", "--remove", "--remove"], "--remove"),
+    (["serve", "--stdio", "--stdio"], "--stdio"),
+], ids=lambda value: " ".join(value) if isinstance(value, list) else value)
+def test_cli_repeats_write_nothing(spelling_cli, args, flag):
+    root, run = spelling_cli
+    before = tree_snapshot(root)
+    result = run(*args, add_config=flag not in ("--config", "--test-config"))
+    _assert_usage_error(result.stdout, result.stderr, result.returncode, flag)
+    assert tree_snapshot(root) == before
+
+
+def test_repeated_version_still_exits_on_first_occurrence(spelling_cli):
+    _, run = spelling_cli
+    result = run("-V", "--version", "--version")
+    assert result.returncode == 0
+    assert result.stderr == ""
+    assert json.loads(result.stdout)["status"] == "success"

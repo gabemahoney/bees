@@ -1390,6 +1390,7 @@ The system maintains an in-memory cache of parsed tickets, keyed by ticket ID. E
 - Errors are JSON to stdout (never to stderr, never tracebacks)
 - Usage/argument errors carry `error_type: usage_error` and exit 2, including unknown flags or subcommands, missing required arguments, invalid choices, mutually exclusive options and malformed JSON arguments. Invoking `bees` without a subcommand is the same JSON usage error, with message "a subcommand is required".
 - Flags must be spelled in full; prefixes return a JSON `usage_error` on stdout, exit 2 and write nothing.
+- Each flag may be given at most once per command, except `-h`/`--help` and `-V`/`--version`; a repeat, as `--flag value` or `--flag=value`, returns a JSON `usage_error` on stdout naming the flag, exit 2, and reads or writes nothing (give several IDs as one `--ids A B`).
 - Outside `serve`, combining `--config` and `--test-config` returns `usage_error`, exit 2 and empty stderr, with message "Error: --config and --test-config are mutually exclusive.". `serve` retains its startup behavior: this conflict prints that message on stderr and exits 1; no transport flag prints usage and exits 2 (see §23.1).
 - All commands resolve repo root from CWD
 - Flags on every subcommand, given after the subcommand name: `--config <path>`, `--test-config [<json|path>]`

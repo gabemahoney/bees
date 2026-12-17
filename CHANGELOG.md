@@ -21,6 +21,8 @@ Changes:
 
 - **Breaking:** CLI flags must be spelled in full on every command, including `setup` and `serve`. Undocumented prefixes now return JSON `usage_error`, exit 2 and write nothing. Use the full flag spelling; exact flags, `--flag=value`, short flags and documented aliases remain supported (b.qhp).
 
+- **Breaking:** Each CLI flag may now be given only once per command, on every command including `setup` and `serve`; this covers `--config`, `--test-config` and zero-argument flags such as `--force`. A repeat (`--flag value` or `--flag=value`) returns JSON `usage_error` naming the flag, exit 2 and empty stderr, and reads or writes nothing. Give several IDs as one `--ids A B`; single occurrences, aliases, mutual exclusion and `-h`/`-V` are unchanged (b.3sk).
+
 ## 0.9.10 (2026-12-16)
 
 Changes:

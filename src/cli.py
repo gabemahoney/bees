@@ -13,6 +13,9 @@ import logging
 import re
 import sys
 import textwrap
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import partial
 from pathlib import Path
 from typing import NoReturn
 
@@ -72,13 +75,72 @@ logger = logging.getLogger(__name__)
 # Sentinel for update-ticket: absent flag = "do not change"
 _UNSET = "__UNSET__"
 
+# Subparsers create separate namespaces, but share one command's option occurrences.
+_seen_options: ContextVar[set[str] | None] = ContextVar("bees_seen_options", default=None)
+
+
+@contextmanager
+def _option_parse_scope():
+    token = _seen_options.set(set()) if _seen_options.get() is None else None
+    try:
+        yield
+    finally:
+        if token is not None:
+            _seen_options.reset(token)
+
+
+class _SingleUseAction(argparse.Action):
+    """Store a value or boolean constant, rejecting a second use of the option."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = _seen_options.get()
+        if seen is None:
+            raise RuntimeError("option action invoked outside a parse scope")
+        if option_string is not None:
+            if seen.intersection(self.option_strings):
+                parser.error(f"argument {option_string}: may be given only once")
+            seen.update(self.option_strings)
+        setattr(namespace, self.dest, self.const if self.nargs == 0 else values)
+
+
+def _add_single_use_argument(add_argument, *args, **kwargs):
+    action = kwargs.get("action", "store")
+    if action in ("store", "store_true", "store_false"):
+        kwargs["action"] = _SingleUseAction
+        if action != "store":
+            value = action == "store_true"
+            kwargs.update(nargs=0, const=value)
+            kwargs.setdefault("default", not value)
+    return add_argument(*args, **kwargs)
+
 
 class BeesArgumentParser(argparse.ArgumentParser):
-    """ArgumentParser that writes usage errors as JSON to stdout."""
+    """Parse exact, single-use options and write usage errors as JSON to stdout."""
 
     def __init__(self, *args, **kwargs):
         kwargs.setdefault("allow_abbrev", False)
         super().__init__(*args, **kwargs)
+
+    def add_argument(self, *args, **kwargs):
+        return _add_single_use_argument(super().add_argument, *args, **kwargs)
+
+    def add_argument_group(self, *args, **kwargs):
+        group = super().add_argument_group(*args, **kwargs)
+        group.add_argument = partial(_add_single_use_argument, group.add_argument)
+        return group
+
+    def add_mutually_exclusive_group(self, **kwargs):
+        group = super().add_mutually_exclusive_group(**kwargs)
+        group.add_argument = partial(_add_single_use_argument, group.add_argument)
+        return group
+
+    def parse_args(self, args=None, namespace=None):
+        with _option_parse_scope():
+            return super().parse_args(args, namespace)
+
+    def parse_known_args(self, args=None, namespace=None):
+        with _option_parse_scope():
+            return super().parse_known_args(args, namespace)
 
     def error(self, message):
         json.dump({"status": "error", "error_type": "usage_error", "message": message}, sys.stdout)
