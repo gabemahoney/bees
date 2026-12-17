@@ -613,9 +613,23 @@ MCP `update_ticket` likewise rejects `body: null` or an empty or whitespace-only
 
 ### Read matching body text
 
+`show-ticket` always returns the body (or `matches`). For one ticket's fields without its body, use `execute-freeform-query` with an `id=` stage and `report` (MCP `execute_freeform_query` takes the same YAML in `query_yaml`):
+
+```bash
+bees execute-freeform-query --query-yaml '{stages: [[id=b.amx]], report: [ticket_status, tags]}'
+```
+
 Use `show-ticket --match "BEGIN.*?END"` or MCP `show_ticket` with `match="BEGIN.*?END"` to extract text from each requested body. The CLI takes one regex value. Omitting it (or passing MCP `match: null`) returns the full body.
 
 Patterns use Python regular expressions with MULTILINE and DOTALL enabled: `.` crosses newlines and `^`/`$` anchor at line starts and ends. Inline flags can override these defaults. For example, `bees show-ticket --ids b.amx --match "(?-s:^#+ .*$)"` turns DOTALL off in that group and returns one match per heading line. Python rejects the global `(?-s)` form; use a scoped group `(?-s:...)` instead. Bodies are plain text; no headings, sections or markup are interpreted.
+
+To return text from a caller-chosen line up to the next line starting with caller-chosen text, or the body's end, use a lazy match and lookahead:
+
+```bash
+bees show-ticket --ids b.amx --match "^## Progress.*?(?=^## |\Z)"
+```
+
+Here `.*?` matches lazily and `(?=^## |\Z)` stops before the next line starting with `## ` or at body end. The chosen starting text is `## Progress`. MCP `show_ticket` accepts the same pattern in `match`. This is the caller's pattern; bees interprets no headings or sections.
 
 Each returned ticket omits `body` and instead has `matches`: a list of all non-empty, non-overlapping full match texts (group 0), in body order. Capture groups do not change the returned shape. Zero-width matches are skipped. Every other field, including resolved references, is returned as usual, and no ticket is written.
 

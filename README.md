@@ -27,6 +27,19 @@ You are now ready to start using Bees.
 - Append or edit body text with `append-ticket-body` and `edit-ticket-body`, using `--ids ID` or `--ticket-id ID` for one ticket
 - Extract body text with `show-ticket --match REGEX` (MCP `show_ticket`'s `match`) while keeping the ticket fields
 
+  `show-ticket` always returns the body (or `matches`). For fields without the body:
+
+  ```bash
+  bees execute-freeform-query --query-yaml '{stages: [[id=b.amx]], report: [ticket_status, tags]}'
+  ```
+
+  Caller patterns can match heading lines, or text from a chosen line up to the next line starting with chosen text or the body's end. The second uses a lazy match and lookahead; bees interprets no headings or sections:
+
+  ```bash
+  bees show-ticket --ids b.amx --match "(?-s:^#+ .*$)"
+  bees show-ticket --ids b.amx --match "^## Progress.*?(?=^## |\Z)"
+  ```
+
 🐝 **Simple but powerful YAML query pipeline designed for your agent**
 - Traverse parent/child and peer dependency relationships
 - Filter by status, ticket type, tags, title, hive, parent, ID, and priority (e.g. `priority<=1`, `priority=none`)

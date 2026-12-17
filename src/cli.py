@@ -1080,18 +1080,31 @@ def build_parser():
         "show-ticket",
         help="Retrieve one or more tickets",
         description=(
-            "Retrieve one or more tickets. Invalid-format IDs go to errors with id, reason and "
-            "error_type: invalid_ticket_id, except matching archived Long-Form IDs and bare GUIDs, "
-            "which stay in errors with error_type: archived_ticket and the hint message as reason; "
-            "other IDs are still reported. Even an all-invalid call returns status: success and "
-            "exits 0. An archived ticket's ID gets an archive_hints entry with its hive and file path."
+            "Always returns body (or matches). For fields without the body, use\n"
+            "execute-freeform-query with an id= stage and report, e.g.:\n"
+            "  bees execute-freeform-query --query-yaml '{stages: [[id=b.amx]], report: [ticket_status, tags]}'\n\n"
+            "Retrieve one or more tickets. Invalid-format IDs go to errors with id, reason\n"
+            "and error_type: invalid_ticket_id, except matching archived Long-Form IDs and\n"
+            "bare GUIDs, which stay in errors with error_type: archived_ticket and the hint\n"
+            "message as reason; other IDs are still reported. Even an all-invalid call\n"
+            "returns status: success and exits 0. An archived ticket's ID gets an\n"
+            "archive_hints entry with its hive and file path."
         ),
+        epilog=(
+            "Caller pattern examples (bees interprets no headings or sections):\n"
+            '  bees show-ticket --ids b.amx --match "(?-s:^#+ .*$)"\n'
+            r'  bees show-ticket --ids b.amx --match "^## Progress.*?(?=^## |\Z)"'
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p_show.add_argument("--ids", required=True, nargs="+", metavar="ID", help="One or more ticket IDs (e.g. b.amx t1.nha)")  # noqa: E501
     p_show.add_argument(
         "--match", metavar="REGEX",
         help="Return matches instead of body: all non-empty, non-overlapping full regex matches in body order. "
              "Python MULTILINE and DOTALL are enabled; use (?-s:^#+ .*$) to match heading lines with DOTALL off. "
+             r"Use ^## Progress.*?(?=^## |\Z) for text from a caller-chosen line up to the next line starting "
+             "with caller-chosen text, or body end: .*? is lazy and (?=...) is a lookahead. "
+             "These are caller patterns; bees interprets no headings or sections. "
              "Python rejects the global (?-s) form. Other fields stay unchanged. "
              "No match adds a per-ticket invalid_argument error (status success, exit 0); an invalid regex or "
              "empty pattern fails the request (invalid_argument, exit 1). Omit for full bodies.",
@@ -1328,6 +1341,8 @@ def build_parser():
             "Pass the query as one single-quoted argument in YAML flow style:\n"
             f"  bees execute-freeform-query --query-yaml '{QUERY_YAML_EXAMPLE}'\n"
             f"  bees execute-freeform-query --query-yaml '{REPORT_QUERY_YAML_EXAMPLE}'\n"
+            "For one ticket's fields without its body, use an id= stage and report:\n"
+            "  bees execute-freeform-query --query-yaml '{stages: [[id=b.amx]], report: [ticket_status, tags]}'\n"
             'Double-quote a term that contains , [ ] { } : or #, e.g. ["title~p[0-4]"].\n'
             # Raw string: the help must show two backslashes, which YAML double quotes read as one.
             r'Inside double quotes, write each regex backslash twice: ["title~\\[bug\\]"].'

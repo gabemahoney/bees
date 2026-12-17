@@ -17,6 +17,7 @@ SCOPE - Tests that belong here:
     execute_freeform_query help matches literal brackets when used as written
   - Multi-ID examples on CLI, sting, MCP tool descriptions and private MCP help references
     select two tickets and exclude a third
+  - Single-ticket field reports and caller-chosen body-excerpt examples across help and docs run on real fixtures
   - The undertaker query examples (MCP tool description, module docstring) parse
 
 SCOPE - Tests that DON'T belong here:
@@ -29,6 +30,7 @@ import asyncio
 import json
 import re
 import shlex
+from pathlib import Path
 
 import pytest
 import yaml
@@ -44,6 +46,7 @@ from src.query_parser import (
     VALID_REPORT_FIELDS,
     QueryParser,
 )
+from tests.helpers import write_ticket_file
 
 CLI_SURFACES = ["execute-freeform-query", "add-named-query", "sting"]
 MCP_SURFACES = ["mcp:execute_freeform_query", "mcp:add_named_query"]
@@ -56,8 +59,9 @@ def query_env(isolated_bees_env, tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
-    isolated_bees_env.create_hive("test")
+    hive = isolated_bees_env.create_hive("test")
     isolated_bees_env.write_config(child_tiers={"t1": ["Task", "Tasks"]})
+    return hive
 
 
 @pytest.fixture
@@ -79,6 +83,11 @@ def _run(cli_runner, argv):
 
 def _surface_text(cli_runner, surface):
     """Return public help text or a private mcp_help module reference."""
+    if surface.startswith("doc:"):
+        return (Path(__file__).resolve().parents[1] / surface.removeprefix("doc:")).read_text()
+    if surface == "module:show-ticket":
+        command = next(command for command in _help()["commands"] if command["name"] == "show_ticket")
+        return command["description"] + " " + " ".join(p["description"] for p in command["parameters"])
     if surface == "module:help-concepts":
         return _help()["concepts"]
     if surface == "module:help-description":
@@ -208,6 +217,9 @@ def test_help_examples_run_as_written(cli_runner, pupa_tickets, surface):
                 ],
                 key=lambda ticket: ticket["ticket_id"],
             )
+        elif any(term.startswith("id=") for stage in query["stages"] for term in stage):
+            expected = [{"ticket_id": bee_id, "ticket_status": "pupa", "tags": []}] if bee_id == "b.amx" else []
+            assert result["tickets"] == expected
         elif "report" in query:
             assert [(t["ticket_id"], t["title"], t["ticket_status"]) for t in result["tickets"]] == [
                 (bee_id, "Pupa Bee", "pupa")
@@ -243,3 +255,50 @@ def test_undertaker_query_examples_parse(doc):
     assert examples
     for example in examples:
         assert QueryParser().parse_and_validate(yaml.safe_load(example)).stages
+
+
+SMALL_READ_SURFACES = [
+    "show-ticket", "sting", "mcp:show_ticket", "module:show-ticket",
+    "doc:README.md", "doc:docs/PYPI_README.md", "doc:docs/advanced-usage.md", "doc:docs/PRD.md",
+]
+
+
+@pytest.mark.parametrize("surface", SMALL_READ_SURFACES + ["execute-freeform-query", "mcp:execute_freeform_query"])
+def test_field_only_example_reads_real_ticket(cli_runner, query_env, surface):
+    """Use the documented single-ID report as written, without loading the body into the response."""
+    hive = query_env
+    write_ticket_file(hive, "b.amx", status="pupa", tags=["chosen"], body="unwanted body")
+    write_ticket_file(hive, "b.xyz", status="pupa", tags=["other"])
+    text = " ".join(_surface_text(cli_runner, surface).split())
+    example = re.search(r"\{stages: \[\[id=b\.amx\]\], report: \[ticket_status, tags\]\}", text)
+    assert example, f"no field-only example in {surface}"
+    result = _run(cli_runner, ["execute-freeform-query", "--query-yaml", example.group()])
+    assert result["tickets"] == [{"ticket_id": "b.amx", "ticket_status": "pupa", "tags": ["chosen"]}]
+
+
+@pytest.mark.parametrize("surface", SMALL_READ_SURFACES)
+@pytest.mark.parametrize("suffix", [pytest.param("## Next\nexcluded", id="next-line"), pytest.param("", id="body-end")])
+def test_body_excerpt_example_reads_real_ticket(cli_runner, query_env, surface, suffix):
+    """The displayed lazy pattern stops before the next chosen line or at body end."""
+    text = " ".join(_surface_text(cli_runner, surface).split())
+    assert "(?-s:^#+ .*$)" in text
+    example = re.search(r"\^## Progress\.\*\?\(\?=\^## \|\\Z\)", text)
+    assert example, f"no lazy-match example in {surface}"
+    excerpt = "## Progress\nfirst\n### Detail\nsecond\n"
+    write_ticket_file(query_env, "b.amx", body="intro\n" + excerpt + suffix)
+    command = next((line.strip() for line in _surface_text(cli_runner, surface).splitlines()
+                    if line.strip().startswith("bees show-ticket") and example.group() in line), None)
+    argv = shlex.split(command)[1:] if command else ["show-ticket", "--ids", "b.amx", "--match", example.group()]
+    result = _run(cli_runner, argv)
+    assert result["tickets"][0]["matches"] == [excerpt if suffix else excerpt.rstrip("\n")]
+    assert "body" not in result["tickets"][0]
+
+
+def test_show_ticket_prd_help_excerpt_matches_cli(cli_runner):
+    """The PRD show-ticket help excerpt stays aligned with the rendered parser help."""
+    text = (Path(__file__).resolve().parents[1] / "docs/PRD.md").read_text()
+    excerpt = re.search(r"### `bees show-ticket`\s+```\n(.*?)```", text, re.S)
+    assert excerpt
+    help_text, code = cli_runner(["show-ticket", "--help"])
+    assert code == 0
+    assert " ".join(excerpt.group(1).split()) == " ".join(help_text.split())

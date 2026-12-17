@@ -282,7 +282,10 @@ def _help() -> dict[str, Any]:
         },
         {
             "name": "show_ticket",
-            "description": "Retrieve tickets; optional match replaces body with matches while retaining other fields. "
+            "description": "Retrieve tickets; always returns body (or matches). For fields without the body, "
+                           "use execute_freeform_query with an id= stage and report, e.g. "
+                           "{stages: [[id=b.amx]], report: [ticket_status, tags]}. "
+                           "Optional match replaces body with matches while retaining other fields. "
                            "No non-empty matches omits that ticket with a per-ID invalid_argument error; "
                            "other IDs still return with status success. An invalid regex, empty pattern or "
                            "non-string match returns a request-wide structured invalid_argument result.",
@@ -291,6 +294,9 @@ def _help() -> dict[str, Any]:
                 {"name": "match", "type": "str", "required": False,
                  "description": "Python regex with MULTILINE and DOTALL enabled. "
                                 "Use (?-s:^#+ .*$) to match heading lines with DOTALL off in that group. "
+                                r"Use ^## Progress.*?(?=^## |\Z) for text from a caller-chosen line up to the next "
+                                "line starting with caller-chosen text, or body end, using a lazy match and "
+                                "lookahead. These are caller patterns; bees interprets no headings or sections. "
                                 "Python rejects the global (?-s) form. "
                                 "Returns non-empty, non-overlapping full match texts in body order as matches. "
                                 "Bodies are plain text. Omitted or null returns full bodies."},
