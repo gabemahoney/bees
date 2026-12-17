@@ -17,7 +17,6 @@ from src.config import (
     canonicalize_scope_pattern,
     check_for_config_conflicts,
     check_schema_version,
-    check_scope_conflict,
     compute_scope_specificity,
     detect_hive_conflicts,
     find_all_matching_scopes,
@@ -251,9 +250,9 @@ class TestMatchScopePattern:
 
 
 class TestFindMatchingScope:
-    """Test find_matching_scope for first-match-wins resolution."""
+    """Test find_matching_scope selects the most-specific matching pattern."""
 
-    def test_first_match_wins(self):
+    def test_exact_scope_wins_with_exact_pattern_first(self):
         global_config = {
             "scopes": {
                 "/Users/dev/projects/bees": {"hives": {"specific": {}}},
@@ -300,8 +299,8 @@ class TestFindMatchingScope:
         result = find_matching_scope(Path("/repos/project"), config)
         assert result == "/repos/project/"
 
-    def test_tie_breaks_on_dict_insertion_order(self, mock_global_bees_dir):
-        """When two patterns have equal specificity, first in dict order wins."""
+    def test_disjoint_equal_specificity_scopes_select_only_matching_directory(self, mock_global_bees_dir):
+        """Equal specificity is valid when only one of the directories matches."""
         write_multi_scope_config(
             mock_global_bees_dir,
             {
@@ -2401,69 +2400,6 @@ class TestScopesOverlap:
     )
     def test_overlap(self, pattern_a, pattern_b, expected):
         assert scopes_overlap(pattern_a, pattern_b) == expected
-
-
-class TestCheckScopeConflict:
-    """Test check_scope_conflict detects patterns with the same bare prefix and wildcard tier.
-
-    Note: In practice, "same bare prefix + same wildcard tier" always produces the same
-    canonical form, so the conflict branch (step 5 in check_scope_conflict) is unreachable
-    with valid inputs — step 4 (canonical equality → re-use is valid → return None) always
-    fires first. The function is correct: re-using an existing scope is not an error. All
-    tests below return None because any candidate that would conflict is indistinguishable
-    from a re-use at the canonical level.
-    """
-
-    def test_identical_canonical_pattern_returns_none(self):
-        """Exact canonical match is not a conflict — it means re-use."""
-        config = {"scopes": {SCOPE_PATTERN_SHALLOW: {"hives": {}}}}
-        # Same pattern (identical canonical) → None
-        assert check_scope_conflict(SCOPE_PATTERN_SHALLOW, config) is None
-
-    def test_bare_and_trailing_slash_same_canonical_no_conflict(self):
-        """Bare path and trailing-slash form are the same canonical key."""
-        config = {"scopes": {SCOPE_PATTERN_EXACT: {"hives": {}}}}
-        # /repos/project canonicalizes to /repos/project/ — identical → None
-        assert check_scope_conflict(SCOPE_PATTERN_BARE, config) is None
-
-    @pytest.mark.parametrize(
-        "candidate,existing,expected_conflict",
-        [
-            pytest.param(
-                "/repos/project/other/*",
-                "/repos/project/alt/*",
-                None,
-                id="different_bare_prefix_same_tier_no_conflict",
-            ),
-            pytest.param(
-                "/repos/project/*",
-                "/repos/project/*",
-                None,
-                id="same_prefix_same_tier_exact_canonical_no_conflict",
-            ),
-            pytest.param(
-                "/repos/project/*",
-                "/repos/project/**",
-                None,
-                id="same_prefix_different_tier_no_conflict",
-            ),
-            pytest.param(
-                "/repos/project/worktree/*",
-                "/repos/project/**",
-                None,
-                id="different_segment_count_no_conflict",
-            ),
-        ],
-    )
-    def test_conflict_cases(self, candidate, existing, expected_conflict):
-        config = {"scopes": {existing: {"hives": {}}}}
-        assert check_scope_conflict(candidate, config) == expected_conflict
-
-    def test_empty_scopes_returns_none(self):
-        assert check_scope_conflict("/repos/project/*", {"scopes": {}}) is None
-
-    def test_missing_scopes_key_returns_none(self):
-        assert check_scope_conflict("/repos/project/*", {}) is None
 
 
 class TestDetectHiveConflicts:

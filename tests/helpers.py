@@ -14,6 +14,7 @@ import errno
 import importlib.util
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -73,6 +74,11 @@ def break_config_with_trailing_comma(config_path: Path) -> bytes:
     assert text.endswith("}"), text
     config_path.write_text(text[:-1].rstrip() + ",\n}\n")
     return config_path.read_bytes()
+
+
+def assert_scope_repair_hint(message: str) -> None:
+    """A twin-scope error must tell the caller how to consolidate the conflicting entries."""
+    assert re.search(r"\b(?:merge|consolidate)\b", message, re.IGNORECASE), message
 
 
 COMPAT_084_DIR = Path(__file__).parent / "fixtures" / "compat_0_8_4"

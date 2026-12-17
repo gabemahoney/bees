@@ -31,8 +31,6 @@ from .config import (
     check_for_config_conflicts,
     check_queen_elevation,
     check_schema_version,
-    check_scope_conflict,
-    compute_scope_specificity,
     config_load_error_result,
     find_all_matching_scopes,
     get_all_scopes_config,
@@ -40,10 +38,10 @@ from .config import (
     hive_not_found_error,
     invalidate_identity_cache,
     load_global_config,
-    match_scope_pattern,
     no_hives_visible_message,
     parse_scope_to_bees_config,
     resolve_owning_scope,
+    resolve_scope_key,
     scopes_overlap,
     serialize_bees_config_to_scope,
     update_global_config,
@@ -58,16 +56,6 @@ from .repo_context import get_repo_root, repo_root_context
 from .repo_utils import get_repo_root_from_path
 
 logger = logging.getLogger(__name__)
-
-
-def _find_exact_scope(repo_root: Path, global_config: dict) -> str | None:
-    """Return the scope pattern that matches repo_root exactly (no wildcards), or None."""
-    for pattern in global_config.get("scopes", {}):
-        if match_scope_pattern(repo_root, pattern):
-            _, wildcard_tier = compute_scope_specificity(pattern)
-            if wildcard_tier == 0:
-                return pattern
-    return None
 
 
 def _build_identity_dict(data: dict) -> dict:
@@ -282,7 +270,6 @@ async def colonize_hive_core(
             }
 
         # Step 1b: Scope validation (when caller provides an explicit scope)
-        canonical_scope: str | None = None
         if scope is not None:
             # 1b-i: validate pattern syntax
             try:
@@ -294,9 +281,6 @@ async def colonize_hive_core(
                     "error_type": "invalid_scope_pattern",
                     "validation_details": {"field": "scope", "provided_value": scope, "reason": str(e)},
                 }
-
-            # 1b-ii: canonicalize
-            canonical_scope = canonicalize_scope_pattern(scope)
 
         # Step 2: Determine repo root for downstream operations
         if repo_root is None:
@@ -318,32 +302,13 @@ async def colonize_hive_core(
                         "validation_details": {"field": "path", "provided_value": path, "reason": str(e)},
                     }
 
-        def validate_registration(global_config):
-            if canonical_scope is not None:
-                # 1b-iii: conflict check
-                conflicting = check_scope_conflict(canonical_scope, global_config)
-                if conflicting is not None:
-                    return {
-                        "status": "error",
-                        "message": f"Scope pattern conflicts with existing scope '{conflicting}'",
-                        "error_type": "conflicting_scope",
-                        "validation_details": {
-                            "field": "scope",
-                            "provided_value": scope,
-                            "canonical_value": canonical_scope,
-                            "conflicting_scope": conflicting,
-                        },
-                    }
+        scope_pattern = canonicalize_scope_pattern(scope) if scope is not None else str(repo_root)
 
+        def validate_registration(global_config):
             # Step 4: Cross-scope conflict detection
             # Determine the target scope and check all overlapping scopes
             # for a hive with the same normalized name.
-            if canonical_scope is not None:
-                target_scope = canonical_scope
-            else:
-                target_scope = _find_exact_scope(repo_root, global_config)
-                if target_scope is None:
-                    target_scope = str(repo_root)
+            target_scope = resolve_scope_key(scope_pattern, global_config)
 
             for candidate_scope, scope_data in global_config.get("scopes", {}).items():
                 if scopes_overlap(target_scope, candidate_scope):
@@ -490,7 +455,7 @@ async def colonize_hive_core(
                     error = validate_registration(global_config)
                     if error is not None:
                         return error
-                    pattern = canonical_scope or _find_exact_scope(repo_root, global_config) or str(repo_root)
+                    pattern = resolve_scope_key(scope_pattern, global_config)
                     scope_data = global_config.setdefault("scopes", {}).setdefault(pattern, {"hives": {}})
                     scope_data.setdefault("hives", {})[normalized_name] = serialize_bees_config_to_scope(
                         BeesConfig(hives={normalized_name: new_hive})
@@ -779,6 +744,8 @@ async def _list_hives(resolved_root: Path | None = None) -> dict[str, Any]:
         logger.info(f"Listed {len(hives_list)} hives")
         return {"status": "success", "hives": hives_list}
 
+    except CONFIG_ERRORS as e:
+        return config_load_error_result(e)
     except ValueError as e:
         error_msg = str(e)
         logger.error(f"Config validation error in list_hives: {error_msg}")
@@ -839,9 +806,10 @@ async def _abandon_hive(
             scope_data = global_config.get("scopes", {}).get(scope)
             if scope_data is None:
                 message = (
-                    f"No scope '{scope}' in ~/.bees/config.json. The scope must equal a key under \"scopes\""
-                    " exactly: colonize_hive's default key is the exact repo path with no trailing slash,"
-                    " and keys registered with a scope pattern end in /, /* or /**."
+                    f"No scope '{scope}' in the selected config file (config.json by default)."
+                    " Use the actual stored key under \"scopes\" exactly. Default colonization creates"
+                    " a bare repo-path key; an explicit scope creates a canonical key ending in /, /* or /**."
+                    " Both reuse an existing equivalent key without changing its spelling."
                 )
                 logger.error(message)
                 return {"status": "error", "error_type": "scope_not_found", "message": message}
@@ -854,6 +822,8 @@ async def _abandon_hive(
             # Find all scopes that define this hive
             try:
                 scope_keys = get_scope_key_for_hive(normalized_name, global_config, resolved_root)
+            except CONFIG_ERRORS:
+                raise
             except ValueError:
                 error = hive_not_found_error(
                     f"Hive '{hive_name}' (normalized: '{normalized_name}') does not exist in config",

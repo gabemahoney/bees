@@ -11,7 +11,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from src import config_transactions as transactions
 from src.cache import FileSignature, file_signature, trusted_signature
@@ -388,8 +388,8 @@ def find_matching_scope(repo_root: Path, global_config: dict) -> str | None:
     All matching patterns are collected; the one with the highest segment
     count and lowest wildcard_tier wins (exact match preferred over ``/*``
     preferred over ``/**``).  The sort key is ``(segment_count,
-    -wildcard_tier)``.  On a tie, the pattern that appears first in dict
-    insertion order wins.
+    -wildcard_tier)``. Canonically equivalent stored keys are invalid.
+    A routed queen write uses its owning scope instead.
 
     Args:
         repo_root: The repository root path to match
@@ -398,6 +398,7 @@ def find_matching_scope(repo_root: Path, global_config: dict) -> str | None:
     Returns:
         The matching scope pattern string, or None if no match
     """
+    _validate_scope_keys(global_config)
     scopes = global_config.get("scopes", {})
     owning_scope = get_owning_scope()
     if owning_scope is not None:
@@ -431,6 +432,7 @@ def find_all_matching_scopes(
         List of (pattern_string, parsed_BeesConfig) tuples sorted
         least-specific first (ascending specificity).
     """
+    _validate_scope_keys(global_config)
     scopes = global_config.get("scopes", {})
     matches: list[tuple[str, BeesConfig, tuple[int, int]]] = []
     for pattern, scope_data in scopes.items():
@@ -476,6 +478,7 @@ def hive_not_found_error(
 
 def no_hives_visible_message(repo_root: Path, global_config: dict) -> str:
     """Say why repo_root sees no hives: no matching scope, or none configured at all."""
+    _validate_scope_keys(global_config)
     has_hives = any(scope.get("hives") for scope in global_config.get("scopes", {}).values())
     if has_hives:
         scope_message = no_matching_scope_message(repo_root, global_config)
@@ -500,6 +503,8 @@ def resolve_owning_scope(
     """
     try:
         scopes = get_scope_key_for_hive(normalized_hive_name, global_config, repo_root)
+    except CONFIG_ERRORS:
+        raise
     except ValueError:
         return (None, hive_not_found_error(
             f"Hive '{normalized_hive_name}' does not exist in any scope visible to this repo.", repo_root, global_config
@@ -534,6 +539,7 @@ def get_scope_key_for_hive(normalized_hive_name: str, global_config: dict, repo_
     Raises:
         ValueError: If the hive name is not found in any matching scope
     """
+    _validate_scope_keys(global_config)
     scopes = global_config.get("scopes", {})
     result: list[str] = []
     for scope_key, scope_data in scopes.items():
@@ -676,34 +682,54 @@ def _bare_prefix(canonical: str) -> str:
     return canonical.rstrip("/")
 
 
-def check_scope_conflict(pattern: str, global_config: dict) -> str | None:
-    """Check whether *pattern* conflicts with an existing scope key.
+_ScopeConfigSource = Path | Literal["test-config", "proposed-config", "config-dictionary", "cached-config"]
 
-    A conflict exists when a different scope key has the same bare prefix
-    string **and** the same wildcard tier as *pattern* (after canonicalization).
-    In practice, this condition is equivalent to the canonical forms being
-    identical, so this function always returns ``None`` — identical canonical
-    forms are treated as valid re-use, not a conflict. The function is kept
-    for API compatibility and to make the re-use check explicit.
 
-    Args:
-        pattern: Candidate scope pattern to check.
-        global_config: The full global config dict with 'scopes' key.
-
-    Returns:
-        Always ``None`` — re-using an existing scope is valid, not an error.
-    """
-    canon_candidate = canonicalize_scope_pattern(pattern)
-
+def _validate_scope_keys(global_config: dict, *, source: _ScopeConfigSource = "config-dictionary") -> None:
+    """Reject distinct stored keys for one canonical scope, before filtering."""
     scopes = global_config.get("scopes", {})
-    for existing_key in scopes:
-        canon_existing = canonicalize_scope_pattern(existing_key)
+    # This check does not change existing handling of unrelated malformed data.
+    if not isinstance(scopes, dict):
+        return
+    seen: dict[str, str] = {}
+    for key in scopes:
+        if not isinstance(key, str):
+            continue
+        canonical = canonicalize_scope_pattern(key)
+        if canonical in seen:
+            if isinstance(source, Path):
+                location = str(source)
+                error_path = source
+            else:
+                location = {
+                    "test-config": "the supplied test config (--test-config JSON or file)",
+                    "proposed-config": "the proposed config change",
+                    "config-dictionary": "the supplied config dictionary",
+                    "cached-config": "the in-memory cached config",
+                }[source]
+                error_path = f"<{source}>"
+            remedy = f"Merge the two scope blocks into one key by hand in {location}."
+            if source == "proposed-config":
+                remedy = (
+                    "The proposed change was rejected before saving; the saved config is unchanged. "
+                    + remedy
+                )
+            raise ConfigLoadError(
+                error_path,
+                f"Invalid config in {location}: scope keys {seen[canonical]!r} and {key!r} "
+                f"both have canonical scope {canonical!r}. {remedy}",
+            )
+        seen[canonical] = key
 
-        # Exact canonical match → re-use, not a conflict
-        if canon_existing == canon_candidate:
-            return None
 
-    return None
+def resolve_scope_key(pattern: str, global_config: dict) -> str:
+    """Reuse an equivalent stored key, or retain the supplied spelling for creation."""
+    _validate_scope_keys(global_config)
+    canonical = canonicalize_scope_pattern(pattern)
+    for key in global_config.get("scopes", {}):
+        if canonicalize_scope_pattern(key) == canonical:
+            return key
+    return pattern
 
 
 def config_load_error_result(exc: ConfigLoadError | ConfigConflictError | ConfigHardLinkError) -> dict:
@@ -724,7 +750,8 @@ def _default_global_config() -> dict:
     return {"scopes": {}, "schema_version": GLOBAL_SCHEMA_VERSION}
 
 
-def _validate_global_config(data: dict) -> None:
+def _validate_global_config(data: dict, *, source: _ScopeConfigSource = "config-dictionary") -> None:
+    _validate_scope_keys(data, source=source)
     # Ensure scopes key exists
     if "scopes" not in data:
         data["scopes"] = {}
@@ -787,6 +814,7 @@ def load_global_config() -> dict:
     global _GLOBAL_CONFIG_CACHE
     with _TEST_CONFIG_LOCK:
         if _GLOBAL_CONFIG_OVERRIDE is not None:
+            _validate_scope_keys(_GLOBAL_CONFIG_OVERRIDE, source="test-config")
             return _GLOBAL_CONFIG_OVERRIDE
     path = _selected_config_path()
     try:
@@ -801,11 +829,12 @@ def load_global_config() -> dict:
             and signature == cached.signature
             and not transactions.successor_exists(path, cached.revision)
         ):
+            _validate_scope_keys(cached.data, source="cached-config")
             return cached.data
         _clear_global_config_cache()
         cache_signature = trusted_signature(signature) if signature is not None else None
         head = transactions.discover_head(path, _default_global_config())
-        _validate_global_config(head.data)
+        _validate_global_config(head.data, source=path)
         if head.revision > 0 and not head.foreign and head.published_revision != head.revision:
             transactions.publish_head(path, _default_global_config(), head.revision)
             # A failed publication must be retried by the next reader, even if
@@ -851,8 +880,11 @@ def update_global_config(mutate: Callable[[dict], Any]) -> ConfigUpdateResult:
 def _update_global_config(mutate: Callable[[dict], Any], *, validate: bool = True) -> ConfigUpdateResult:
     with _TEST_CONFIG_LOCK:
         if _GLOBAL_CONFIG_OVERRIDE is not None:
+            if validate:
+                _validate_scope_keys(_GLOBAL_CONFIG_OVERRIDE, source="test-config")
             data = deepcopy(_GLOBAL_CONFIG_OVERRIDE)
             value = mutate(data)
+            _validate_scope_keys(data, source="proposed-config")
             data.pop(transactions.STAMP, None)
             _GLOBAL_CONFIG_OVERRIDE.clear()
             _GLOBAL_CONFIG_OVERRIDE.update(data)
@@ -865,9 +897,10 @@ def _update_global_config(mutate: Callable[[dict], Any], *, validate: bool = Tru
         except OSError as exc:
             raise ConfigLoadError(path, f"Cannot read {path}: {exc}") from exc
         if validate:
-            _validate_global_config(head.data)
+            _validate_global_config(head.data, source=path)
         data = deepcopy(head.data)
         value = mutate(data)
+        _validate_scope_keys(data, source="proposed-config")
         data.pop(transactions.STAMP, None)
         if data == head.data:
             warning = None
@@ -1308,6 +1341,7 @@ def get_all_scopes_config(global_config: dict) -> dict[str, BeesConfig]:
     Returns:
         Mapping of scope_pattern → BeesConfig. Empty dict when no scopes.
     """
+    _validate_scope_keys(global_config)
     result: dict[str, BeesConfig] = {}
     for pattern, scope_data in global_config.get("scopes", {}).items():
         result[pattern] = parse_scope_to_bees_config(scope_data)

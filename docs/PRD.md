@@ -329,7 +329,7 @@ Scope keys are directory path patterns with optional wildcards:
 - `**`: matches recursively across path segments
 - Exact path: matches only that directory
 
-First matching scope wins (declaration order).
+The most specific matching scope wins. Two keys for the same scope are an invalid config.
 
 ### 6.4 Three-Level Fallback Pattern
 

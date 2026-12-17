@@ -133,7 +133,7 @@ All scope patterns reduce to one of three canonical forms:
 - **Single-level wildcard** (`/foo/*`): matches any immediate child directory of the prefix — exactly one path segment deeper. It does not match the prefix directory itself or any grandchildren.
 - **Recursive wildcard** (`/foo/**`): matches the prefix directory itself and any descendant directory at any depth.
 
-**Canonicalization rules**: `canonicalize_scope_pattern()` strips any trailing `/**`, `/*`, or `/` suffix from a raw pattern, then re-appends the appropriate suffix. A raw pattern with no recognized suffix is assigned the trailing-slash (exact) form. This means that `/foo`, `/foo/`, and any variant with redundant suffixes all reduce to the same canonical representation before any comparison or storage operation.
+`canonicalize_scope_pattern()` keeps a terminal `/`, `/*` or `/**` and appends `/` to a bare path. For comparison, `/foo` and `/foo/` both mean `/foo/`. `colonize_hive` reuses an equivalent key exactly as stored. When creating a key, it uses the bare repo path by default and the canonical form for an explicit `scope`.
 
 ### Specificity
 
@@ -142,31 +142,26 @@ When multiple scope patterns match a repository root, the most specific pattern 
 1. **Segment count** (primary): the number of literal path segments in the bare prefix (the pattern minus its wildcard suffix). More segments means higher specificity.
 2. **Wildcard tier** (secondary): a numeric rank for the terminal wildcard — exact/trailing-slash = 0, `/*` = 1, `/**` = 2. Within the same segment count, a lower wildcard tier is more specific: an exact/trailing-slash match (0) outranks `/*` (1), which outranks `/**` (2).
 
-When two patterns produce identical `(segment_count, wildcard_tier)` values, the pattern that appears first in config dict insertion order wins silently (no error is raised).
+**One key per canonical scope.** Two stored keys for the same canonical scope make the entire config invalid, even if neither key matches the current repo. Reads and writes that consult scopes fail with `config_load_error` before scope selection. The “Invalid config” message names both keys, their canonical scope and the source. Merge the two blocks by hand under one key in that source; [Scopes](../advanced-usage.md#scopes) gives the steps. There is no automatic migration: `update-config` loads the config with the same check and fails with the same error.
 
 ### Conflict Detection
 
-A **conflict** exists between a candidate pattern and an existing scope key when both canonicalize to the same bare prefix **and** the same wildcard tier, but the raw strings differ. A conflict is blocked because it would create an ambiguous duplicate scope — there is no way for specificity rules to distinguish them. An exact canonical match (same raw string after canonicalization) is not a conflict; it means the candidate can reuse the existing scope.
+Distinct scopes can match the same repo. For example, `/foo/**` and `/foo/` both match `/foo`. The exact scope supplies the repo settings, and both contribute hives.
 
-**Overlap** is a distinct, permitted condition. Two patterns overlap when they can match the same repository root path. Overlap is determined by whether one pattern's prefix is an ancestor of the other's, and whether the ancestor's wildcard tier reaches the child's depth:
-
-- A `/**` pattern overlaps with any pattern whose prefix starts with its own prefix (any depth).
-- A `/*` pattern overlaps with patterns whose prefix is exactly one level deeper.
-- An exact/trailing-slash pattern overlaps with nothing below its own prefix.
-
-Overlap is allowed and resolved at runtime by specificity ordering — the more specific pattern wins for any given repository root. Conflict, by contrast, is blocked at write time because no specificity difference exists to resolve it.
+For registration, `scopes_overlap()` treats identical bare prefixes as overlapping. For a descendant prefix, `/**` reaches any depth, `/*` reaches one level and an exact path reaches no descendants. Bees rejects a duplicate normalized hive name in overlapping scopes. See [Hive Name Conflict Rule](#hive-name-conflict-rule).
 
 ### Functions
 
 - `match_scope_pattern(repo_root: Path, pattern: str) -> bool`: Check whether repo_root matches a scope pattern; results are cached per pattern
-- `find_matching_scope(repo_root: Path, global_config: dict) -> str | None`: Return the most-specific scope pattern that matches repo_root; on specificity tie, first in insertion order wins
-- `find_all_matching_scopes(repo_root: Path, global_config: dict) -> list[tuple[str, BeesConfig]]`: Return all scope patterns that match repo_root, ordered from least-specific to most-specific
-- `get_scoped_config(repo_root) -> BeesConfig | None`: Load global config, match scope by specificity, return BeesConfig
+- `find_matching_scope(repo_root: Path, global_config: dict) -> str | None` returns the most specific matching key, or the owning key for a routed queen write.
+- `find_all_matching_scopes(repo_root: Path, global_config: dict) -> list[tuple[str, BeesConfig]]` returns matching scopes from least to most specific, with the owning scope last for a routed queen write.
+- `get_scoped_config(repo_root) -> BeesConfig | None` merges hives from those scopes and takes non-hive settings from the most specific scope or the routed owner.
 - `canonicalize_scope_pattern(pattern: str) -> str`: Convert a raw scope pattern to its canonical form
 - `validate_scope_pattern(pattern: str) -> None`: Raise ValueError if the pattern contains wildcards in invalid positions (only terminal `/*` or `/**` are allowed)
 - `compute_scope_specificity(pattern: str) -> tuple[int, int]`: Return a `(segment_count, wildcard_tier)` tuple for ranking patterns by specificity
-- `scopes_overlap(pattern_a: str, pattern_b: str) -> bool`: Return True if the two scope patterns can match the same repository root
-- `check_scope_conflict(pattern: str, global_config: dict) -> str | None`: Return the first existing scope key that conflicts with the candidate pattern, or None if no conflict exists
+- `scopes_overlap(pattern_a: str, pattern_b: str) -> bool` checks for overlap when registering a hive.
+- `_validate_scope_keys(global_config, *, source="config-dictionary")` raises `ConfigLoadError` for duplicate canonical scopes. Loaders, selectors and writers share this check.
+- `resolve_scope_key(pattern: str, global_config: dict) -> str` validates the keys and returns the equivalent stored key if present. Otherwise it returns the supplied spelling for creation.
 
 ## Child Tiers Configuration
 
@@ -292,17 +287,16 @@ The `get_types` MCP tool (and `bees get-types` CLI command) reads raw `child_tie
 
 **Return value**:
 - `global`: The raw `child_tiers` from the top-level config (dict or null)
-- `scope`: The raw `child_tiers` from the most-specific matching scope block (dict or null); on a specificity tie, the first in insertion order wins, as with `set_types` targeting `repo_scope`
+- `scope`: The raw `child_tiers` from the most-specific matching scope block (dict or null)
 - `hives`: A dictionary mapping each normalized hive name to its raw `child_tiers` (dict or null per hive)
 
 All values are raw/stored — not resolved through the fallback chain. Null indicates the key is absent or unset at that level. `{}` (empty dict) indicates explicitly configured bees-only mode. Every hive registered in any scope that matches the repo root appears in the `hives` dictionary regardless of whether it has explicit child_tiers. When a hive name appears in multiple matching scopes, the most-specific scope's entry wins.
 
 **Scope targets**:
-- Uses `find_matching_scope()` for the raw `scope` value, preserving the same selection and tie-break as `set_types` targeting `repo_scope`
-- Uses `find_all_matching_scopes()` only for the hive merge, iterating in ascending specificity and applying last-write-wins for duplicate names (including specificity ties)
-- Returns `no_matching_scope` error if no scope pattern matches
+- `find_matching_scope()` selects the raw `scope` value, as it does for `set_types` writes to `repo_scope`.
+- `find_all_matching_scopes()` supplies the hives from all matching scopes.
 
-**Error types**: `no_matching_scope`
+**Errors** include `no_matching_scope` when no pattern matches and `config_load_error` for [duplicate scope keys](#specificity).
 
 **CLI examples**:
 
@@ -331,12 +325,13 @@ The `set_types` MCP tool (and `bees set-types` CLI command) writes or removes th
 
 **Write path**: Global and repo-scope writes use `update_global_config()` to validate and mutate fresh state, retrying if another config writer commits first (see [Atomic Write Strategy](#atomic-write-strategy)). Hive-level writes use `write_identity()` to update the hive's `.hive/identity.json` and invalidate its identity cache.
 
-**Validation ordering** (per SR-2.3):
-1. Parameter checks (`invalid_scope`, `conflicting_params`, `missing_child_tiers`, `missing_hive_name`) — before any config load
-2. `invalid_child_tiers` validation via `_parse_child_tiers_data()` — after parameter checks, before config load
-3. Config load and write
+**Validation order inside `_set_types` (SR-2.3)**. CLI and MCP load the config first to check write access. Hive routing can load it again. Either check can return `config_load_error` before the setter body runs.
 
-**Error types**: `invalid_scope`, `missing_hive_name`, `hive_not_found`, `no_matching_scope`, `invalid_child_tiers`, `missing_child_tiers`, `conflicting_params`
+1. Check the scope, required arguments and conflicting options.
+2. Validate supplied tiers with `_parse_child_tiers_data()`.
+3. Load fresh state and apply the write.
+
+**Error types**: `invalid_scope`, `missing_hive_name`, `hive_not_found`, `no_matching_scope`, `invalid_child_tiers`, `missing_child_tiers`, `conflicting_params`, `config_load_error`
 
 **Implementation**: See `_set_types()` in `src/mcp_ticket_ops.py`.
 
@@ -369,7 +364,7 @@ The hive registry tracks all registered hives within a scope, mapping normalized
 The `child_tiers` and `status_values` keys in identity.json are the authoritative source for hive-level overrides of these settings. Absent keys mean the hive inherits from scope/global. See the Child Tiers Configuration and Status Values Configuration sections for resolution semantics.
 
 **Operations**:
-- `colonize_hive(name, path, child_tiers=None)`: Register new hive, create identity marker, write to global config. Creates the repo's exact-path scope if none exists. When the repo's exact scope exists, only that scope's own data is read and rewritten (hives from glob scopes are not copied in, its named `queries` are kept). Optional `child_tiers` parameter allows setting per-hive tier configuration at creation time (see Hive Colonization section below).
+- [`colonize_hive`](#scope-parameter-semantics) registers a hive and creates its identity marker. It updates only the target scope, preserving its named queries and leaving inherited hives in their own scopes.
 - `abandon_hive(name, scope=None)`: Remove from all matching scopes' hive registries, or only from the scope named by `scope`, leave filesystem intact. A modified scope left fully empty is deleted. See abandon_hive Multi-Scope Behavior below.
 - `rename_hive(old_name, new_name)`: Update scope registry and identity marker. Ticket IDs are globally unique and NOT rewritten during rename. When the hive exists in exactly one matching scope (the "owning scope"), the operation targets that scope automatically. Error types: `config_conflict` (hive exists in multiple overlapping scopes — use `abandon_hive` to resolve), `hive_not_found` (hive is not visible to the current repo).
 - `sanitize_hive(name)`: Validate and auto-fix malformed tickets in a hive. When the hive exists in exactly one matching scope (the owning scope), the operation targets that scope automatically. Error types: `config_conflict` (hive exists in multiple overlapping scopes — use `abandon_hive` to resolve), `hive_not_found` (hive is not visible to the current repo).
@@ -395,12 +390,9 @@ Hive names are normalized to ensure consistent identification across the system 
 - "Multi Word Name" → "multi_word_name"
 - "2024-project" → "_2024_project"
 
-**Collision Prevention**:
-- `colonize_hive_core` performs a pre-write cross-scope conflict check: before any filesystem writes, it scans all global scopes for overlapping scope patterns with the same normalized hive name
-- `duplicate_hive_name` is returned when the same normalized name exists in the exact same scope pattern
-- `cross_scope_hive_conflict` is returned when the same normalized name exists in an overlapping (but not identical) scope pattern
-- Non-overlapping scopes may freely define the same hive name without conflict
-- Display names are preserved in `HiveConfig.display_name` for UI/reports
+**Collision prevention**. `colonize_hive_core` checks the normalized name against overlapping scopes before creating the `.hive` marker. Path validation may already have created missing parent directories. See [scope parameter semantics](#scope-parameter-semantics) for retries and errors.
+
+`HiveConfig.display_name` preserves the original name for display and reports.
 
 ## Config API
 
@@ -410,7 +402,7 @@ The config module provides a type-safe dataclass API for all config operations.
 - `load_global_config() -> dict`: Read the validated logical head, including committed changes not yet published to `config.json`, and strip the internal `config_revision` stamp. With no publication or claims, returns the default empty config. Unloadable files raise `ConfigLoadError` (see [Unloadable Config File](#unloadable-config-file)). Reads also help publish pending commits.
 - `update_global_config(mutate) -> ConfigUpdateResult`: Apply a callback to a private copy of fresh state and commit its changes. Put config-dependent validation inside the callback, since contention can cause it to run again. See [Atomic Write Strategy](#atomic-write-strategy).
 - `ConfigUpdateResult`: Holds the callback's `value`, resulting unstamped `config`, new `revision` (None for no-op or in-memory updates), and optional publication `warning`. Its `response()` adds the warning to a CLI/MCP result's `warnings` list.
-- `save_global_config(global_config: dict) -> ConfigUpdateResult`: Deliberate full replacement for tests/tooling, committed through the transaction protocol. Production commands use mutations; retrying a stale replacement would discard unrelated changes.
+- `save_global_config(global_config: dict) -> ConfigUpdateResult`: Deliberate full replacement for tests/tooling, committed through the transaction protocol. It checks the replacement for duplicate canonical scopes even when replacing invalid state. Production commands use mutations because retrying a stale replacement would discard unrelated changes.
 
 **Read cache**: `load_global_config()` captures data, selected-path file signature and logical revision in one immutable cache entry, so concurrent invalidation cannot mix their provenance. The signature uses the [racy-timestamp guard](caching.md#freshness-check): files modified within the last 3 seconds are re-read. Before every cached return, the loader also checks the permanent successor claim; an unchanged `config.json` alone does not establish freshness. A pending head is returned and publication is attempted; after a helping attempt, the cache remains untrusted so the next read retries discovery/publication. Commits, selected-path changes through `set_config_path()`, and `set_test_config_override()` clear the global cache.
 
@@ -428,18 +420,20 @@ Each hive's `.hive/identity.json` keeps its existing signature-based cache, keye
 
 A config file that exists but cannot be loaded is an error, never an empty config; a failed transaction load commits nothing.
 
-**What counts**: `load_global_config()` raises `ConfigLoadError` (a `ValueError` subclass with a `path` attribute) when the publication has malformed JSON (an empty file included), when its top-level value is not a JSON object, or when it cannot be read: invalid UTF-8, a directory at the path, or any other OS error, such as `~/.bees` not being readable. An unreadable or invalid selected head claim also fails the load. The message names the file and the problem; for a parse error or a wrong top-level type it also says bees will not overwrite the file. With no committed claims, a missing file, a missing `~/.bees` directory, or `~/.bees` being a regular file returns the default empty config. Pending claims remain authoritative even if the publication is missing. The first changing transaction creates the publication. A file that parses but holds an invalid global setting still raises a plain `ValueError`, not a `ConfigLoadError`.
+**What counts**: `load_global_config()` raises `ConfigLoadError` (a `ValueError` subclass with a `path` attribute) when the publication has malformed JSON (an empty file included), when its top-level value is not a JSON object, or when it cannot be read: invalid UTF-8, a directory at the path, or any other OS error, such as `~/.bees` not being readable. An unreadable or invalid selected head claim also fails the load. The message names the file and the problem; for a parse error or a wrong top-level type it also says bees will not overwrite the file. With no committed claims, a missing file, a missing `~/.bees` directory, or `~/.bees` being a regular file returns the default empty config. Pending claims remain authoritative even if the publication is missing. The first changing transaction creates the publication. Invalid global settings such as a non-boolean `delete_with_dependencies` raise a plain `ValueError`.
+
+[Duplicate canonical scopes](#specificity) raise `ConfigLoadError` even in valid JSON. Bees checks all scope keys on load, including cache hits and test overrides. It checks both the input and proposed result of each ordinary mutation. The error’s `path` identifies the selected file or the in-memory source (`<test-config>`, `<cached-config>`, `<config-dictionary>` or `<proposed-config>`). For `<proposed-config>`, bees rejects the change before saving and leaves the saved config unchanged.
 
 **Failed-load boundary**: A failed transaction load commits none of the attempted config mutation and does not replace malformed config content. An initially unloadable config prevents `colonize_hive` from creating its marker. Colonize loads again inside the fresh registration transaction, however, and that later load can fail after the marker was written. Markers and other external files are outside the config transaction; a config error does not establish that no earlier filesystem effects occurred. Malformed content needs manual repair. Separately, a successful load can help publish an existing valid commit.
 
-**Recovery**: A load that raises `ConfigLoadError` drops the read cache and caches nothing. Once the file is fixed, the next call loads it, with no restart of a running server. `--test-config` is unaffected, since its in-memory override never reads the file.
+**Recovery**: A failed file or cache load clears the read cache. Once the file is fixed, the next call loads it without a server restart. For `<test-config>`, correct the supplied JSON or file and invoke bees again.
 
 **Result shape**: `config_load_error_result()` builds the structured error `{"status": "error", "error_type": "config_load_error", "message": ..., "path": ...}`. Each entry point reports it its own way:
 
 | Entry point | Behavior |
 |---|---|
-| CLI subcommands (except `bees sting`) | `main()` prints the error JSON to stdout and exits 1 |
-| `bees serve --http` | Prints the error JSON on stdout (plus a one-line message naming `~/.bees/mcp.log` on stderr) and exits 1 at startup, before the server starts |
+| CLI subcommands other than `serve` and `sting` | `main()` prints the error JSON to stdout and exits 1 |
+| `bees serve --http` | A `ConfigLoadError` at startup produces JSON on stdout and exit 1. The initial global and scoped load handlers also name the log on stderr. The extra port lookup without `--port` omits that line. See [startup diagnostics](mcp_server.md#startup-diagnostics) for plain `ValueError` and override input errors. |
 | `bees serve --stdio` | Starts anyway; tool calls return the error until the file is fixed (see [mcp_server.md](mcp_server.md#available-mcp-tools)) |
 | `check_for_config_conflicts()` and `check_schema_version()` | Return the error dict |
 | Undertaker scheduler | `_fire` catches any `ValueError` from loading the config (a `ConfigLoadError`, or an invalid setting such as `"delete_with_dependencies": "yes"`), logs it and skips that run, so the scheduler thread keeps going; the next interval re-reads the file and resumes once it is fixed |
@@ -608,12 +602,13 @@ The `set_status_values` MCP tool (and `bees set-status-values` CLI command) writ
 - **Empty list equals unset**: Passing `status_values=[]` is treated identically to `unset=True` — the `status_values` key is removed from the target level rather than written as an empty list
 - **Deduplication**: Duplicate entries are silently removed, preserving first occurrence (e.g., `["open", "open", "done"]` → `["open", "done"]`)
 
-**Validation ordering**:
-1. Parameter checks (`invalid_scope`, `conflicting_params`, `missing_status_values`, `missing_hive_name`) — before any config load
-2. `invalid_status_values` validation — after parameter checks, before config load
-3. Config load and write
+**Validation order inside `_set_status_values`**. CLI and MCP load the config to check write access before calling the setter. Hive routing can load it again. Either check can return `config_load_error` before these steps.
 
-**Error types**: `invalid_scope`, `missing_hive_name`, `hive_not_found`, `no_matching_scope`, `invalid_status_values`, `missing_status_values`, `conflicting_params`
+1. Check the scope, required arguments and conflicting options.
+2. Treat an empty list as unset, then validate and deduplicate any remaining values.
+3. Load fresh state and apply the write.
+
+**Error types**: `invalid_scope`, `missing_hive_name`, `hive_not_found`, `no_matching_scope`, `invalid_status_values`, `missing_status_values`, `conflicting_params`, `config_load_error`
 
 **Examples**:
 
@@ -649,10 +644,9 @@ The `get_status_values` MCP tool (and `bees get-status-values` CLI command) read
 All values are raw/stored — not resolved through the fallback chain. Null indicates the key is absent or unset at that level. Every hive registered in any scope that matches the repo root appears in the `hives` dictionary, whether or not it has explicit status_values. When a hive name is registered in more than one matching scope, the most-specific scope's entry wins.
 
 **Scope targets**:
-- Uses `find_all_matching_scopes()` to collect every scope block that matches the repo root, least to most specific
-- Returns `no_matching_scope` error if no scope pattern matches
+- `find_all_matching_scopes()` supplies the hives from all matching scopes and the most specific scope for the raw `scope` value.
 
-**Error types**: `no_matching_scope`
+**Errors** include `no_matching_scope` when no pattern matches and `config_load_error` for [duplicate scope keys](#specificity).
 
 **CLI examples**:
 
@@ -826,17 +820,12 @@ The `colonize_hive` MCP tool creates and registers new hives with optional per-h
 
 ### scope Parameter Semantics
 
-The `scope` parameter controls which scope key the hive is registered under in `~/.bees/config.json`.
+By default, `colonize_hive` targets the exact repo root even when a wildcard matches. An explicit `scope` selects an exact path or a shared wildcard pattern. Only terminal `/*` and `/**` wildcards are valid.
 
-**When omitted (None, default)**: The hive is registered under an exact-path scope derived from the current repo root. If the repo's exact-path scope does not exist (even when a glob scope matches the repo root), it is created automatically.
-
-**When provided**: The hive is registered directly under the given scope key. The pattern must be a valid canonical scope form — exact/trailing-slash (e.g. `/projects/myrepo/`), single-level wildcard (`/projects/*`), or recursive wildcard (`/projects/**`). If the scope key does not yet exist in config, it is created. Use this to share a hive across multiple repos that all fall under a common wildcard scope.
-
-**Scope validation order**:
-1. Pattern syntax is validated — wildcards are only allowed as terminal `/*` or `/**` suffixes. Violations return `invalid_scope_pattern`.
-2. The normalized hive name is checked against all scope keys that overlap the candidate pattern. If the same name exists in the exact same scope, `duplicate_hive_name` is returned. If it exists in an overlapping but different scope, `cross_scope_hive_conflict` is returned. Non-overlapping scopes may freely share the same hive name.
+Before registration and on every transaction retry, `resolve_scope_key()` looks for the [equivalent stored key](#canonical-forms). For example, if `/projects/myrepo` exists, passing `/projects/myrepo/` adds the hive to that same block. Bees checks the normalized hive name against the selected scope and all overlapping scopes.
 
 **Error types**:
+- `config_load_error` for duplicate canonical scope keys in the config
 - `invalid_scope_pattern`: The scope string contains wildcards in invalid positions (mid-path or without a leading `/`)
 - `duplicate_hive_name`: The normalized hive name already exists in the exact same scope pattern
 - `cross_scope_hive_conflict`: The normalized hive name already exists in an overlapping (but not identical) scope, which would make the hive inaccessible or ambiguous for repos that match both scopes
@@ -1004,7 +993,7 @@ The flag accepts three value forms:
 
 ### Schema Validation
 
-After resolving the config dict from whichever form is provided, the dict is validated (must contain `schema_version` and `scopes` keys at minimum) before dispatch or server startup. Files are decoded as UTF-8. Resolution failures exit before any command runs or global config is read or written.
+After resolving the config dict from whichever form is provided, the dict is validated (must contain `schema_version` and `scopes` keys at minimum) before dispatch or server startup. Files are decoded as UTF-8. Resolution failures exit before any command runs or global config is read or written. Bees checks [scope key uniqueness](#specificity) when it loads the override. HTTP loads it at startup, while stdio loads it on demand.
 
 Outside `serve`, failures print one JSON object on stdout with only `status: error`, `error_type` and `message`, and leave stderr empty. Malformed inline JSON is `usage_error` (exit 2). Missing or unreadable files, invalid UTF-8, invalid JSON in files (including empty files), and values missing the required object keys are `invalid_argument` (exit 1). Messages name `--test-config`, the reason and, for file errors, the path, without echoing file contents. The `--config`/`--test-config` usage error takes precedence over resolution.
 
@@ -1045,7 +1034,7 @@ When multiple scope patterns in the global config match a repository root, bees 
 
 ### Multi-Scope Hive Collection
 
-The function `find_all_matching_scopes()` returns every scope pattern that matches the current repo root, ordered from least-specific to most-specific. Bees iterates these scopes and merges their hive registries into a single view. When the same normalized hive name appears in multiple matching scopes, the most-specific scope wins (last-write-wins during iteration). The `list_hives` tool returns a `scope` field on each hive entry indicating which scope pattern owns the definition.
+Bees merges hives from matching scopes in order of increasing specificity. For operations that allow duplicate hive names, such as `get_types` and `get_status_values`, the more specific definition takes precedence. `list_hives` checks for hive name conflicts before listing hives.
 
 ### Hive Name Conflict Rule
 
@@ -1090,7 +1079,7 @@ Each hive entry returned by `list_hives` includes a `scope` field — the scope 
 The `abandon_hive` tool removes a hive from the config registry across all matching scopes in a single operation. Its success response includes two fields that reflect this multi-scope behavior:
 
 - `scopes_modified` (int): The count of scope patterns from which the hive was removed. A value of 1 means the hive existed in a single scope; a value of 2 or more indicates the hive was defined in multiple overlapping scopes (the conflict scenario).
-- `scopes` (list of strings): The scope pattern strings that were modified. Each entry is a canonical scope pattern from which the hive entry was removed.
+- `scopes` (list of strings) contains the actual stored keys from which bees removed the hive.
 
 Inside one `update_global_config()` mutation, the tool uses `get_scope_key_for_hive()` to find all matching scopes in fresh state, removes the hive from each, and drops any scope left empty. A retry repeats selection and validation against the new head.
 
@@ -1100,7 +1089,7 @@ Inside one `update_global_config()` mutation, the tool uses `get_scope_key_for_h
 
 **Error types**:
 - `hive_not_found` — without `scope`, the normalized hive name does not exist in any scope matching the current repo root; with `scope`, it is not in that scope's `hives` (the message names the hive and scope, without the unmatched-directory text).
-- `scope_not_found` — `scope` is not a key in the config's `scopes`. The message says it must equal a key exactly: `colonize_hive`'s default key is the exact repo path with no trailing slash, and keys registered with a scope pattern end in `/`, `/*` or `/**`.
+- `scope_not_found` — copy the key exactly from `scopes` in the selected config. `/foo` and `/foo/` are equivalent for [colonization](#scope-parameter-semantics), but only the stored spelling selects the scope for removal.
 
 Neither error commits an abandonment mutation. Loading config can still help publish previously committed state.
 

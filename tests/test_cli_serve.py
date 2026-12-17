@@ -35,8 +35,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from src.cli import build_parser, handle_serve
-from src.config import load_global_config
+from src.config import GLOBAL_SCHEMA_VERSION, load_bees_config, load_global_config, set_config_path
 from src.serve_deps import check_serve_dependencies, pip_fix_command
+from tests.helpers import assert_scope_repair_hint
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -563,6 +564,45 @@ class TestHttpTransport:
         self.server.uvicorn_run.assert_not_called()
         self.server.start.assert_not_called()
         assert config_path.read_text() == "{invalid json"
+
+    @pytest.mark.parametrize("load_phase", ["initial", "scoped"])
+    def test_http_refuses_canonical_twins(self, capsys, mock_global_bees_dir, load_phase):
+        """Twins present initially or introduced before the scoped load prevent HTTP startup."""
+        config_path = mock_global_bees_dir / "config.json"
+        root = str(self.server.repo_root)
+        twins = json.dumps({
+            "schema_version": GLOBAL_SCHEMA_VERSION, "scopes": {root: {}, f"{root}/": {}}
+        })
+        valid = {"schema_version": GLOBAL_SCHEMA_VERSION, "scopes": {root: {}}}
+        config_path.write_text(twins if load_phase == "initial" else json.dumps(valid))
+        self.server.load_global_config.side_effect = load_global_config
+
+        def load_after_edit():
+            assert load_global_config() == valid
+            config_path.write_text(twins)
+            return load_bees_config()
+
+        try:
+            with ExitStack() as stack:
+                if load_phase == "scoped":
+                    stack.enter_context(patch("src.config.load_bees_config", side_effect=load_after_edit))
+                with pytest.raises(SystemExit) as caught:
+                    self._run_http(config=str(config_path), port=8000)
+        finally:
+            set_config_path(None)
+
+        assert caught.value.code == 1
+        result = json.loads(capsys.readouterr().out)
+        assert result["status"] == "error"
+        assert result["error_type"] == "config_load_error"
+        assert result["path"] == str(config_path)
+        assert "invalid config" in result["message"].lower()
+        assert_scope_repair_hint(result["message"])
+        for key in (root, f"{root}/"):
+            assert f"'{key}'" in result["message"] or f'"{key}"' in result["message"]
+        self.server.start.assert_not_called()
+        self.server.uvicorn_run.assert_not_called()
+        assert config_path.read_bytes() == twins.encode()
 
     # ------------------------------------------------------------------
     # b.bop — every other fatal startup error reaches stderr, with the log path

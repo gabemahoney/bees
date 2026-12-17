@@ -993,6 +993,10 @@ def handle_serve(args):
                             )
                     else:
                         logger.info("No bees config found - operating in default mode")
+                except CONFIG_ERRORS as e:
+                    logger.error(f"Failed to start server: {e}")
+                    print(_serve_stderr_line(f"Failed to start server: {e}"), file=sys.stderr)
+                    _output_result(config_load_error_result(e))
                 except ValueError as e:
                     logger.error("=" * 60)
                     logger.error("INVALID BEES CONFIGURATION")
