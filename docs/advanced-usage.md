@@ -264,7 +264,18 @@ Scopes map repository paths to settings and hives. Bees uses the most specific m
 
 `bees colonize-hive` targets the exact repo path by default. To share a hive across worktrees or related repos, pass a wildcard pattern with `--scope`. Either way, bees reuses an existing key for the same scope, keeping its spelling. For a new key, the default stores the bare path (`/projects/myrepo`) and an explicit `--scope` stores the canonical form (`/projects/myrepo/` for an exact path).
 
-**Keep only one key per scope.** If the config contains both `/projects/myrepo` and `/projects/myrepo/`, reads and writes that use scopes fail with `config_load_error`, even from another repo. The “Invalid config” message identifies the source, both keys and their shared canonical scope. Merge the two blocks by hand under one key, keeping the hives and settings you need from each.
+**Keep only one key per scope.** If the config contains both `/projects/myrepo` and `/projects/myrepo/`, reads and writes that use scopes fail with `config_load_error`, even from another repo. The “Invalid config” message identifies the source, both keys and their shared canonical scope. `update-config` fails the same way and does not merge them. To fix the config by hand:
+
+1. Back up the file the error names, usually `~/.bees/config.json`.
+2. Choose the key to keep. Either spelling works. The bare path (`/projects/myrepo`) matches what `colonize-hive` creates by default.
+3. Move the other block's contents into the kept block:
+   - `hives`: copy each hive entry. If both blocks register the same hive name, keep one entry.
+   - `child_tiers` and `status_values`: copy any setting the kept block lacks. If both blocks set it differently, keep the value you want.
+   - `queries`: copy each named query. If both blocks define the same name, keep one.
+4. Delete the other key and its block, then save the file. Leave `config_revision` and the revision directory as they are. Bees adopts the edited file as the new config.
+5. Run `bees list-hives` from the repo to check. The next command loads the fixed file, and a running server needs no restart.
+
+If the error names `<test-config>`, make the same fix in the JSON or file you passed to `--test-config`.
 
 An exact scope and a recursive scope can coexist. In this example, `myrepo` uses its own settings and sees hives from both scopes.
 

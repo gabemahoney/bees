@@ -142,7 +142,7 @@ When multiple scope patterns match a repository root, the most specific pattern 
 1. **Segment count** (primary): the number of literal path segments in the bare prefix (the pattern minus its wildcard suffix). More segments means higher specificity.
 2. **Wildcard tier** (secondary): a numeric rank for the terminal wildcard — exact/trailing-slash = 0, `/*` = 1, `/**` = 2. Within the same segment count, a lower wildcard tier is more specific: an exact/trailing-slash match (0) outranks `/*` (1), which outranks `/**` (2).
 
-**One key per canonical scope.** Two stored keys for the same canonical scope make the entire config invalid, even if neither key matches the current repo. Reads and writes that consult scopes fail with `config_load_error` before scope selection. The “Invalid config” message names both keys, their canonical scope and the source. Merge the two blocks by hand under one key in that source.
+**One key per canonical scope.** Two stored keys for the same canonical scope make the entire config invalid, even if neither key matches the current repo. Reads and writes that consult scopes fail with `config_load_error` before scope selection. The “Invalid config” message names both keys, their canonical scope and the source. Merge the two blocks by hand under one key in that source; [Scopes](../advanced-usage.md#scopes) gives the steps. There is no automatic migration: `update-config` loads the config with the same check and fails with the same error.
 
 ### Conflict Detection
 

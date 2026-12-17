@@ -2,7 +2,17 @@
 
 ## Unreleased
 
+Behaviour changes:
+
+- A config with two keys for the same scope, such as `/projects/myrepo` and `/projects/myrepo/`, is now invalid. Every command that uses scopes, `update-config` included, fails with `config_load_error`, naming the file, both keys and their shared scope. Before, bees silently picked one key, so settings written to one block could be ignored by another command. There is no automatic migration. To fix the config by hand:
+  - Back up the file the error names, usually `~/.bees/config.json`.
+  - Keep one of the two keys. Move the other block's `hives`, `child_tiers`, `status_values` and `queries` into it, keeping one entry where both blocks define the same name or setting.
+  - Delete the other key and save. Leave `config_revision` and the revision directory as they are.
+  - The next command loads the fixed file, and a running server needs no restart. See [Scopes](docs/advanced-usage.md#scopes) (b.9va).
+
 Changes:
+
+- Refuse configs with two keys for the same canonical scope on every load, cached read, `--test-config` override and config write, instead of resolving the tie. The error names the config's source. `colonize-hive`, with or without `--scope`, now reuses an existing key for the same scope instead of adding a second one. A new key keeps its spelling: the bare repo path by default, or the canonical form for an explicit `--scope` (b.9va).
 
 - Add archive location hints to CLI `edit-ticket-body` and MCP `edit_ticket_body` for archived ticket IDs, Long-Form IDs and bare GUIDs. They retain `ticket_not_found`; archived tickets stay read-only (b.cp3).
 
