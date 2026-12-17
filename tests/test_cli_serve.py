@@ -25,10 +25,13 @@ SCOPE - Tests that DON'T belong here:
 
 import json
 import logging
+import os
 import signal
+import subprocess
 import sys
 import types
 from contextlib import ExitStack
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -191,6 +194,94 @@ class TestServeFlagValidation:
 
 
 TRANSPORTS = [pytest.param("stdio", id="stdio"), pytest.param("http", id="http")]
+
+
+@pytest.fixture
+def unwritable_serve_log(tmp_path, variant):
+    """Set up a real log failure and restore permissions after each subprocess test."""
+    if not variant.startswith("file") and os.geteuid() == 0:
+        pytest.skip("root bypasses filesystem write permissions")
+    home = tmp_path
+    if variant == "file-newline":
+        home = tmp_path / "home\nname"
+        home.mkdir()
+    bees_dir = home / ".bees"
+    log_path = bees_dir / "mcp.log"
+    if variant.startswith("file"):
+        bees_dir.write_text("not a directory")
+    elif variant != "readonly-home":
+        bees_dir.mkdir()
+        if variant in ("readonly-dir-log", "readonly-log"):
+            log_path.write_text("existing log\n")
+            log_path.chmod(0o444)
+        if variant in ("readonly-dir", "readonly-dir-log"):
+            bees_dir.chmod(0o555)
+    else:
+        home.chmod(0o555)
+    try:
+        yield log_path
+    finally:
+        home.chmod(0o700)
+        if bees_dir.is_dir():
+            bees_dir.chmod(0o700)
+            if log_path.exists():
+                log_path.chmod(0o600)
+
+
+def _serve_log_snapshot(bees_dir):
+    paths = [bees_dir]
+    if bees_dir.is_dir():
+        paths.extend(bees_dir.iterdir())
+    return {
+        str(path): (path.stat().st_mode, path.stat().st_mtime_ns,
+                    path.read_bytes() if path.is_file() else None)
+        for path in paths if path.exists()
+    }
+
+
+def _run_serve_without_server_import(home, transport):
+    # Exercise main's real argument routing/dependency check, but forbid server imports so
+    # a regression cannot start a listener or an MCP session, even before the timeout.
+    script = """
+import sys
+from src.cli import main
+class NoServerImport:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == 'src.mcp_server':
+            raise AssertionError('mcp_server imported before log was ready')
+sys.meta_path.insert(0, NoServerImport())
+main()
+"""
+    args = ["serve", "--stdio"] if transport == "stdio" else ["serve", "--http", "--port", "0"]
+    return subprocess.run(
+        [sys.executable, "-c", script, *args],
+        cwd=Path(__file__).resolve().parents[1],
+        env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)},
+        input="", capture_output=True, text=True, timeout=20,
+    )
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+@pytest.mark.parametrize("variant", [
+    "readonly-dir", "readonly-dir-log", "readonly-log", "readonly-home", "file", "file-newline",
+])
+def test_unwritable_serve_log_refuses_startup(unwritable_serve_log, transport, variant):
+    """Both real CLI transports refuse an unopenable log before importing the server (b.ut5)."""
+    log_path = unwritable_serve_log
+    before = _serve_log_snapshot(log_path.parent)
+    result = _run_serve_without_server_import(log_path.parent.parent, transport)
+    assert _serve_log_snapshot(log_path.parent) == before
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "Traceback" not in result.stderr, result.stderr
+    assert "mcp_server imported" not in result.stderr
+    lines = result.stderr.splitlines()
+    assert len(lines) == 1, result.stderr
+    rendered_path = str(log_path).replace("\n", "\\n")
+    assert lines[0].startswith("bees serve: ")
+    assert lines[0].endswith(f"Log: {rendered_path}")
+    assert rendered_path in lines[0].split("Log: ")[0]
+    assert ("[Errno 17] File exists" if variant.startswith("file") else "[Errno 13] Permission denied") in lines[0]
 
 
 class TestServeExtraGating:
