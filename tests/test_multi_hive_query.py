@@ -27,7 +27,7 @@ RELATED FILES:
 
 
 
-from src.mcp_query_ops import _execute_named_query
+from src.mcp_query_ops import _execute_freeform_query, _execute_named_query
 from src.pipeline import PipelineEvaluator
 from tests.conftest import build_query, write_scoped_config
 from tests.helpers import write_ticket_file
@@ -146,16 +146,17 @@ class TestPipelineHiveFiltering:
         results = evaluator.execute_query([["hive=backend", "type=bee"], ["children"]])
         assert results == {TICKET_ID_BACKEND_DEF}
 
-    def test_nonexistent_hive_returns_empty(self, isolated_bees_env):
-        """hive= with nonexistent hive name returns empty results (no error)."""
+    async def test_nonexistent_hive_returns_hive_not_found(self, isolated_bees_env):
+        """An unknown hive= name reports an error listing the available hives."""
         backend_dir = isolated_bees_env.create_hive("backend", "Backend")
         isolated_bees_env.write_config()
 
         write_ticket_file(backend_dir, TICKET_ID_BACKEND_ABC, title="Backend Epic", body="Backend bee description")
 
-        evaluator = PipelineEvaluator()
-        results = evaluator.execute_query([["hive=nonexistent", "type=bee"]])
-        assert results == set()
+        result = await _execute_freeform_query('{"stages": [["hive=nonexistent", "type=bee"]]}')
+        assert result["status"] == "error", result
+        assert result["error_type"] == "hive_not_found", result
+        assert "backend" in result["message"], result
 
     async def test_named_query_with_hive_term(self, isolated_bees_env):
         """hive= in a named query YAML filters correctly at execution time."""

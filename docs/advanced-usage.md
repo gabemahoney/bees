@@ -348,7 +348,7 @@ Add an entry under `queen_repos` at the top level:
 - **`path`** (required): Absolute path to the repo root that receives elevated access.
 - **`write`** (optional, default `false`): When `false`, the queen repo has read-only access across all hives. Write operations (`create_ticket`, `update_ticket`, `delete_ticket`, hive management, etc.) return a `permission_denied` error. Set to `true` to grant full write access.
 
-Once configured, a queen repo calling `list_hives` receives hives from all scopes (each entry includes a `scope` field). `show_ticket` and query tools search across all hives. The queen needs no scope or hives of its own.
+Once configured, a queen repo calling `list_hives` receives hives from all scopes (each entry includes a `scope` field). `show_ticket`, `execute_freeform_query` and `execute_named_query` search across all hives. The queen needs no scope or hives of its own for these reads.
 
 With `write: true`, both CLI and MCP calls can target other scopes' hives:
 
@@ -763,12 +763,16 @@ bees execute-freeform-query --query-yaml '{stages: [["id~^(b[.]aaa|b[.]bbb)$"]],
 | `status=VALUE` | Exact match on status |
 | `parent=VALUE` | Exact match on parent ticket ID |
 | `guid=VALUE` | Exact match on ticket GUID |
-| `hive=VALUE` | Exact match on hive name |
+| `hive=VALUE` | Match after normalizing the display name or hive key |
 | `title~REGEX` | Regex match on title |
 | `tag~REGEX` | Regex match on any tag |
-| `hive~REGEX` | Regex match on hive name |
+| `hive~REGEX` | Case-insensitive regex on the normalized hive key |
 | `priority=N`, `priority!=N`, `priority<N`, `priority<=N`, `priority>N`, `priority>=N` | Compare priority with the integer N (negatives allowed, e.g. `priority<=0`, `priority>-2`) |
 | `priority=none` | Tickets with no priority (lowercase `none`, `=` only) |
+
+`hive=` accepts display names, any case and space/hyphen spellings: `hive=Back End`, `hive=BACK_END` and `hive=back-end` all select `back_end`. Every exact hive term is checked before any stage runs against the query's configured hive collection. Unknown names or names outside that collection, including values that normalize to empty, return `hive_not_found` with available hive keys (CLI exit 1). Registered empty hives in the collection remain valid; a registered hive whose directory is missing retains its warning. `hive~` patterns are not normalized, and a regex with no match succeeds empty.
+
+Freeform and saved named queries use the caller's scope-merged hives (all scopes for a queen). Undertaker queries, whether inline, saved or in `undertaker_schedule`, use the current/owning-scope view, including for queens. A global named query can be accessible while its `hive=` term names a hive outside the executing query's collection and fails. A queen's undertaker also returns `hive_not_found` for a hive outside its current/owning-scope view and archives nothing.
 
 A ticket with no priority never matches a numeric priority term, including `priority!=N`; use `priority=none` to find those tickets. `priority=none` matches only unset tickets, never a priority of 0. A hand-edited priority that is not an integer matches no priority term. A malformed term (such as `priority=abc`, `priority=1.5`, `priority<none`, or `priority=None`) is rejected with a `parse_error`; nothing is run or saved, and an undertaker schedule with such a query errors and archives nothing.
 

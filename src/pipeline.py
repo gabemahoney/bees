@@ -9,11 +9,16 @@ from pathlib import Path
 from typing import Any
 
 from src.graph_executor import GraphExecutor
+from src.id_utils import normalize_hive_name
 from src.query_parser import QueryParser
 from src.search_executor import SearchExecutor
 from src.validator import ValidationError, validate_structure
 
 logger = logging.getLogger(__name__)
+
+
+class HiveNotFoundError(ValueError):
+    """An exact hive term names no hive in the evaluator's configured collection."""
 
 
 def _validate_ticket_structure(frontmatter: dict[str, Any]) -> None:
@@ -104,6 +109,7 @@ class PipelineEvaluator:
 
         # In-memory ticket storage: ticket_id -> ticket_data
         self.tickets: dict[str, dict[str, Any]] = {}
+        self.hive_names: set[str] = set()
 
         # Optional external hive collection (used by queen-aware callers)
         self.hive_collection = hive_collection
@@ -140,6 +146,8 @@ class PipelineEvaluator:
                 return
             hive_items = list(config.hives.items())
 
+        # Registration determines validity even when a hive is empty or missing on disk.
+        self.hive_names = {name for name, _ in hive_items}
         if not hive_items:
             logger.warning("No hives configured, no tickets will be loaded")
             return
@@ -224,6 +232,18 @@ class PipelineEvaluator:
         else:
             raise ValueError(f"Stage has no recognized search or graph terms: {stage}")
 
+    def _validate_hive_terms(self, stages: list[list[str]]) -> None:
+        """Reject exact hive terms outside this evaluator's configured collection."""
+        for stage in stages:
+            for term in stage:
+                if not term.startswith("hive="):
+                    continue
+                hive_value = term[len("hive="):]
+                if normalize_hive_name(hive_value) not in self.hive_names:
+                    raise HiveNotFoundError(
+                        f"Hive not found: {hive_value}. Available: {', '.join(sorted(self.hive_names))}"
+                    )
+
     def execute_query(self, stages: list[list[str]]) -> set[str]:
         """Execute multi-stage query pipeline with sequential evaluation.
 
@@ -238,8 +258,11 @@ class PipelineEvaluator:
             Set of ticket IDs that passed through all stages
 
         Raises:
+            HiveNotFoundError: If an exact hive term names no configured hive
             ValueError: If stage type cannot be determined or is mixed
         """
+        # Validate the whole query before an empty stage can short-circuit execution.
+        self._validate_hive_terms(stages)
         # Start with all ticket IDs for first stage
         current_results = set(self.tickets.keys())
 

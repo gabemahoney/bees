@@ -19,12 +19,13 @@ from .config import (
     check_query_name_conflict,
     check_schema_version,
     find_matching_scope,
+    hive_not_found_error,
     load_global_config,
     resolve_named_query,
     update_global_config,
 )
 from .paths import _build_queen_hive_collection
-from .pipeline import PipelineEvaluator
+from .pipeline import HiveNotFoundError, PipelineEvaluator
 from .query_parser import QueryParser, QueryValidationError
 from .repo_utils import get_repo_root_from_path  # noqa: F401 - kept for monkeypatching in tests
 
@@ -378,6 +379,8 @@ async def _execute_named_query(
             "ticket_ids": sorted(result_ids),
         }
 
+    except HiveNotFoundError as e:
+        return hive_not_found_error(str(e), resolved_root)
     except Exception as e:
         error_msg = f"Failed to execute query '{query_name}': {e}"
         logger.error(error_msg)
@@ -466,6 +469,8 @@ async def _execute_freeform_query(
             "stages_executed": len(stages),
         }
 
+    except HiveNotFoundError as e:
+        return hive_not_found_error(str(e), resolved_root)
     except Exception as e:
         error_msg = f"Failed to execute freeform query: {e}"
         logger.error(error_msg)

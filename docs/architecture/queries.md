@@ -49,7 +49,7 @@ Two pieces of query help are not built from the constants and are checked separa
 - Results from stage N passed to stage N+1
 - Terms within a stage are ANDed together
 - Results deduplicated after each stage
-- Empty result set short-circuits pipeline
+- Empty result set short-circuits pipeline after all exact hive terms have been validated
 
 ### Search Terms vs Graph Terms
 
@@ -62,8 +62,8 @@ Two pieces of query help are not built from the constants and are checked separa
 - `tag~` - Regex match on any tag
 - `parent=` - Exact match on parent field
 - `guid=` - Exact match on ticket GUID
-- `hive=` - Exact match on the hive's normalized name
-- `hive~` - Regex match on the hive's normalized name
+- `hive=` - Match after normalizing the display name or hive key
+- `hive~` - Case-insensitive regex on the normalized hive key
 - `priority=`, `priority!=`, `priority<`, `priority<=`, `priority>`, `priority>=` - Integer comparison on the ticket's priority, plus `priority=none` for tickets with no priority (see Priority Terms)
 
 The executor reads a term's operator as whichever of `=` and `~` comes first, so a regex pattern may contain `=` (`title~a=b`) and an exact value may contain `~` (`hive=a~b`).
@@ -151,7 +151,7 @@ The Search Executor (`src/search_executor.py`) implements in-memory filtering of
 3. **filter_by_id(tickets, id_value)** - Exact match on ticket ID
 4. **filter_by_parent(tickets, parent_value)** - Exact match on `parent` field
 5. **filter_by_guid(tickets, guid_value)** - Exact match on `guid` field
-6. **filter_by_hive(tickets, hive_value)** - Exact match on `hive` field
+6. **filter_by_hive(tickets, hive_value)** - Normalize `hive_value` with `normalize_hive_name`, then compare it with the ticket's `hive` key
 7. **filter_by_hive_regex(tickets, regex_pattern)** - Case-insensitive regex match on `hive` field
 8. **filter_by_title_regex(tickets, regex_pattern)** - Case-insensitive regex match on `title` field
 9. **filter_by_tag_regex(tickets, regex_pattern)** - Case-insensitive regex match on ANY tag in `tags` array
@@ -315,6 +315,7 @@ All `--query-yaml` values follow the Query Format above: one single-quoted argum
 | Error Type | Condition |
 |---|---|
 | `query_not_found` | Query name does not exist at any accessible level (repo scope or global). Response includes `available_queries` list. |
+| `hive_not_found` | An exact `hive=` value normalizes to no hive in the query's configured collection. The message lists available hive keys; CLI execution exits 1. |
 | `query_out_of_scope` | Query exists but belongs to a different repo's scope and is not accessible from the caller's scope. |
 | `query_name_conflict` | A query with the same name already exists. Returned by `add_named_query` when conflict detection finds a collision. Includes `conflict_level` and `conflict_location`. |
 | `scope_not_found` | No registered scope in config matches the caller's repo root. Returned when `scope="repo"` but the repo has no scope entry. |
@@ -337,6 +338,12 @@ Queries are validated at registration time to provide immediate feedback on stru
 
 The query tools take no hive filter parameter. To limit a query to certain hives, put a `hive=` or `hive~` term in a search stage, e.g. `{stages: [[type=bee, hive=backend]]}` or `{stages: [[type=bee, hive~^(backend|frontend)$]]}`.
 
+`hive=` normalizes its value with `normalize_hive_name` before comparing it with stored hive keys, accepting display names, any case and space/hyphen spellings: `hive=Back End`, `hive=BACK_END` and `hive=back-end` all select `back_end`. `hive~` searches the normalized key with a case-insensitive regex; patterns are not normalized, and a pattern matching no hive succeeds with empty results.
+
+`PipelineEvaluator` records the configured hive keys separately from loaded tickets. Before executing any stage, it validates every `hive=` term against exactly the configured collection it loads. Freeform and named queries use the caller's scope-merged hives, or all scopes' hives for a queen. Undertaker queries use the current/owning-scope configuration view, including for queens. An unknown name or one outside the selected collection, including a value that normalizes to empty, raises `HiveNotFoundError` even if an earlier stage would return no tickets. Registered empty hives in that collection remain valid; a registered hive with a missing directory retains its existing warning.
+
+The named/freeform query adapters and undertaker convert this exception to `hive_not_found`, listing available hive keys (CLI exit 1). These execution-time rules also apply to saved named queries and manual or scheduled undertaker queries (`undertaker_schedule`). A globally saved query can therefore be found but fail because its `hive=` names a hive outside the executing evaluator's collection. A queen's undertaker also errors for a hive outside its current/owning-scope view, whether the query is inline, saved or scheduled. The undertaker still limits archival to its target hive.
+
 ### Named vs Freeform Queries
 
 **Named queries**:
@@ -352,14 +359,15 @@ The query tools take no hive filter parameter. To limit a query to certain hives
 
 ## Pipeline Execution Flow
 
-1. **Load tickets once** - PipelineEvaluator loads all tickets into memory at initialization
-2. **Execute stages sequentially** - For each stage:
+1. **Load tickets once** - PipelineEvaluator records its configured hive keys and loads their tickets into memory at initialization
+2. **Validate exact hive terms** - Check every `hive=` term against the configured collection before evaluating stages
+3. **Execute stages sequentially** - For each stage:
    - Detect stage type (search or graph)
    - Route to appropriate executor (SearchExecutor or GraphExecutor)
    - Pass results to next stage
    - Short-circuit if results empty
-3. **Deduplicate and return** - Return final set of matching ticket IDs
-4. **Shape the response** - The query tool returns the IDs sorted as `ticket_ids`, or, when the query has a `report` list, projects them into `tickets` (see Report Field Projection)
+4. **Deduplicate and return** - Return final set of matching ticket IDs
+5. **Shape the response** - The query tool returns the IDs sorted as `ticket_ids`, or, when the query has a `report` list, projects them into `tickets` (see Report Field Projection)
 
 ### Optimization Strategies
 

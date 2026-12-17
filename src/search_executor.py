@@ -10,6 +10,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from src.id_utils import normalize_hive_name
 from src.query_parser import is_priority_term, parse_priority_term
 
 _PRIORITY_COMPARATORS: dict[str, Callable[[int, int], bool]] = {
@@ -128,18 +129,19 @@ class SearchExecutor:
         return matching_ids
 
     def filter_by_hive(self, tickets: dict[str, dict[str, Any]], hive_value: str) -> set[str]:
-        """Filter tickets by exact match on hive field.
+        """Filter tickets by normalized hive name.
 
         Args:
             tickets: Dict mapping ticket_id -> ticket data
-            hive_value: Hive name to match
+            hive_value: Display name or normalized hive name to match
 
         Returns:
-            Set of ticket IDs where hive matches hive_value
+            Set of ticket IDs whose hive key matches the normalized value
         """
+        normalized_hive = normalize_hive_name(hive_value)
         matching_ids = set()
         for ticket_id, ticket_data in tickets.items():
-            if ticket_data.get("hive") == hive_value:
+            if ticket_data.get("hive") == normalized_hive:
                 matching_ids.add(ticket_id)
         return matching_ids
 
