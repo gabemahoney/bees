@@ -23,6 +23,7 @@ from .config import (
     CONFIG_ERRORS,
     GLOBAL_SCHEMA_VERSION,
     check_queen_write_access,
+    config_label,
     config_load_error_result,
     load_global_config,
     set_config_path,
@@ -1019,7 +1020,7 @@ def handle_serve(args):
                     logger.error("=" * 60)
                     logger.error(f"Configuration validation failed: {e}")
                     logger.error("")
-                    logger.error("Fix ~/.bees/config.json to resolve validation errors.")
+                    logger.error(f"Fix {config_label()} to resolve validation errors.")
                     logger.error("See documentation for child_tiers schema requirements:")
                     logger.error("  - Keys must be t1, t2, t3... with no gaps")
                     logger.error("  - Values must be [] or [singular, plural]")
@@ -1027,7 +1028,7 @@ def handle_serve(args):
                     logger.error("=" * 60)
                     print(
                         _serve_stderr_line(
-                            f"Invalid bees configuration: {e}", "Fix ~/.bees/config.json"
+                            f"Invalid bees configuration: {e}", f"Fix {config_label()}"
                         ),
                         file=sys.stderr,
                     )

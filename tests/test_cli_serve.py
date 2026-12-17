@@ -542,6 +542,32 @@ async def test_stdio_fastmcp_logs_to_file(tmp_path, serve_log_path, caplog, fail
 # ---------------------------------------------------------------------------
 
 
+def test_http_validation_names_selected_config(tmp_path, serve_log_path):
+    """A real startup validation failure points stderr and the log at the selected file."""
+    path = tmp_path / "invalid.json"
+    hive = tmp_path / "hive"
+    hive.mkdir()
+    path.write_text(json.dumps({
+        "schema_version": GLOBAL_SCHEMA_VERSION,
+        "scopes": {str(tmp_path): {"hives": {"x": {
+            "path": str(hive), "display_name": "x", "undertaker_schedule": {"query_name": "q"},
+        }}}},
+    }))
+    proc = subprocess.run(
+        [sys.executable, "-m", "src.cli", "serve", "--http", "--port", "18999", "--config", str(path)],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
+        capture_output=True, text=True, timeout=20,
+    )
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert proc.stdout == ""
+    assert "requires interval_seconds" in proc.stderr
+    assert f"Fix {path}" in proc.stderr
+    assert str(serve_log_path) in proc.stderr
+    assert f"Fix {path} to resolve validation errors." in serve_log_path.read_text()
+    assert not (tmp_path / ".bees" / "config.json").exists()
+
+
 class TestConfigFlag:
     def test_config_forwarded_to_set_config_path(self, monkeypatch, tmp_path):
         """--config /some/path calls set_config_path with that exact path."""

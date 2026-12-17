@@ -50,6 +50,7 @@ _IDENTITY_CACHE_SIGNATURE: dict[str, FileSignature | None] = {}
 # In-memory config override for tests (bypasses disk I/O entirely)
 _GLOBAL_CONFIG_OVERRIDE: dict | None = None
 _TEST_CONFIG_LOCK = threading.Lock()
+_TEST_CONFIG_LABEL = "the supplied test config"
 
 
 def set_config_path(path: str | None) -> None:
@@ -459,7 +460,7 @@ def no_matching_scope_message(repo_root: Path, global_config: dict | None = None
     if find_matching_scope(repo_root, global_config) is not None:
         return None
     return (
-        f"No scope in ~/.bees/config.json matches '{repo_root}', so no hives are visible from it. "
+        f"No scope in {config_label()} matches '{repo_root}', so no hives are visible from it. "
         "Register a scope for that directory, or use a wildcard scope over its parent "
         f"(e.g. '{repo_root.parent}/**')."
     )
@@ -703,7 +704,7 @@ def _validate_scope_keys(global_config: dict, *, source: _ScopeConfigSource = "c
                 error_path = source
             else:
                 location = {
-                    "test-config": "the supplied test config (--test-config JSON or file)",
+                    "test-config": f"{_TEST_CONFIG_LABEL} (--test-config JSON or file)",
                     "proposed-config": "the proposed config change",
                     "config-dictionary": "the supplied config dictionary",
                     "cached-config": "the in-memory cached config",
@@ -747,6 +748,12 @@ def _clear_global_config_cache() -> None:
 
 def _selected_config_path() -> Path:
     return Path(_CONFIG_PATH_OVERRIDE) if _CONFIG_PATH_OVERRIDE is not None else get_global_config_path()
+
+
+def config_label() -> str:
+    """Name the selected config without loading it or acquiring the test override lock."""
+    # Config mutation callbacks can build messages while holding _TEST_CONFIG_LOCK.
+    return _TEST_CONFIG_LABEL if _GLOBAL_CONFIG_OVERRIDE is not None else str(_selected_config_path())
 
 
 def _default_global_config() -> dict:
