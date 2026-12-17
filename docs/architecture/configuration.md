@@ -1027,6 +1027,8 @@ Config state is discarded on process exit. Nothing is written to `~/.bees/config
 
 `_TEST_CONFIG_LOCK` (a process-local `threading.Lock`) protects override lookup and mutation installation from the undertaker daemon thread and the async event loop. Disk transactions run outside it and use no file locks.
 
+Config-write callbacks and the helpers they call must use only the config passed to them and must not reload the global config or call config-write or override APIs while the override lock is held.
+
 ### Scope
 
 `--test-config` applies to `bees serve` and all non-serve CLI subcommands. Ticket file reads and writes are unaffected — only the global config layer is redirected to memory.

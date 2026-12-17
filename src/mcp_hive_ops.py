@@ -856,7 +856,8 @@ async def _abandon_hive(
                 scope_keys = get_scope_key_for_hive(normalized_name, global_config, resolved_root)
             except ValueError:
                 error = hive_not_found_error(
-                    f"Hive '{hive_name}' (normalized: '{normalized_name}') does not exist in config", resolved_root
+                    f"Hive '{hive_name}' (normalized: '{normalized_name}') does not exist in config",
+                    resolved_root, global_config,
                 )
                 logger.error(error["message"])
                 return error
