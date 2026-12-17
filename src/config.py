@@ -20,6 +20,7 @@ from src.config_transactions import (  # noqa: F401 - public config API
     ConfigConflictError,
     ConfigHardLinkError,
     ConfigLoadError,
+    ConfigWriteError,
 )
 from src.repo_context import get_owning_scope, get_owning_scope_view, get_repo_root
 
@@ -704,7 +705,9 @@ def check_scope_conflict(pattern: str, global_config: dict) -> str | None:
     return None
 
 
-def config_load_error_result(exc: ConfigLoadError | ConfigConflictError | ConfigHardLinkError) -> dict:
+def config_load_error_result(
+    exc: ConfigLoadError | ConfigConflictError | ConfigHardLinkError | ConfigWriteError,
+) -> dict:
     """Build a structured CLI/MCP result for a config domain error."""
     return {"status": "error", "error_type": exc.error_type, "message": str(exc), "path": exc.path}
 
@@ -840,8 +843,10 @@ def update_global_config(mutate: Callable[[dict], Any]) -> ConfigUpdateResult:
     """Retry a mutation on fresh state until its irrevocable claim commits.
 
     mutate receives a private copy and may run more than once. Config-dependent
-    validation belongs in mutate. Exceptions before link commit nothing; after
-    link, publication problems are returned as warnings and never raise.
+    validation belongs in mutate. Exceptions before link commit nothing;
+    failures writing the revision raise ConfigWriteError (ConfigHardLinkError
+    for unsupported hard links). After link, publication problems are returned
+    as warnings and never raise.
     """
     return _update_global_config(mutate)
 
