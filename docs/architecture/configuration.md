@@ -1004,7 +1004,11 @@ The flag accepts three value forms:
 
 ### Schema Validation
 
-After resolving the config dict from whichever form is provided, the dict is validated (must contain `schema_version` and `scopes` keys at minimum) before the server starts. Invalid configs cause an error and early exit.
+After resolving the config dict from whichever form is provided, the dict is validated (must contain `schema_version` and `scopes` keys at minimum) before dispatch or server startup. Files are decoded as UTF-8. Resolution failures exit before any command runs or global config is read or written.
+
+Outside `serve`, failures print one JSON object on stdout with only `status: error`, `error_type` and `message`, and leave stderr empty. Malformed inline JSON is `usage_error` (exit 2). Missing or unreadable files, invalid UTF-8, invalid JSON in files (including empty files), and values missing the required object keys are `invalid_argument` (exit 1). Messages name `--test-config`, the reason and, for file errors, the path, without echoing file contents. The `--config`/`--test-config` usage error takes precedence over resolution.
+
+Under `serve --stdio` and `serve --http`, resolution failures print one line on stderr, leave stdout empty and exit 1, without a traceback.
 
 ### In-Memory Behavior
 

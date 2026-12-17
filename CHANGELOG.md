@@ -15,6 +15,8 @@ Changes:
 
 - Return JSON `invalid_argument` errors on stdout for CLI body-text file and stdin read/decode failures (`--body-file`, `--chunk-file`, `--old-file`, `--new-file`), with empty stderr, exit 1 and no writes or content echoed (b.1ig).
 
+- Fix `--test-config` resolution errors to return JSON on stdout outside `serve`: malformed inline JSON is `usage_error` (exit 2); file read, UTF-8, file JSON and shape errors are `invalid_argument` (exit 1). Serve keeps one stderr line and exit 1; file read failures no longer print tracebacks (b.nnb).
+
 ## 0.9.10 (2026-12-16)
 
 Changes:
