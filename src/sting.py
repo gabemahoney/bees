@@ -49,12 +49,14 @@ Exit 0 on success, exit 1 on error, exit 2 on usage/argument error.
 Run bees <command> -h for full usage on any command.
 Run bees --version (or -V) to print the installed bees-md version as JSON.
 
-  create-ticket           Create a bee or child-tier ticket
-  show-ticket             Retrieve tickets; --match REGEX extracts body text into matches
-  update-ticket           Update ticket fields; supports batch mode for status/tags
-  append-ticket-body      Append text to a ticket's body
-  edit-ticket-body        Replace exact text inside a ticket's body; --old-file/--new-file read UTF-8
-  delete-ticket           Delete tickets and their child subtrees (cascading)
+  create-ticket           Create: --ticket-type TYPE --title TEXT --hive NAME [--body TEXT | --body-file PATH]
+  show-ticket             Retrieve: --ids ID [ID ...] [--match REGEX]; match extracts body text
+  update-ticket           Update: --ids ID [ID ...] [--body TEXT | --body-file PATH]; batch mode for status/tags
+  append-ticket-body      Append: (--ticket-id ID | --ids ID)
+                          (--chunk TEXT | --chunk-file PATH) [--hive NAME]
+  edit-ticket-body        Replace: (--ticket-id ID | --ids ID)
+                          (--old TEXT | --old-file PATH) (--new TEXT | --new-file PATH) [--replace-all] [--hive NAME]
+  delete-ticket           Delete: --ids ID [ID ...] [--hive NAME]; cascades to child subtrees
   execute-freeform-query  Run an ad-hoc YAML query pipeline
   execute-named-query     Run a saved named query
   add-named-query         Save a query for reuse
@@ -73,12 +75,14 @@ Run bees --version (or -V) to print the installed bees-md version as JSON.
   get-resolvers           List configured reference resolvers
   generate-index          Generate index.md files for hives
   undertaker              Archive bee tickets to /cemetery
-  move-bee                Move bee tickets to a different hive
-  clone                   Copy a bee and its child subtree with fresh IDs
+  move-bee                Move: --ids ID [ID ...] --hive NAME
+  clone                   Copy a bee and its child subtree with fresh IDs: --bee-id ID [--hive NAME]
   update-config           Apply pending schema migrations to global config (--details for preview)
 
 append-ticket-body and edit-ticket-body take --ids ID or --ticket-id ID (exactly one ID).
 Passing both flags or several IDs is a usage error and writes nothing.
+append-ticket-body requires one of --chunk or --chunk-file; combining them is a no-write usage error.
+--chunk-file reads UTF-8 verbatim without a size cap; '-' reads stdin.
 For literal body edits, use --old TEXT or --old-file PATH and --new TEXT or --new-file PATH.
 File input is verbatim, nonblank and capped at 10000 characters per input; '-' reads stdin
 on at most one side. Use --new '' to delete the matched text.

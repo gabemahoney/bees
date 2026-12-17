@@ -299,6 +299,31 @@ class TestOutput:
         assert "--new-file" in out
         assert "--ids ID or --ticket-id ID (exactly one ID)" in out
 
+    @pytest.mark.parametrize("command,flags", [
+        pytest.param(
+            "create-ticket", ["--ticket-type TYPE", "--title TEXT", "--hive NAME", "--body TEXT", "--body-file PATH"],
+            id="create-ticket",
+        ),
+        pytest.param("show-ticket", ["--ids ID", "--match REGEX"], id="show-ticket"),
+        pytest.param("update-ticket", ["--ids ID", "--body TEXT", "--body-file PATH"], id="update-ticket"),
+        pytest.param(
+            "append-ticket-body", ["--ticket-id ID", "--ids ID", "--chunk TEXT", "--chunk-file PATH", "--hive NAME"],
+            id="append-ticket-body",
+        ),
+        pytest.param(
+            "edit-ticket-body", ["--ticket-id ID", "--ids ID", "--old TEXT", "--old-file PATH",
+                                 "--new TEXT", "--new-file PATH", "--replace-all", "--hive NAME"],
+            id="edit-ticket-body",
+        ),
+        pytest.param("delete-ticket", ["--ids ID", "--hive NAME"], id="delete-ticket"),
+        pytest.param("move-bee", ["--ids ID", "--hive NAME"], id="move-bee"),
+        pytest.param("clone", ["--bee-id ID", "--hive NAME"], id="clone"),
+    ])
+    def test_reference_lists_command_input_flags(self, command, flags):
+        rows = re.split(r"\n(?=  [a-z][a-z-]+ )", _CLI_REFERENCE)
+        row = next(row for row in rows if row.startswith(f"  {command} "))
+        assert all(flag in row for flag in flags)
+
     def test_reference_lists_all_ticket_commands(self):
         """Keep the hand-written reference in sync with the parser's ticket commands."""
         parser = build_parser()

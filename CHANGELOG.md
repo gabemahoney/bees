@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Changes:
+
+- Session-start CLI guidance now lists per-command selector and body flags; MCP tools are unchanged (b.unc).
+
 ## 0.9.10 (2026-12-16)
 
 Changes:
