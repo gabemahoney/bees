@@ -462,11 +462,13 @@ def no_matching_scope_message(repo_root: Path, global_config: dict | None = None
     )
 
 
-def hive_not_found_error(message: str, repo_root: Path | None = None) -> dict:
+def hive_not_found_error(
+    message: str, repo_root: Path | None = None, global_config: dict | None = None
+) -> dict:
     """Build a hive_not_found error dict, adding the unmatched-scope explanation when it applies."""
     if repo_root is None:
         repo_root = get_repo_root()
-    scope_message = no_matching_scope_message(repo_root)
+    scope_message = no_matching_scope_message(repo_root, global_config)
     if scope_message is not None:
         message = f"{message}\n{scope_message}"
     return {"status": "error", "error_type": "hive_not_found", "message": message}
@@ -500,7 +502,7 @@ def resolve_owning_scope(
         scopes = get_scope_key_for_hive(normalized_hive_name, global_config, repo_root)
     except ValueError:
         return (None, hive_not_found_error(
-            f"Hive '{normalized_hive_name}' does not exist in any scope visible to this repo.", repo_root
+            f"Hive '{normalized_hive_name}' does not exist in any scope visible to this repo.", repo_root, global_config
         ))
     if len(scopes) > 1:
         return (None, {

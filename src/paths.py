@@ -47,22 +47,23 @@ def _registered_root_paths_inside(hive_path: str, top: str, bases: set[str]) -> 
                 yield os.path.join(top, rel)
 
 
-def _registered_hive_roots_inside(top: str) -> frozenset[str]:
+def _registered_hive_roots_inside(top: str, global_config: dict | None = None) -> frozenset[str]:
     """Return the roots of registered hives strictly inside top, spelled as os.walk(top) spells them.
 
-    Hive roots come from every scope of the global config, loaded once per call.
+    Hive roots come from every scope of the supplied config, or one loaded here.
     Both top and each registration are matched as given and with symlinks resolved.
     """
     from .config import CONFIG_ERRORS, load_global_config
 
-    try:
-        global_config = load_global_config()
-    except CONFIG_ERRORS:
-        # Not a degraded-mode case: an empty set would let a walk enter a nested hive
-        raise
-    except (OSError, ValueError) as e:
-        logger.warning(f"Cannot read registered hive roots from the global config: {e}")
-        return frozenset()
+    if global_config is None:
+        try:
+            global_config = load_global_config()
+        except CONFIG_ERRORS:
+            # Not a degraded-mode case: an empty set would let a walk enter a nested hive
+            raise
+        except (OSError, ValueError) as e:
+            logger.warning(f"Cannot read registered hive roots from the global config: {e}")
+            return frozenset()
 
     bases = {os.path.abspath(top), os.path.realpath(top)}
     inside: set[str] = set()
@@ -92,6 +93,7 @@ def walk_hive(
     skip_dirs: Iterable[str | os.PathLike] = (),
     *,
     onerror: Callable[[OSError], None] | None = None,
+    global_config: dict | None = None,
 ) -> Iterator[tuple[str, list[str], list[str]]]:
     """Walk a hive's directory tree top-down like os.walk, never entering another hive.
 
@@ -102,7 +104,7 @@ def walk_hive(
     ticket directory inside one.
 
     The .hive/ check reads the directory listing os.walk already made, and the
-    global config is loaded once per walk, so pruning adds no per-directory I/O.
+    global config is loaded once per walk unless supplied, so pruning adds no per-directory I/O.
 
     Args:
         hive_root: Directory to walk.
@@ -113,6 +115,7 @@ def walk_hive(
             not inside hive_root are ignored.
         onerror: Passed to os.walk for directory-listing errors. None keeps
             os.walk's default of ignoring them.
+        global_config: Config snapshot for registered roots; None loads it.
 
     Yields:
         (dirpath, dirnames, filenames) as os.walk yields them, with dirnames
@@ -120,7 +123,7 @@ def walk_hive(
         hive's root; that directory is pruned when the walk reaches it.
     """
     top = os.fspath(hive_root)
-    other_hive_roots = _registered_hive_roots_inside(top)
+    other_hive_roots = _registered_hive_roots_inside(top, global_config)
     skipped: set[str] = set()
     for skip_dir in skip_dirs:
         rel = _relpath_inside(os.path.abspath(skip_dir), os.path.abspath(top))
@@ -353,20 +356,20 @@ def hive_crossing_reason(
     return None
 
 
-def iter_ticket_files(hive_root: Path) -> Generator[Path, None, None]:
+def iter_ticket_files(hive_root: Path, *, global_config: dict | None = None) -> Generator[Path, None, None]:
     """Yield all ticket .md files in a hive using selective directory traversal.
 
     Only recurses into directories whose names match the ticket ID pattern,
     naturally excluding /cemetery, eggs/, .hive/, evicted/, and any future
     special directories. Never enters another hive nested inside this one
     (a subdirectory with its own .hive/ or a registered hive root; see
-    walk_hive()).
+    walk_hive()). Pass global_config to use its registered roots without reloading.
 
     Yields:
         Path objects for files matching {ticket_id}/{ticket_id}.md pattern.
         Skips index.md files.
     """
-    for dirpath, _dirs, files in walk_hive(hive_root, enter=is_ticket_id):
+    for dirpath, _dirs, files in walk_hive(hive_root, enter=is_ticket_id, global_config=global_config):
         dir_name = Path(dirpath).name
         if is_ticket_id(dir_name):
             md_name = f"{dir_name}.md"

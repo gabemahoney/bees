@@ -343,5 +343,5 @@ def upgrade(config: dict) -> None:
 
             resolver_name = hive_to_resolver.get(hive_name)
 
-            for md_file in iter_ticket_files(hive_dir):
+            for md_file in iter_ticket_files(hive_dir, global_config=config):
                 _migrate_ticket_file(md_file, resolver_name)

@@ -444,7 +444,7 @@ A config file that exists but cannot be loaded is an error, never an empty confi
 | `check_for_config_conflicts()` and `check_schema_version()` | Return the error dict |
 | Undertaker scheduler | `_fire` catches any `ValueError` from loading the config (a `ConfigLoadError`, or an invalid setting such as `"delete_with_dependencies": "yes"`), logs it and skips that run, so the scheduler thread keeps going; the next interval re-reads the file and resumes once it is fixed |
 | `bees sting` (session hook) | Prints `bees sting: <message>` to stderr, prints nothing to stdout, and exits 1. Claude Code never shows stderr from a hook that exits 0, while exit 1 is a non-blocking hook error: the message is shown, session start still proceeds and nothing is injected into the session |
-| Directory walks (`walk_hive()`, `find_nested_hive_root()`, `find_enclosing_hive_root()` and their callers, see [storage.md](storage.md)) | Raise `ConfigLoadError`. Each reads registered hive roots from the config to skip nested hives, and an empty set would let it enter one |
+| Directory walks (`walk_hive()`, `find_nested_hive_root()`, `find_enclosing_hive_root()` and their callers, see [storage.md](storage.md)) | Propagate `ConfigLoadError` if a required config load fails; continuing with no registered hive roots could enter a nested hive. `walk_hive()` uses a supplied `global_config` without loading again. |
 
 **Other config errors**: `config_load_error_result()` also preserves `ConfigConflictError` (`config_conflict`, exhausted retry budget) and `ConfigHardLinkError` (`config_hard_links_unsupported`). These have the same `status`, `error_type`, `message`, and `path` fields; CLI commands exit 1 and MCP tools return the error dict. Neither error commits the attempted mutation. `config_conflict` is also used for overlapping hive definitions; the message distinguishes that condition from transaction contention.
 
@@ -1030,6 +1030,8 @@ Config state is discarded on process exit. Nothing is written to `~/.bees/config
 ### Thread Safety
 
 `_TEST_CONFIG_LOCK` (a process-local `threading.Lock`) protects override lookup and mutation installation from the undertaker daemon thread and the async event loop. Disk transactions run outside it and use no file locks.
+
+Config-write callbacks and the helpers they call must use only the config passed to them and must not reload the global config or call config-write or override APIs while the override lock is held.
 
 ### Scope
 
