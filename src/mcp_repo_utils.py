@@ -1,22 +1,10 @@
 """
 MCP Repository Root Detection Utilities
 
-Provides repository root detection functions used by MCP server operations.
-Handles path resolution, extracting roots from MCP client context, and
-coordinating fallback logic.
+Provides filesystem path resolution used by MCP server operations.
 """
 
 from pathlib import Path
-
-from .mcp_roots import (
-    get_client_repo_root as get_client_repo_root,
-)
-from .mcp_roots import (
-    get_repo_root as get_repo_root,
-)
-from .mcp_roots import (
-    resolve_repo_root as resolve_repo_root,
-)
 
 
 def get_repo_root_from_path(start_path: Path) -> Path:

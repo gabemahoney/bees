@@ -7,16 +7,16 @@ from unittest.mock import Mock
 import pytest
 from fastmcp.exceptions import NotFoundError
 
-from src import mcp_repo_utils, mcp_roots
-from src.mcp_repo_utils import get_client_repo_root, get_repo_root, get_repo_root_from_path
+from src import mcp_roots
+from src.mcp_repo_utils import get_repo_root_from_path
+from src.mcp_roots import get_client_repo_root, get_repo_root
 
 
-@pytest.fixture(params=[mcp_roots, mcp_repo_utils], ids=["mcp_roots", "mcp_repo_utils"])
-def bounded_roots_module(request, monkeypatch):
-    """Exercise both lookup copies with a short server deadline (b.zmx)."""
+@pytest.fixture
+def bounded_roots_module(monkeypatch):
+    """Exercise roots lookup with a short server deadline (b.zmx)."""
     monkeypatch.setattr(mcp_roots, "ROOTS_LIST_TIMEOUT_SECONDS", 0.05, raising=False)
-    monkeypatch.setattr(mcp_repo_utils, "ROOTS_LIST_TIMEOUT_SECONDS", 0.05, raising=False)
-    return request.param
+    return mcp_roots
 
 
 @pytest.mark.asyncio
