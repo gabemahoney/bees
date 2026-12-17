@@ -275,7 +275,7 @@ Scopes map repository paths to settings and hives. Bees uses the most specific m
 4. Delete the other key and its block, then save the file. Leave `config_revision` and the revision directory as they are. Bees adopts the edited file as the new config.
 5. Run `bees list-hives` from the repo to check. The next command loads the fixed file, and a running server needs no restart.
 
-If the error names `<test-config>`, make the same fix in the JSON or file you passed to `--test-config`.
+If the message names "the supplied test config" (its `path` is `<test-config>`), make the same fix in the JSON or file you passed to `--test-config`.
 
 An exact scope and a recursive scope can coexist. In this example, `myrepo` uses its own settings and sees hives from both scopes.
 
