@@ -12,6 +12,7 @@ SCOPE - Tests that belong here:
 - fatal startup errors (invalid config, port in use, transport errors) reach stderr; stdout stays
   clean under --stdio (it is the MCP stream)
 - --stdio transport: start_server() + mcp.run() called, logging reconfigured
+- Real stdio subprocess: FastMCP startup and tool errors go to mcp.log, stdout stays MCP-only
 - --http transport: uvicorn.run called, health route registered, scheduler wired
 - --http startup fails with the config_load_error JSON when the global config cannot be loaded
 - --config forwarded to set_config_path
@@ -25,16 +26,19 @@ SCOPE - Tests that DON'T belong here:
 
 import json
 import logging
+import os
 import signal
 import sys
 import types
 from contextlib import ExitStack
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import anyio
 import pytest
 
-from src.cli import build_parser, handle_serve
+from src.cli import _serve_log_path, build_parser, handle_serve
 from src.config import load_global_config
 from src.serve_deps import check_serve_dependencies, pip_fix_command
 
@@ -76,17 +80,21 @@ def _serve_subparser():
 
 @pytest.fixture(autouse=True)
 def serve_log_path(monkeypatch, tmp_path):
-    """Send `bees serve` file logging (~/.bees/mcp.log) to tmp_path; restore the root logger after."""
+    """Send serve logs to tmp_path and restore root/FastMCP logging after each test."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     root_logger = logging.getLogger()
     original_handlers, original_level = root_logger.handlers[:], root_logger.level
+    fastmcp_logger = logging.getLogger("fastmcp")
+    fastmcp_handlers, fastmcp_propagate = fastmcp_logger.handlers[:], fastmcp_logger.propagate
     yield tmp_path / ".bees" / "mcp.log"
     for handler in root_logger.handlers[:]:
         if handler not in original_handlers:
             handler.close()
     root_logger.handlers[:] = original_handlers
     root_logger.setLevel(original_level)
+    fastmcp_logger.handlers[:] = fastmcp_handlers
+    fastmcp_logger.propagate = fastmcp_propagate
 
 
 @pytest.fixture(autouse=True)
@@ -381,6 +389,62 @@ class TestStdioTransport:
         assert "stdio transport error: pipe broke" in captured.err
         assert str(serve_log_path) in captured.err
         assert "pipe broke" in serve_log_path.read_text()
+
+
+# ---------------------------------------------------------------------------
+# Real stdio logging
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["validation", "adapter"])
+async def test_stdio_fastmcp_logs_to_file(tmp_path, serve_log_path, caplog, failure):
+    """Real stdio tool failures leave plain tracebacks in mcp.log and keep protocol stdout clean (b.5tr)."""
+    from fastmcp import Client
+    from fastmcp.client.transports import StdioTransport
+
+    stderr_path = tmp_path / "server-stderr.txt"
+    missing_body = str(tmp_path / "missing.md")
+    if failure == "validation":
+        tool, arguments = "health_check", {"repo_root": str(tmp_path)}
+        message = "Error validating tool 'health_check'"
+        exception = "ValidationError:"
+        result_text = "Unexpected keyword argument"
+    else:
+        tool = "update_ticket"
+        arguments = {"ticket_ids": "b.zzz", "body_file": missing_body, "repo_root": str(tmp_path)}
+        message = "Error calling tool 'update_ticket'"
+        exception = f"ValueError: body_file file not found: {missing_body}"
+        result_text = f"body_file file not found: {missing_body}"
+
+    with stderr_path.open("w") as stderr:
+        transport = StdioTransport(
+            command=str(Path(sys.executable).with_name("bees")),
+            args=["serve", "--stdio", "--test-config"],
+            cwd=str(tmp_path),
+            env={"HOME": str(tmp_path), "USERPROFILE": str(tmp_path),
+                 "PATH": os.environ.get("PATH", ""), "TMPDIR": str(tmp_path)},
+            keep_alive=False,
+            log_file=stderr,
+        )
+        with anyio.fail_after(30):
+            async with Client(transport, roots=[tmp_path.as_uri()]) as client:
+                before = await client.call_tool("health_check")
+                result = await client.call_tool(tool, arguments, raise_on_error=False)
+                after = await client.call_tool("health_check")
+                assert not before.is_error and not after.is_error
+                assert result.is_error
+                assert result_text in result.content[0].text
+
+    assert "Failed to parse JSONRPC message" not in caplog.text
+    assert _serve_log_path() == serve_log_path
+    log = _serve_log_path().read_text()
+    assert any(" - fastmcp." in line and f" - ERROR - {message}" in line for line in log.splitlines())
+    assert "Traceback (most recent call last):\n" in log
+    assert exception in log
+    assert "Starting MCP server 'bees' with transport 'stdio'" in log
+    assert not any(char in log for char in "╭╰│─\x1b")
+    assert stderr_path.read_text() == ""
 
 
 # ---------------------------------------------------------------------------

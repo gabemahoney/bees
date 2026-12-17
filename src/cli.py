@@ -994,6 +994,12 @@ def handle_serve(args):
             format_serve_dependency_message(f"a required dependency cannot be imported ({e})")
         )
 
+    # FastMCP installs non-propagating stderr handlers at import time.
+    # Route its records through the root FileHandler, including plain tracebacks.
+    fastmcp_logger = logging.getLogger("fastmcp")
+    fastmcp_logger.handlers.clear()
+    fastmcp_logger.propagate = True
+
     try:
         repo_root = get_repo_root_from_path(Path.cwd())
         with repo_root_context(repo_root):
