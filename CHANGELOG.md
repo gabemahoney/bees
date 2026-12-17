@@ -19,6 +19,8 @@ Changes:
 
 - Add `--line` to `append-ticket-body` (MCP `line: true`) to append whole lines, adding one newline before the chunk only when a nonempty body lacks one. Default concatenation, empty-chunk no-ops and archive hints are unchanged (b.wu2).
 
+- **Breaking:** CLI flags must be spelled in full on every command, including `setup` and `serve`. Undocumented prefixes now return JSON `usage_error`, exit 2 and write nothing. Use the full flag spelling; exact flags, `--flag=value`, short flags and documented aliases remain supported (b.qhp).
+
 ## 0.9.10 (2026-12-16)
 
 Changes:

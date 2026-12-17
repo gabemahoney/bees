@@ -321,7 +321,6 @@ def cli_parser():
     """The real CLI parser, raising instead of exiting, with no flag abbreviations, taking placeholders as any value."""
     parser = build_parser()
     for p in _all_parsers(parser):
-        p.allow_abbrev = False
         p.error = _raise_usage_error
         p.exit = _raise_help_shown
         p.print_help = lambda file=None: None
