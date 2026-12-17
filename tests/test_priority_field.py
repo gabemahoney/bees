@@ -25,7 +25,7 @@
     '- The --priority CLI flag -> test_cli_commands.py\n'
     "- The priority parameter's MCP schema and rejection through mcp.call_tool -> "
     'test_mcp_server.py\n'
-    '- The help text -> test_mcp_help.py\n'
+    '- The help text -> test_query_help.py\n'
     '- Linting priority -> test_linter.py, test_sanitize_hive.py\n'
     '- move-bee and clone-bee keeping priority -> test_move_bee.py, test_clone_bee.py\n'
 )

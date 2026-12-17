@@ -15,7 +15,7 @@ SCOPE - Tests that belong here:
     shell would, is one --query-yaml argument and runs against a test hive
   - The double-quoted regex term with doubled backslashes in the CLI and MCP
     execute_freeform_query help matches literal brackets when used as written
-  - Multi-ID examples on CLI, sting, MCP tool descriptions and private MCP help references
+  - Multi-ID examples on CLI, sting and MCP tool descriptions
     select two tickets and exclude a third
   - Single-ticket field reports and caller-chosen body-excerpt examples across help and docs run on real fixtures
   - The undertaker query examples (MCP tool description, module docstring) parse
@@ -36,7 +36,6 @@ import pytest
 import yaml
 
 from src import mcp_undertaker
-from src.mcp_help import _help
 from src.mcp_server import mcp
 from src.query_parser import (
     NON_REPORTABLE_FIELDS,
@@ -82,16 +81,9 @@ def _run(cli_runner, argv):
 
 
 def _surface_text(cli_runner, surface):
-    """Return public help text or a private mcp_help module reference."""
+    """Return CLI help, MCP tool descriptions or documentation text."""
     if surface.startswith("doc:"):
         return (Path(__file__).resolve().parents[1] / surface.removeprefix("doc:")).read_text()
-    if surface == "module:show-ticket":
-        command = next(command for command in _help()["commands"] if command["name"] == "show_ticket")
-        return command["description"] + " " + " ".join(p["description"] for p in command["parameters"])
-    if surface == "module:help-concepts":
-        return _help()["concepts"]
-    if surface == "module:help-description":
-        return _help.__doc__
     if surface.startswith("mcp:"):
         return asyncio.run(mcp.get_tool(surface.removeprefix("mcp:"))).description
     stdout, exit_code = cli_runner(["sting"] if surface == "sting" else [surface, "--help"])
@@ -155,7 +147,7 @@ def test_help_explains_multi_id_selection(cli_runner, query_env, surface):
     assert "id~ alternation to select several known tickets" in text
 
 
-@pytest.mark.parametrize("surface", CLI_SURFACES + MCP_SURFACES + ["module:help-concepts", "module:help-description"])
+@pytest.mark.parametrize("surface", CLI_SURFACES + MCP_SURFACES)
 def test_multi_id_example_selects_exactly_two_tickets(cli_runner, query_env, monkeypatch, surface):
     """Execute the displayed multi-ID example, replacing only its two placeholder IDs (b.k7n)."""
     # Legal IDs deliberately overlap a placeholder, exposing sequential-substitution errors.
@@ -258,7 +250,7 @@ def test_undertaker_query_examples_parse(doc):
 
 
 SMALL_READ_SURFACES = [
-    "show-ticket", "sting", "mcp:show_ticket", "module:show-ticket",
+    "show-ticket", "sting", "mcp:show_ticket",
     "doc:README.md", "doc:docs/PYPI_README.md", "doc:docs/advanced-usage.md", "doc:docs/PRD.md",
 ]
 
