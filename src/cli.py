@@ -1118,6 +1118,9 @@ def build_parser():
         description=(
             "Update an existing ticket's fields. Only provided flags are changed; omitted flags\n"
             "are left as-is. Pass null to JSON fields to clear them (e.g. --tags null).\n"
+            "Tag order per ticket (CLI and MCP): --tags full replacement (single mode only),\n"
+            "then --remove-tags, then --add-tags. A tag in both lists ends up present.\n"
+            "This applies to single and batch updates, regardless of flag order.\n"
             "Use 'bees edit-ticket-body' to change text inside one body section.\n"
             "An archived ticket's ID gets an archive_hints entry with its hive and file path."
         ),

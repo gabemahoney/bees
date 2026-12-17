@@ -1450,8 +1450,8 @@ class TestAddRemoveTags:
         assert bee.tags == [TAG_GAMMA]
         assert bee.status == "worker"
 
-    async def test_same_tag_in_add_and_remove_ends_up_removed(self, hive_tier_config):
-        """When a tag appears in both add_tags and remove_tags, it ends up removed."""
+    async def test_same_tag_in_add_and_remove_ends_up_present(self, hive_tier_config):
+        """When a tag appears in both add_tags and remove_tags, it ends up present."""
         from src.paths import get_ticket_path
         from src.reader import read_ticket
 
@@ -1466,7 +1466,7 @@ class TestAddRemoveTags:
         assert result["not_found"] == []
         assert result["failed"] == []
         bee = read_ticket(bee_id, file_path=get_ticket_path(bee_id, "bee", HIVE_BACKEND))
-        assert TAG_DELTA not in bee.tags
+        assert bee.tags == [TAG_ALPHA, TAG_DELTA]
 
 
 class TestResolveReferencesTool:

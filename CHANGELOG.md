@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Behaviour changes:
+
+- CLI `update-ticket` and MCP `update_ticket` now apply `tags` full replacement (single mode only), then `remove_tags`, then `add_tags` per ticket. A tag in both incremental lists ends up present instead of removed, in single and batch updates regardless of CLI flag order (b.syj, GH#59).
+
 Changes:
 
 - Session-start CLI guidance now lists per-command selector and body flags; MCP tools are unchanged (b.unc).

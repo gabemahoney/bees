@@ -597,16 +597,16 @@ def _apply_tag_ops(
     add_tags: list[str] | None,
     remove_tags: list[str] | None,
 ) -> None:
-    """Apply add_tags and remove_tags mutations to a ticket in-place."""
+    """Remove tags, then add tags in-place, so tags in both lists end up present."""
+    if remove_tags:
+        remove_set = set(dict.fromkeys(remove_tags))
+        ticket.tags = [tag for tag in (ticket.tags or []) if tag not in remove_set]
     if add_tags:
         existing = set(ticket.tags or [])
         for tag in dict.fromkeys(add_tags):
             if tag not in existing:
                 ticket.tags = (ticket.tags or []) + [tag]
                 existing.add(tag)
-    if remove_tags:
-        remove_set = set(dict.fromkeys(remove_tags))
-        ticket.tags = [tag for tag in (ticket.tags or []) if tag not in remove_set]
 
 
 def _log_raise(msg: str) -> None:
@@ -807,7 +807,7 @@ def _update_batch_target(
         status: Replacement status, None to clear, or unchanged sentinel.
         priority: Validated replacement priority, None to clear, or unchanged.
         add_tags: Tags to add.
-        remove_tags: Tags to remove after additions.
+        remove_tags: Tags to remove before additions.
 
     Returns:
         None after a successful write and cache eviction.
@@ -859,7 +859,7 @@ async def _update_ticket_batch(
         ticket_ids_raw: Target IDs; duplicate IDs are processed once.
         status: Replacement status or the unchanged sentinel.
         add_tags: Tags to add after reading each live ticket.
-        remove_tags: Tags to remove after additions.
+        remove_tags: Tags to remove before additions.
         title: Rejected when supplied for a nonempty batch.
         body: Rejected when supplied for a nonempty batch.
         reference_materials: Rejected when supplied for a nonempty batch.
@@ -1012,7 +1012,7 @@ async def _update_ticket_single(
         down_dependencies: Replacement dependent IDs, or unchanged.
         tags: Replacement tags, or unchanged.
         add_tags: Tags to add after replacement.
-        remove_tags: Tags to remove after additions.
+        remove_tags: Tags to remove before additions.
         status: Replacement status, or unchanged.
         reference_materials: Replacement references, or unchanged.
         hive_name: Optional registered hive restricting the search.
@@ -1534,9 +1534,9 @@ async def _update_ticket(
     Note:
         When updating dependencies, the change is automatically reflected
         bidirectionally in related tickets.
-        Operation order per ticket: ``tags`` full-replace first, then ``add_tags``,
-        then ``remove_tags``. If a tag appears in both ``add_tags`` and
-        ``remove_tags``, it ends up removed.
+        Operation order per ticket: ``tags`` full-replace first, then ``remove_tags``,
+        then ``add_tags``. If a tag appears in both ``add_tags`` and
+        ``remove_tags``, it ends up present.
     """
     if error := _update_ticket_preflight(
         ticket_ids, priority=priority, title=title, body=body, reference_materials=reference_materials,

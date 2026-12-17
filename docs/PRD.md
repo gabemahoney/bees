@@ -595,6 +595,8 @@ Parameters:
 
 **Batch mode**: when `ticket_ids` is a list, only `status`, `priority`, `add_tags`, `remove_tags` are allowed.
 
+**Tag operation order (CLI and MCP)**: per ticket, apply `tags` full replacement first (single mode only), then `remove_tags`, then `add_tags`. A tag in both incremental lists ends up present, whether or not it was present before. This order applies in single and batch mode regardless of CLI flag order.
+
 **Dependency aliases (MCP)**: either spelling replaces the full list in single mode; null, the exact lowercase text `null` or `[]` clears it and omission preserves it. All other text, including JSON-text lists, is rejected; the advertised schema remains array-or-null. Passing both spellings of the same field is refused with a clear error before any write, including accompanying field changes and reciprocal links, even for equal lists, empty lists, null or the text `null`. Both spellings retain the batch restriction. CLI flags remain `--up-deps` / `--down-deps`.
 
 **Immutable fields**: `parent` and `children` cannot be set via update — attempting to pass these returns an error.
@@ -1755,6 +1757,9 @@ Pass only one dependency spelling per field. Both spellings are mutually exclusi
 
 Supports single update (ticket_ids as str) or batch update (ticket_ids as list[str]). Batch mode only allows status, priority, add_tags, and remove_tags — other fields are rejected.
 
+Per ticket: `tags` full replace first, then `remove_tags`, then `add_tags`.
+A tag in both `add_tags` and `remove_tags` ends up present.
+
 An archived ticket's ID gets an `archive_hints` entry with its hive and file path. The optional top-level list is absent when no target matches an archive. Single misses keep `ticket_not_found`; batch misses stay in `not_found` without `hive`, or `failed` with it. Only a hinted named-hive batch's `malformed ticket ID` reason becomes its hint's message (§8.3); other outcomes and messages remain unchanged.
 
 Args:
@@ -2277,6 +2282,9 @@ usage: bees update-ticket [-h] --ids ID [ID ...] [--title TITLE]
 
 Update an existing ticket's fields. Only provided flags are changed; omitted flags
 are left as-is. Pass null to JSON fields to clear them (e.g. --tags null).
+Tag order per ticket (CLI and MCP): --tags full replacement (single mode only),
+then --remove-tags, then --add-tags. A tag in both lists ends up present.
+This applies to single and batch updates, regardless of flag order.
 Use 'bees edit-ticket-body' to change text inside one body section.
 An archived ticket's ID gets an archive_hints entry with its hive and file path.
 
