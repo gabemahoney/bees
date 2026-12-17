@@ -18,7 +18,8 @@ Also covers Epic 1 / Task 2 of the ``--body-file`` / ``--chunk-file`` feature
   content — only inline ``--body`` values are capped.
 - ``--body`` and ``--body-file`` are mutually exclusive (argparse mutex group).
 - File-surface error paths (missing file, UTF-8 decode error) exit non-zero,
-  write a stderr diagnostic, and write no ticket files. Oversized files succeed.
+  write a JSON invalid_argument error on stdout, and write no ticket files.
+  Oversized files succeed.
 
 Also covers Epic 2 of the same feature (Bee ``b.jsz``, plan ``t1.jsz.sh``):
 - ``update-ticket --body-file PATH`` mirrors create-ticket's wiring on the
@@ -388,13 +389,13 @@ def test_create_ticket_body_file_mutex_with_body_rejected(cli_runner, isolated_b
 
 
 def test_create_ticket_body_file_missing_file_rejected(cli_runner, isolated_bees_env, tmp_path, capsys):
-    """A missing --body-file path names both the path and the flag in stderr."""
+    """A missing --body-file path names both the path and the flag in JSON."""
     _setup_test_hive(isolated_bees_env)
     capsys.readouterr()
 
     missing = tmp_path / "does_not_exist.md"
 
-    _stdout, stderr, exit_code = run_cli_capture_both(
+    stdout, stderr, exit_code = run_cli_capture_both(
         [
             "create-ticket",
             "--ticket-type",
@@ -409,9 +410,14 @@ def test_create_ticket_body_file_missing_file_rejected(cli_runner, isolated_bees
         capsys,
     )
 
-    assert exit_code != 0
-    assert str(missing) in stderr
-    assert "--body-file" in stderr
+    assert exit_code == 1
+    assert stderr == ""
+    error = json.loads(stdout)
+    assert error["status"] == "error"
+    assert error["error_type"] == "invalid_argument"
+    message = error["message"]
+    assert str(missing) in message
+    assert "--body-file" in message
 
     hive_dir = isolated_bees_env.base_path / "test"
     md_files = list(hive_dir.rglob("*.md"))
@@ -427,7 +433,7 @@ def test_create_ticket_body_file_decode_error_rejected(cli_runner, isolated_bees
     # 0xff is never a valid UTF-8 start byte.
     path.write_bytes(b"\xff\xfe")
 
-    _stdout, stderr, exit_code = run_cli_capture_both(
+    stdout, stderr, exit_code = run_cli_capture_both(
         [
             "create-ticket",
             "--ticket-type",
@@ -442,10 +448,15 @@ def test_create_ticket_body_file_decode_error_rejected(cli_runner, isolated_bees
         capsys,
     )
 
-    assert exit_code != 0
-    assert "UTF-8" in stderr
-    assert "decode" in stderr.lower()
-    assert "--body-file" in stderr
+    assert exit_code == 1
+    assert stderr == ""
+    error = json.loads(stdout)
+    assert error["status"] == "error"
+    assert error["error_type"] == "invalid_argument"
+    message = error["message"]
+    assert "UTF-8" in message
+    assert "decode" in message.lower()
+    assert "--body-file" in message
 
     hive_dir = isolated_bees_env.base_path / "test"
     md_files = list(hive_dir.rglob("*.md"))
@@ -651,19 +662,24 @@ def _seed_and_snapshot(cli_runner, isolated_bees_env, capsys):
 
 
 def test_update_ticket_body_file_missing_file_rejected(cli_runner, isolated_bees_env, tmp_path, capsys):
-    """A missing --body-file path names both the path and the flag in stderr."""
+    """A missing --body-file path names both the path and the flag in JSON."""
     ticket_id, on_disk, snapshot = _seed_and_snapshot(cli_runner, isolated_bees_env, capsys)
 
     missing = tmp_path / "does_not_exist.md"
 
-    _stdout, stderr, exit_code = run_cli_capture_both(
+    stdout, stderr, exit_code = run_cli_capture_both(
         ["update-ticket", "--ids", ticket_id, "--body-file", str(missing)],
         capsys,
     )
 
-    assert exit_code != 0
-    assert str(missing) in stderr
-    assert "--body-file" in stderr
+    assert exit_code == 1
+    assert stderr == ""
+    error = json.loads(stdout)
+    assert error["status"] == "error"
+    assert error["error_type"] == "invalid_argument"
+    message = error["message"]
+    assert str(missing) in message
+    assert "--body-file" in message
 
     assert on_disk.read_bytes() == snapshot
 
@@ -676,15 +692,20 @@ def test_update_ticket_body_file_decode_error_rejected(cli_runner, isolated_bees
     # 0xff is never a valid UTF-8 start byte.
     bad.write_bytes(b"\xff\xfe")
 
-    _stdout, stderr, exit_code = run_cli_capture_both(
+    stdout, stderr, exit_code = run_cli_capture_both(
         ["update-ticket", "--ids", ticket_id, "--body-file", str(bad)],
         capsys,
     )
 
-    assert exit_code != 0
-    assert "UTF-8" in stderr
-    assert "decode" in stderr.lower()
-    assert "--body-file" in stderr
+    assert exit_code == 1
+    assert stderr == ""
+    error = json.loads(stdout)
+    assert error["status"] == "error"
+    assert error["error_type"] == "invalid_argument"
+    message = error["message"]
+    assert "UTF-8" in message
+    assert "decode" in message.lower()
+    assert "--body-file" in message
 
     assert on_disk.read_bytes() == snapshot
 

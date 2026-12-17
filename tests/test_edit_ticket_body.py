@@ -305,9 +305,13 @@ def test_file_read_failure_never_writes(make_hive, tmp_path, monkeypatch, capsys
     with pytest.raises(SystemExit) as exc:
         main()
     assert exc.value.code == 1
-    error = capsys.readouterr().err
-    assert f"--{name}-file" in error
-    assert "private file contents" not in error
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    error = json.loads(captured.out)
+    assert error["status"] == "error"
+    assert error["error_type"] == "invalid_argument"
+    assert f"--{name}-file" in error["message"]
+    assert "private file contents" not in captured.out
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
 
 

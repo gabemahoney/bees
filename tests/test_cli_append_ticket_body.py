@@ -410,7 +410,7 @@ def test_append_ticket_body_chunk_file_missing_file_rejected(cli_runner, isolate
     capsys.readouterr()
 
     missing = tmp_path / "does_not_exist.txt"
-    _stdout, stderr, exit_code = run_cli_capture_both(
+    stdout, stderr, exit_code = run_cli_capture_both(
         [
             "append-ticket-body",
             "--ticket-id",
@@ -421,9 +421,14 @@ def test_append_ticket_body_chunk_file_missing_file_rejected(cli_runner, isolate
         capsys,
     )
 
-    assert exit_code != 0
-    assert str(missing) in stderr
-    assert "--chunk-file" in stderr
+    assert exit_code == 1
+    assert stderr == ""
+    error = json.loads(stdout)
+    assert error["status"] == "error"
+    assert error["error_type"] == "invalid_argument"
+    message = error["message"]
+    assert str(missing) in message
+    assert "--chunk-file" in message
     assert _ticket_path(isolated_bees_env, ticket_id).read_bytes() == snapshot
 
 
@@ -440,7 +445,7 @@ def test_append_ticket_body_chunk_file_decode_error_rejected(cli_runner, isolate
     # 0xff is never a valid UTF-8 start byte.
     path.write_bytes(b"\xff\xfe")
 
-    _stdout, stderr, exit_code = run_cli_capture_both(
+    stdout, stderr, exit_code = run_cli_capture_both(
         [
             "append-ticket-body",
             "--ticket-id",
@@ -451,9 +456,14 @@ def test_append_ticket_body_chunk_file_decode_error_rejected(cli_runner, isolate
         capsys,
     )
 
-    assert exit_code != 0
-    assert "UTF-8" in stderr
-    assert "decode" in stderr.lower()
+    assert exit_code == 1
+    assert stderr == ""
+    error = json.loads(stdout)
+    assert error["status"] == "error"
+    assert error["error_type"] == "invalid_argument"
+    message = error["message"]
+    assert "UTF-8" in message
+    assert "decode" in message.lower()
     assert _ticket_path(isolated_bees_env, ticket_id).read_bytes() == snapshot
 
 

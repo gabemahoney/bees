@@ -207,8 +207,9 @@ def _read_body_file_arg(arg_name: str, path: str) -> str:
       - ``path == "-"``: decode raw ``sys.stdin.buffer`` bytes as strict UTF-8,
         regardless of the text stream's configured encoding or error policy.
       - File-not-found, OS/permission error, and UTF-8 decode error each
-        write a single-line ``Error:`` message to stderr that names
-        ``arg_name`` and ``path``, then exit with status 1.
+        raise ``ValueError`` naming ``arg_name`` and the path or stdin,
+        never the contents. Callers emit JSON ``invalid_argument`` errors
+        on stdout through ``_output_result`` (empty stderr, exit 1).
       - Otherwise return the decoded UTF-8 contents verbatim. No length
         check, trimming, or normalization is performed. Create, update and
         append allow uncapped file input; edit retains its per-input cap.
@@ -220,37 +221,20 @@ def _read_body_file_arg(arg_name: str, path: str) -> str:
         try:
             return sys.stdin.buffer.read().decode("utf-8", errors="strict")
         except UnicodeDecodeError as exc:
-            print(
-                f"Error: {arg_name} could not decode stdin as UTF-8 ({path}): {exc}",
-                file=sys.stderr,
-            )
-            sys.exit(1)
+            raise ValueError(f"{arg_name} could not decode stdin as UTF-8 ({path}): {exc}") from None
         except OSError as exc:
-            print(f"Error: {arg_name} could not read stdin ({path}): {exc}", file=sys.stderr)
-            sys.exit(1)
+            raise ValueError(f"{arg_name} could not read stdin ({path}): {exc}") from None
     try:
         with open(path, "rb") as fh:
             data = fh.read()
     except FileNotFoundError:
-        print(
-            f"Error: {arg_name} file not found: {path}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        raise ValueError(f"{arg_name} file not found: {path}") from None
     except OSError as exc:
-        print(
-            f"Error: {arg_name} could not read {path}: {exc}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        raise ValueError(f"{arg_name} could not read {path}: {exc}") from None
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
-        print(
-            f"Error: {arg_name} could not decode {path} as UTF-8: {exc}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+        raise ValueError(f"{arg_name} could not decode {path} as UTF-8: {exc}") from None
 
 
 def _configure_file_logging() -> Path:
@@ -284,7 +268,11 @@ def handle_create_ticket(args):
             _output_result(_invalid_priority_result(args.priority))
             return
     if args.body_file is not None:
-        args.body = _read_body_file_arg("--body-file", args.body_file)
+        try:
+            args.body = _read_body_file_arg("--body-file", args.body_file)
+        except ValueError as exc:
+            _output_result({"status": "error", "error_type": "invalid_argument", "message": str(exc)})
+            return
     if args.body is not None and args.body_file is None:
         _reject_oversized_body_cli("--body", args.body)
     parsed_reference_materials = (
@@ -345,7 +333,11 @@ def handle_update_ticket(args):
             return
 
     if args.body_file is not None:
-        args.body = _read_body_file_arg("--body-file", args.body_file)
+        try:
+            args.body = _read_body_file_arg("--body-file", args.body_file)
+        except ValueError as exc:
+            _output_result({"status": "error", "error_type": "invalid_argument", "message": str(exc)})
+            return
         if args.body.strip() == "":
             _output_result({
                 "status": "error",
@@ -422,7 +414,11 @@ def handle_append_ticket_body(args):
     if _guard_queen_write_cli(root):
         return
     if args.chunk_file is not None:
-        args.chunk = _read_body_file_arg("--chunk-file", args.chunk_file)
+        try:
+            args.chunk = _read_body_file_arg("--chunk-file", args.chunk_file)
+        except ValueError as exc:
+            _output_result({"status": "error", "error_type": "invalid_argument", "message": str(exc)})
+            return
     elif args.chunk is not None:
         _reject_oversized_body_cli("--chunk", args.chunk)
     result = _run_in_repo(
@@ -450,7 +446,11 @@ def handle_edit_ticket_body(args):
     for name in ("old", "new"):
         path = getattr(args, f"{name}_file")
         if path is not None:
-            text = _read_body_file_arg(f"--{name}-file", path)
+            try:
+                text = _read_body_file_arg(f"--{name}-file", path)
+            except ValueError as exc:
+                _output_result({"status": "error", "error_type": "invalid_argument", "message": str(exc)})
+                return
             if not text.strip():
                 _output_result({
                     "status": "error", "error_type": "invalid_argument",

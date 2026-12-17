@@ -13,6 +13,8 @@ Changes:
 
 - Normalize `hive=` values like other hive-name inputs, accepting display names, any case and space/hyphen spellings in freeform, named and undertaker queries on CLI and MCP (b.np4, GH#57).
 
+- Return JSON `invalid_argument` errors on stdout for CLI body-text file and stdin read/decode failures (`--body-file`, `--chunk-file`, `--old-file`, `--new-file`), with empty stderr, exit 1 and no writes or content echoed (b.1ig).
+
 ## 0.9.10 (2026-12-16)
 
 Changes:
