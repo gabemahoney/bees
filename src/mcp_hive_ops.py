@@ -31,6 +31,7 @@ from .config import (
     check_for_config_conflicts,
     check_queen_elevation,
     check_schema_version,
+    config_label,
     config_load_error_result,
     find_all_matching_scopes,
     get_all_scopes_config,
@@ -806,7 +807,7 @@ async def _abandon_hive(
             scope_data = global_config.get("scopes", {}).get(scope)
             if scope_data is None:
                 message = (
-                    f"No scope '{scope}' in the selected config file (config.json by default)."
+                    f"No scope '{scope}' in {config_label()}."
                     " Use the actual stored key under \"scopes\" exactly. Default colonization creates"
                     " a bare repo-path key; an explicit scope creates a canonical key ending in /, /* or /**."
                     " Both reuse an existing equivalent key without changing its spelling."

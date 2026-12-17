@@ -112,7 +112,29 @@ def test_cli_abandon_missing_matches_disk(scope_case, hive_config, tmp_path, chi
     assert memory.returncode == 1, memory.stdout + memory.stderr
     actual = json.loads(memory.stdout)
     _assert_missing(actual)
-    assert actual["message"] == expected["message"]
+    assert actual["message"].replace("the supplied test config", str(disk_path)) == expected["message"]
+
+
+@pytest.mark.parametrize("mode", ["disk", "test-file", "test-inline", "bare"])
+def test_cli_abandon_missing_scope_names_selected_config(mode, hive_config, tmp_path, child_env):
+    path = tmp_path / "selected.json"
+    path.write_text(json.dumps(hive_config))
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {**child_env, "HOME": str(home), "USERPROFILE": str(home)}
+    if mode == "disk":
+        selection, label = ["--config", str(path)], str(path)
+    else:
+        value = {"test-file": [str(path)], "test-inline": [json.dumps(hive_config)], "bare": []}[mode]
+        selection, label = ["--test-config", *value], "the supplied test config"
+    proc = _run("src.cli", ["abandon-hive", "--hive", "real", "--scope", "/missing", *selection],
+                tmp_path, env)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    result = json.loads(proc.stdout)
+    assert result["error_type"] == "scope_not_found"
+    assert f"No scope '/missing' in {label}." in result["message"]
+    assert 'Use the actual stored key under "scopes" exactly.' in result["message"]
+    assert not (home / ".bees" / "config.json").exists()
 
 
 @pytest.mark.parametrize("mode", ["memory", "disk"])

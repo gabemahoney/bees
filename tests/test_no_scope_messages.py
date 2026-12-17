@@ -1,4 +1,4 @@
-"""Messages for a directory that no scope in ~/.bees/config.json matches (b.7cu).
+"""Messages for a directory that no scope in the selected config matches (b.7cu, b.jqg).
 
 Hive 'bugs' is registered under a scope for ``<tmp>/repo/**``; commands run from
 ``<tmp>/wt``, which no scope matches. The hive_not_found errors and list-hives
@@ -7,12 +7,18 @@ on the CLI and through the MCP tools.
 """
 
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from src.config import get_global_config_path
 from tests.conftest import write_multi_scope_config
 
-NO_SCOPE_PHRASE = "No scope in ~/.bees/config.json matches"
+NO_SCOPE_PHRASE = "No scope in "
 HINT_PHRASE = "wildcard scope over its parent"
 
 
@@ -36,7 +42,7 @@ def unmatched_dir(tmp_path, monkeypatch, mock_global_bees_dir):
 
 def assert_names_unmatched_dir(message: str, directory) -> None:
     assert str(directory) in message
-    assert NO_SCOPE_PHRASE in message
+    assert f"{NO_SCOPE_PHRASE}{get_global_config_path()} matches" in message
     assert HINT_PHRASE in message
     assert f"{directory.parent}/**" in message
     assert "None" not in message
@@ -180,3 +186,82 @@ class TestCreateBeeWithMalformedIdentityChildTiers:
         )
         assert result["status"] == "error"
         assert result["error_type"] == "hive_not_found"
+
+
+@pytest.fixture
+def selected_config_case(unmatched_dir, mock_global_bees_dir):
+    """Selected disk config, unmatched cwd and private subprocess HOME."""
+    path = mock_global_bees_dir / "config.json"
+    home = unmatched_dir.parent / "home"
+    home.mkdir()
+    return SimpleNamespace(
+        root=unmatched_dir, path=path, home=home,
+        env={**os.environ, "HOME": str(home), "USERPROFILE": str(home),
+             "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
+    )
+
+
+@pytest.mark.parametrize("mode", ["disk", "test-file", "test-inline", "default"])
+@pytest.mark.parametrize("argv,exit_code,error_type", [
+    pytest.param(["list-hives"], 0, None, id="list-hives"),
+    pytest.param(["create-ticket", "--ticket-type", "bee", "--title", "T", "--hive", "bugs"],
+                 1, "hive_not_found", id="create-ticket"),
+])
+def test_cli_no_scope_names_selected_config(selected_config_case, mode, argv, exit_code, error_type):
+    case = selected_config_case
+    label = str(case.path)
+    if mode == "default":
+        default = case.home / ".bees" / "config.json"
+        default.parent.mkdir()
+        default.write_bytes(case.path.read_bytes())
+        label = str(default)
+        selection = []
+    elif mode == "disk":
+        selection = ["--config", str(case.path)]
+    else:
+        selection = ["--test-config", str(case.path) if mode == "test-file" else case.path.read_text()]
+        label = "the supplied test config"
+    proc = subprocess.run(
+        [sys.executable, "-m", "src.cli", *argv, *selection], cwd=case.root, env=case.env,
+        capture_output=True, text=True, timeout=15,
+    )
+    assert proc.returncode == exit_code, proc.stdout + proc.stderr
+    result = json.loads(proc.stdout)
+    assert result.get("error_type") == error_type
+    assert f"No scope in {label} matches '{case.root}'" in result["message"]
+    assert HINT_PHRASE in result["message"]
+    if mode != "default":
+        assert not (case.home / ".bees" / "config.json").exists()
+
+
+def test_cli_generate_index_names_selected_config(selected_config_case):
+    case = selected_config_case
+    proc = subprocess.run(
+        [sys.executable, "-m", "src.cli", "generate-index", "--config", str(case.path)],
+        cwd=case.root, env=case.env, capture_output=True, text=True, timeout=15,
+    )
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    result = json.loads(proc.stdout)
+    assert result["error_type"] == "no_matching_scope"
+    assert f"No scope in {case.path} matches '{case.root}'" in result["message"]
+
+
+@pytest.mark.parametrize("tool,args,error_type", [
+    pytest.param("list_hives", {}, None, id="list-hives"),
+    pytest.param("create_ticket", {"ticket_type": "bee", "title": "T", "hive": "bugs"},
+                 "hive_not_found", id="create-ticket"),
+])
+async def test_stdio_no_scope_names_selected_config(selected_config_case, tool, args, error_type):
+    from fastmcp import Client
+    from fastmcp.client.transports import StdioTransport
+
+    case = selected_config_case
+    transport = StdioTransport(
+        command=sys.executable, args=["-m", "src.cli", "serve", "--stdio", "--config", str(case.path)],
+        cwd=str(case.root), env=case.env, keep_alive=False, log_file=case.root / "stdio.log",
+    )
+    async with Client(transport, timeout=15) as client:
+        reply = await client.call_tool(tool, {"repo_root": str(case.root), **args})
+        result = reply.data
+        assert result.get("error_type") == error_type
+        assert f"No scope in {case.path} matches '{case.root}'" in result["message"]

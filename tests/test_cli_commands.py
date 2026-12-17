@@ -915,7 +915,7 @@ class TestUtilityCommands:
         assert result["status"] == "error"
         assert result["error_type"] == "hive_not_found"
         if hive_state == "out_of_scope":
-            assert result["message"].count("No scope in ~/.bees/config.json matches") == 1
+            assert result["message"].count(f"No scope in {helper.global_bees_dir / 'config.json'} matches") == 1
         elif hive_state == "empty":
             assert result["message"] == "No hives configured"
         elif hive_state == "matching_empty_scope":
