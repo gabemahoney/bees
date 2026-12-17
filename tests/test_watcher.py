@@ -24,12 +24,14 @@ RELATED FILES:
 - test_index_generator.py: Index regeneration after changes
 """
 
+import json
 import threading
 from unittest.mock import Mock, patch
 
 import pytest
 from watchdog.events import FileCreatedEvent, FileDeletedEvent, FileModifiedEvent, FileSystemEvent
 
+from src.config import config_label, set_config_path, set_test_config_override
 from src.repo_context import repo_root_context
 from src.watcher import TicketChangeHandler, start_watcher
 from tests.conftest import write_scoped_config
@@ -339,17 +341,57 @@ class TestTicketChangeHandler:
 class TestStartWatcherWithHives:
     """Tests for start_watcher() function with hive support."""
 
-    def test_start_watcher_raises_when_no_hives_configured(self, tmp_path, monkeypatch, mock_global_bees_dir):
-        """Should raise ValueError when no hives are configured."""
+    @pytest.mark.needs_real_config
+    @pytest.mark.parametrize("state", [
+        pytest.param("default", id="A-default-missing-config"),
+        pytest.param("empty", id="B-selected-empty-config"),
+        pytest.param("unmatched", id="C-selected-unmatched-scope"),
+        pytest.param("override", id="D-test-config-override"),
+    ])
+    def test_start_watcher_raises_when_no_hives_configured(self, tmp_path, monkeypatch, state):
+        """Name the repo context and selected config in every no-hives state."""
+        home = tmp_path / "home"
+        home.mkdir()
+        monkeypatch.setenv("HOME", str(home))
         monkeypatch.chdir(tmp_path)
-        write_scoped_config(mock_global_bees_dir, tmp_path, {
-            "hives": {},
-            "child_tiers": {},
-        })
+        repo_root = tmp_path / "repo"
+        repo_root.mkdir()
+        default_path = home / ".bees" / "config.json"
+        selected_path = tmp_path / "selected.json"
+        config = {"scopes": {}, "schema_version": "4.0"}
+        set_config_path(None)
+        set_test_config_override(None)
+        try:
+            if state in {"empty", "unmatched"}:
+                if state == "unmatched":
+                    elsewhere = tmp_path / "elsewhere"
+                    hive = elsewhere / "hive"
+                    hive.mkdir(parents=True)
+                    config["scopes"] = {str(elsewhere / "**"): {"hives": {"h": {"path": str(hive)}}}}
+                selected_path.write_text(json.dumps(config))
+                set_config_path(str(selected_path))
+            elif state == "override":
+                set_test_config_override(config)
 
-        with repo_root_context(tmp_path):
-            with pytest.raises(ValueError, match="No hives configured"):
+            expected_label = (
+                "the supplied test config" if state == "override"
+                else str(default_path if state == "default" else selected_path)
+            )
+            assert config_label() == expected_label
+            with repo_root_context(repo_root), pytest.raises(ValueError) as exc_info:
                 start_watcher(debounce_seconds=2.0)
+
+            message = str(exc_info.value)
+            if state != "default":
+                assert "~/.bees/config.json" not in message
+                assert str(default_path) not in message
+            assert message == (
+                f"No hives configured for '{repo_root}' in {expected_label}. Cannot start watcher."
+            )
+            assert not default_path.exists()
+        finally:
+            set_test_config_override(None)
+            set_config_path(None)
 
     @patch("src.watcher.Observer")
     def test_start_watcher_watches_all_hive_directories(

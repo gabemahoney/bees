@@ -187,13 +187,15 @@ def start_watcher(debounce_seconds: float = 2.0):
     Raises:
         ValueError: If no hives are configured
     """
-    from .config import load_bees_config
+    from .config import config_label, load_bees_config
+    from .repo_context import get_repo_root
 
     # Load hive configuration
     config = load_bees_config()
 
     if not config or not config.hives:
-        raise ValueError("No hives configured in ~/.bees/config.json. Cannot start watcher.")
+        repo_root = get_repo_root()
+        raise ValueError(f"No hives configured for '{repo_root}' in {config_label()}. Cannot start watcher.")
 
     event_handler = TicketChangeHandler(debounce_seconds=debounce_seconds)
     observer = Observer()
