@@ -427,6 +427,7 @@ def handle_append_ticket_body(args):
             chunk=args.chunk,
             hive_name=args.hive,
             unescape_chunk=args.chunk_file is None,
+            line=args.line,
         ),
         root=root,
     )
@@ -1183,7 +1184,15 @@ def build_parser():
         help="Append a chunk to an existing ticket body. Use this when --body would exceed the 10000 character cap on create-ticket / update-ticket: split the body into chunks of up to 10000 characters each and call this subcommand once per chunk.",  # noqa: E501
         description=(
             "Append a chunk to an existing ticket's body. Each call concatenates --chunk\n"
-            "onto the end of the existing body with no separator. Use this whenever the\n"
+            "onto the end of the existing body with no separator by default. With --line,\n"
+            "add one newline before a nonempty chunk if the body is nonempty and does\n"
+            "not end with a newline; nothing else is added or changed. An empty body\n"
+            "gets the chunk as is. No blank lines or trailing newline are added.\n"
+            "To continue a line from an earlier chunk, append without --line.\n\n"
+            "To place text before later text, read the text to insert after with\n"
+            "show-ticket (optionally --match), then use edit-ticket-body to replace\n"
+            "that text with itself followed by the new lines.\n\n"
+            "Use this whenever the\n"
             "full body would exceed 10000 characters on create-ticket / update-ticket:\n"
             "create the ticket with the first 10000-character chunk, then call\n"
             "append-ticket-body repeatedly with subsequent chunks of up to 10000 characters\n"
@@ -1214,6 +1223,11 @@ def build_parser():
         default=None,
         metavar="PATH",
         help="Read the chunk text from a UTF-8 file (use '-' for stdin). Appended verbatim: escape sequences such as \\n are not interpreted. No size cap — use this to append content larger than 10000 characters in a single call. Alternative to --chunk for harnesses where shell substitution / quoting is awkward.",  # noqa: E501
+    )
+    p_append_body.add_argument(
+        "--line",
+        action="store_true",
+        help="Append whole lines: add a newline before the chunk only when the nonempty body does not end with one. Works with --chunk and --chunk-file; empty chunks stay no-ops.",  # noqa: E501
     )
     p_append_body.add_argument(
         "--hive",

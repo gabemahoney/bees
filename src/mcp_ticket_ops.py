@@ -1218,13 +1218,15 @@ async def _append_ticket_body(
     resolved_root: Path | None = None,
     *,
     unescape_chunk: bool = True,
+    line: bool = False,
 ) -> dict[str, Any]:
     """Append a chunk to an existing ticket's body.
 
     Hand-rolled append core: resolves the ticket via ``hive_name`` hint (or
     ``find_hive_for_ticket`` fallback), reads the existing ticket, concatenates
-    ``existing_body + chunk`` exactly (no separator, no newline, no
-    framing), persists via ``write_ticket_file`` (atomic temp + rename),
+    ``existing_body + chunk`` exactly by default. With ``line=True``, it
+    adds a newline before the chunk only if the nonempty body lacks one.
+    It persists via ``write_ticket_file`` (atomic temp + rename),
     and evicts the cache. A nonempty append retains supported frontmatter
     fields, but drops unknown and deny-listed keys when rewriting the ticket.
     An empty chunk is a success no-op for an existing live ticket, leaving
@@ -1244,6 +1246,7 @@ async def _append_ticket_body(
         hive_name: Optional registered hive restricting live and archive search.
         resolved_root: Caller root for archive selection, with context fallback.
         unescape_chunk: Expand inline escapes when True; False stores verbatim.
+        line: Start the chunk on a new line if the nonempty body lacks a newline.
 
     Return shape:
       - Success: ``{"status": "success", "appended": [ticket_id],
@@ -1326,8 +1329,9 @@ async def _append_ticket_body(
         logger.error(error_msg)
         return {"status": "error", "error_type": "read_error", "message": error_msg}
 
-    # Exact concatenation — no separator, no newline, no framing.
-    new_body = (ticket.body or "") + chunk
+    body = ticket.body or ""
+    separator = "\n" if line and body and not body.endswith("\n") else ""
+    new_body = body + separator + chunk
     ticket.body = new_body
 
     # Serialize supported fields from the model; unknown and deny-listed keys

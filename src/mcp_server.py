@@ -539,6 +539,7 @@ async def append_ticket_body(
     hive: str | None = None,
     ctx: Context | None = None,
     repo_root: str | None = None,
+    line: bool = False,
 ) -> dict[str, Any]:
     """Append a chunk of text to the end of an existing ticket's body.
 
@@ -550,8 +551,12 @@ async def append_ticket_body(
     Use this tool to build up a ticket body in multiple calls. Call order
     is preserved exactly as submitted from a single caller: chunks are
     concatenated to the end of the current body in the order you invoke
-    this tool, with no separator, no newline, and no framing injected by
-    the server. Empty ``chunk`` is a valid no-op success for an existing live
+    this tool, with no separator, newline or framing by default. With
+    ``line: true``, add one newline before the chunk only when the body is
+    nonempty and does not end with a newline; nothing else is added or changed.
+    An empty body gets the chunk as is. No blank lines or trailing newline
+    are added. To continue a line from an earlier chunk, omit ``line`` or
+    set it to false. Empty ``chunk`` is a valid no-op success for an existing live
     ticket; archived targets remain missing.
 
     An archived ticket's ID gets an `archive_hints` entry with its hive and file path.
@@ -561,6 +566,10 @@ async def append_ticket_body(
     ticket: supported frontmatter fields are retained, but unknown and
     deny-listed keys are dropped. An empty chunk leaves the existing live
     ticket file unchanged.
+
+    To place text before later text, read the text to insert after with
+    ``show_ticket`` (optionally ``match``), then use ``edit_ticket_body`` to
+    replace that text with itself followed by the new lines.
 
     Args:
         ticket_id: The ticket whose body is being appended to.
@@ -572,6 +581,8 @@ async def append_ticket_body(
                     Mutually exclusive with chunk. No size cap applies to
                     file-sourced content.
         hive: Optional hive name for faster O(1) lookup.
+        line: Append whole lines with chunk or chunk_file. Default false.
+              Empty chunks remain no-ops.
     """
     if chunk is not None and chunk_file is not None:
         raise ValueError("chunk and chunk_file are mutually exclusive")
@@ -592,6 +603,7 @@ async def append_ticket_body(
             hive_name=hive,
             resolved_root=resolved_root,
             unescape_chunk=chunk_file is None,
+            line=line,
         )
 
 

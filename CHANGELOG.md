@@ -17,6 +17,8 @@ Changes:
 
 - Fix `--test-config` resolution errors to return JSON on stdout outside `serve`: malformed inline JSON is `usage_error` (exit 2); file read, UTF-8, file JSON and shape errors are `invalid_argument` (exit 1). Serve keeps one stderr line and exit 1; file read failures no longer print tracebacks (b.nnb).
 
+- Add `--line` to `append-ticket-body` (MCP `line: true`) to append whole lines, adding one newline before the chunk only when a nonempty body lacks one. Default concatenation, empty-chunk no-ops and archive hints are unchanged (b.wu2).
+
 ## 0.9.10 (2026-12-16)
 
 Changes:

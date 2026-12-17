@@ -53,7 +53,7 @@ Run bees --version (or -V) to print the installed bees-md version as JSON.
   show-ticket             Retrieve: --ids ID [ID ...] [--match REGEX]; match extracts body text
   update-ticket           Update: --ids ID [ID ...] [--body TEXT | --body-file PATH]; batch mode for status/tags
   append-ticket-body      Append: (--ticket-id ID | --ids ID)
-                          (--chunk TEXT | --chunk-file PATH) [--hive NAME]
+                          (--chunk TEXT | --chunk-file PATH) [--line] [--hive NAME]
   edit-ticket-body        Replace: (--ticket-id ID | --ids ID)
                           (--old TEXT | --old-file PATH) (--new TEXT | --new-file PATH) [--replace-all] [--hive NAME]
   delete-ticket           Delete: --ids ID [ID ...] [--hive NAME]; cascades to child subtrees
@@ -83,6 +83,12 @@ append-ticket-body and edit-ticket-body take --ids ID or --ticket-id ID (exactly
 Passing both flags or several IDs is a usage error and writes nothing.
 append-ticket-body requires one of --chunk or --chunk-file; combining them is a no-write usage error.
 --chunk-file reads UTF-8 verbatim without a size cap; '-' reads stdin.
+Appends concatenate exactly by default. With --line, add one newline before a nonempty
+chunk only if the nonempty body lacks a final newline; nothing else is added or changed.
+Works with --chunk and --chunk-file; empty chunks remain success no-ops.
+To continue a line from an earlier chunk, append without --line.
+To place text before later text, read the text to insert after with show-ticket (optionally
+--match), then use edit-ticket-body to replace that text with itself followed by the new lines.
 For literal body edits, use --old TEXT or --old-file PATH and --new TEXT or --new-file PATH.
 File input is verbatim, nonblank and capped at 10000 characters per input; '-' reads stdin
 on at most one side. Use --new '' to delete the matched text.
