@@ -178,11 +178,12 @@ def _inject_query_help(fn):
 
 
 def _config_errors_as_result(fn):
-    """Return a ConfigLoadError raised inside a tool as a structured error result.
+    """Return shared config-domain exceptions as structured error results.
 
-    An unloadable ~/.bees/config.json is a domain error, so it takes the second tier of
-    the error model (an error dict) instead of surfacing as a raw exception. Nothing was
-    saved: every tool loads the config before it writes. Apply below @mcp.tool().
+    Catch CONFIG_ERRORS from synchronous and asynchronous tools and preserve their
+    error_type, message and path through config_load_error_result(). The failed
+    transaction commits none of its attempted config mutation; earlier external
+    effects or completed migration hops may remain. Apply below @mcp.tool().
     """
     if inspect.iscoroutinefunction(fn):
 

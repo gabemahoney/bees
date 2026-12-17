@@ -470,13 +470,6 @@ async def colonize_hive_core(
                 logger.info(f"colonize_hive: Final repo root used: {repo_root}")
             except CONFIG_ERRORS as e:
                 return config_load_error_result(e)
-            except (PermissionError, OSError) as e:
-                return {
-                    "status": "error",
-                    "message": f"Failed to write config file: {e}",
-                    "error_type": "config_write_error",
-                    "validation_details": {"operation": "write_config", "reason": str(e)},
-                }
             except Exception as e:
                 return {
                     "status": "error",
@@ -1054,6 +1047,8 @@ async def _rename_hive(
     except CONFIG_ERRORS as exc:
         error = config_load_error_result(exc)
     except (ValueError, OSError) as exc:
+        # CONFIG_ERRORS (including ConfigWriteError) are handled above; this keeps
+        # rollback for any other failure raised before commit.
         error = {"status": "error", "message": f"Failed to save config: {exc}", "error_type": "config_save_error"}
     if error is not None:
         # All transaction exceptions precede commit; publication only warns.

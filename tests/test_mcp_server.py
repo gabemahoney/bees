@@ -817,9 +817,10 @@ class TestColonizeHiveMCPErrorCases:
         with patch("src.config_transactions.os.link", side_effect=OSError("Disk full")) as commit_link:
             result = await _colonize_hive("Test Hive", str(hive_path))
         commit_link.assert_called_once()
-        assert result["status"] == "error"
-        assert result["error_type"] == "config_write_error"
-        assert "config" in result["message"] and "Disk full" in result["message"]
+        assert result == {
+            "status": "error", "error_type": "config_error", "path": str(config_path),
+            "message": f"Cannot write {config_path}: Disk full",
+        }
         assert config_path.read_bytes() == original
         assert list(claims.iterdir()) == []
 

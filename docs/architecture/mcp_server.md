@@ -13,7 +13,7 @@ The shared FastMCP server is initialized with `version=get_version()` from `src/
 3. **Atomic Operations**: All relationship updates succeed or fail together
 4. **Tool-Based Interface**: Standard MCP tool schemas for interoperability
 5. **Health Monitoring**: Server lifecycle management and readiness checks
-6. **Consistent Error Handling**: Two-tier error model. The MCP adapter layer in `mcp_server.py` raises `ValueError` for input validation errors (malformed parameters, mutual exclusivity violations, file read failures). Core functions return structured error dicts (`{"status": "error", "error_type": "...", "message": "..."}`) for domain errors (ticket not found, hive not found, invalid status, write failures, etc.). Config-domain exceptions are adapted to `config_load_error`, `config_conflict` or `config_hard_links_unsupported`, including the affected `path`. Publication problems after a config commit remain success responses with a `warnings` list (see [Config API](configuration.md#config-api)).
+6. **Consistent Error Handling**: Two-tier error model. The MCP adapter layer in `mcp_server.py` raises `ValueError` for input validation errors (malformed parameters, mutual exclusivity violations, file read failures). Core functions return structured error dicts (`{"status": "error", "error_type": "...", "message": "..."}`) for domain errors (ticket not found, hive not found, invalid status, write failures, etc.). Config-domain exceptions are adapted to `config_load_error`, `config_error`, `config_conflict` or `config_hard_links_unsupported`, including the affected `path`. Publication problems after a config commit remain success responses with a `warnings` list (see [Config API](configuration.md#config-api)).
 
 ## HTTP Transport Architecture
 
@@ -276,7 +276,7 @@ Request-wide failures and no-visible-hives `bee_not_found` receive no hints. An 
 
 ## Available MCP Tools
 
-Every tool except `health_check` is wrapped by `_config_errors_as_result` (`src/mcp_server.py`), which turns a `ConfigLoadError` raised anywhere inside the tool into the `config_load_error` result. It is not repeated in the per-tool error lists below.
+Every tool except `health_check` is wrapped by `_config_errors_as_result` (`src/mcp_server.py`), which catches the shared `CONFIG_ERRORS` set raised anywhere inside the tool and returns `config_load_error_result()`. This includes precommit write failures (`ConfigWriteError` / `config_error`): the dict is a normal MCP result (`isError: false`), with the same fields as the CLI error. These shared config errors are not repeated in the per-tool error lists below.
 
 ### Ticket Operations
 
@@ -350,6 +350,8 @@ argparse dispatches each subcommand (`create-ticket`, `show-ticket`, `update-tic
 `bees --version` (or `-V`) is a top-level flag, not a subcommand: it prints `{"status": "success", "version": "<version>"}` on stdout and exits 0, before any subcommand, repo or config is needed. After a subcommand, `--version` is an unrecognized argument and fails with the usual JSON error and exit 2. The version comes from `get_version()` in `src/version.py`, which reads the installed `bees-md` package metadata and returns `unknown` when that is missing. It is the same function `start_server` and `health_check` use, so the CLI and the MCP server always report the same value. `bees sting` mentions the flag.
 
 Most CLI commands write JSON to stdout. When `main()` catches a `ConfigLoadError`, it prints the `config_load_error` result and exits 1. The failed transaction commits no config change, though earlier filesystem effects or completed migration hops may remain. For the same error, `bees sting` writes only `bees sting: <message>` to stderr and exits 1 so Claude Code displays the error and continues session startup. Oversized `--body` and `--chunk` values also produce stderr diagnostics. For `serve` and invalid `--test-config` input, see [startup diagnostics](#startup-diagnostics).
+
+Precommit config write failures also return JSON on stdout, exit 1 and empty stderr, including for `colonize-hive` and `rename-hive`. Their `config_error` result names the selected config file in `path` and reports `Cannot write <config path>: <OS error>` in `message`. The failed transaction commits no config mutation; publication failure after a successful commit remains success with warnings (see [Atomic Write Strategy](configuration.md#atomic-write-strategy)).
 
 Non-`serve` commands install a root NullHandler before dispatch, discarding otherwise unhandled log records instead of letting Python's fallback handler write them to stderr. They create no log file, including with `--config` or `--test-config`. Existing handlers installed by an in-process caller remain in place. Explicit stderr diagnostics are unaffected; `serve` continues to configure file logging to `~/.bees/mcp.log`.
 

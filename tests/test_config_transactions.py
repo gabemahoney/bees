@@ -16,7 +16,7 @@ import pytest
 
 from src import config
 from src import config_transactions as tx
-from tests.helpers import backdate
+from tests.helpers import backdate, tree_snapshot
 
 
 @pytest.fixture
@@ -122,6 +122,52 @@ def test_eexist_retries_mutation_on_fresh_head(config_path, monkeypatch):
     assert config.load_global_config()["other"] is True
 
 
+@pytest.mark.parametrize(
+    "step,error_number",
+    [
+        pytest.param("mkdir", errno.EACCES, id="mkdir-permission-denied"),
+        pytest.param("mkstemp", errno.EROFS, id="tempfile-read-only-filesystem"),
+        pytest.param("write", errno.ENOSPC, id="temp-write-disk-full"),
+        pytest.param("fsync", errno.EIO, id="temp-fsync-io-error"),
+        pytest.param("link", errno.EACCES, id="link-permission-denied"),
+        pytest.param("link", errno.EROFS, id="link-read-only-filesystem"),
+        pytest.param("link", None, id="link-without-errno"),
+    ],
+)
+def test_precommit_os_errors_are_config_errors(config_path, monkeypatch, step, error_number):
+    """Each precommit I/O failure names the selected config and leaves no claim or tempfile."""
+    config_path.write_text(json.dumps({"schema_version": config.GLOBAL_SCHEMA_VERSION, "scopes": {}}))
+    directory = tx.revision_dir(config_path)
+    if step != "mkdir":
+        directory.mkdir()
+    head = tx.discover_head(config_path, {})
+    before = tree_snapshot(config_path.parent)
+    failure = OSError(error_number, os.strerror(error_number)) if error_number is not None else OSError("Disk full")
+
+    def fail(*args, **kwargs):
+        if step == "write":
+            args[1].write('{"partial":')
+        raise failure
+
+    target, attribute = {
+        "mkdir": (Path, "mkdir"),
+        "mkstemp": (tx.tempfile, "mkstemp"),
+        "write": (tx.json, "dump"),
+        "fsync": (tx.os, "fsync"),
+        "link": (tx.os, "link"),
+    }[step]
+    with monkeypatch.context() as patch:
+        patch.setattr(target, attribute, fail)
+        with pytest.raises(config.CONFIG_ERRORS) as error:
+            tx.commit(config_path, head, {**head.data, "mine": True})
+    assert tree_snapshot(config_path.parent) == before
+    assert isinstance(error.value, OSError)
+    assert config.config_load_error_result(error.value) == {
+        "status": "error", "error_type": "config_error", "path": str(config_path),
+        "message": f"Cannot write {config_path}: {failure}",
+    }
+
+
 @pytest.mark.parametrize("error_number", [errno.EPERM, errno.ENOTSUP, errno.ENOSYS, errno.EXDEV])
 def test_unsupported_hard_links_fail_before_commit(config_path, monkeypatch, error_number):
     def unsupported(*args):
@@ -131,6 +177,7 @@ def test_unsupported_hard_links_fail_before_commit(config_path, monkeypatch, err
     with pytest.raises(config.ConfigHardLinkError) as error:
         config.update_global_config(_put("mine", 1))
     assert error.value.path == str(config_path)
+    assert config.config_load_error_result(error.value)["error_type"] == "config_hard_links_unsupported"
     assert not config_path.exists()
     assert not list(tx.revision_dir(config_path).iterdir())
 
@@ -157,8 +204,11 @@ def test_publication_failure_returns_warning_and_logical_read(config_path, monke
         patch.setattr(tx.os, "replace", lambda *args: (_ for _ in ()).throw(OSError("publish failed")))
         result = config.update_global_config(_put("mine", 1))
     assert result.revision == 1
+    assert result.response()["status"] == "success"
     assert "legacy writes are unsafe" in result.response()["warnings"][0]
     assert not config_path.exists()
+    claim = json.loads((tx.revision_dir(config_path) / "1").read_text())
+    assert claim["mine"] == 1 and tx.valid_revision(claim) == 1
     assert config.load_global_config()["mine"] == 1
     assert tx.valid_revision(json.loads(config_path.read_text())) == 1
 
@@ -458,6 +508,7 @@ async def test_rename_rolls_folder_back_only_before_commit(config_path, monkeypa
     old_path, new_path = root / "source", root / "renamed"
     created = await colonize_hive_core("Source", str(old_path), repo_root=root)
     assert created["status"] == "success"
+    before = tree_snapshot(root)
     original_replace = tx.os.replace
 
     def fail_link(*args):
@@ -475,7 +526,11 @@ async def test_rename_rolls_folder_back_only_before_commit(config_path, monkeypa
             patch.setattr(tx.os, "replace", fail_publication)
         result = await _rename_hive("Source", "Renamed", resolved_root=root)
     if failure == "precommit":
-        assert result["status"] == "error"
+        assert tree_snapshot(root) == before
+        assert result == {
+            "status": "error", "error_type": "config_error", "path": str(config_path),
+            "message": f"Cannot write {config_path}: cannot commit",
+        }
         assert old_path.exists() and not new_path.exists()
         assert "source" in config.load_global_config()["scopes"][str(root)]["hives"]
     else:

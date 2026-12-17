@@ -55,7 +55,17 @@ class ConfigHardLinkError(OSError):
         )
 
 
-CONFIG_ERRORS = (ConfigLoadError, ConfigConflictError, ConfigHardLinkError)
+class ConfigWriteError(OSError):
+    """A precommit filesystem write failed; no config change committed."""
+
+    error_type = "config_error"
+
+    def __init__(self, path: Path | str, error: OSError) -> None:
+        self.path = str(path)
+        super().__init__(f"Cannot write {path}: {error}")
+
+
+CONFIG_ERRORS = (ConfigLoadError, ConfigConflictError, ConfigHardLinkError, ConfigWriteError)
 
 
 def transaction_step(name: str, path: Path, revision: int | None = None) -> None:
@@ -228,11 +238,17 @@ def stamped(data: dict, revision: int, last_adopted: dict | None) -> dict:
 
 
 def commit(path: Path, head: Head, data: dict) -> bool:
-    """Return False only for EEXIST; a True result is an irrevocable commit."""
+    """Return False for EEXIST; map precommit write failures to config errors.
+
+    A True result is an irrevocable commit.
+    """
     directory = revision_dir(path)
-    directory.mkdir(parents=True, exist_ok=True)
-    revision = head.revision + 1
-    temporary = _write_temp(directory, stamped(data, revision, head.last_adopted))
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        revision = head.revision + 1
+        temporary = _write_temp(directory, stamped(data, revision, head.last_adopted))
+    except OSError as exc:
+        raise ConfigWriteError(path, exc) from exc
     try:
         transaction_step("before_link", path, revision)
         try:
@@ -243,7 +259,7 @@ def commit(path: Path, head: Head, data: dict) -> bool:
             unsupported = {errno.EPERM, errno.ENOTSUP, errno.ENOSYS, errno.EXDEV}
             if exc.errno in unsupported:
                 raise ConfigHardLinkError(path) from exc
-            raise
+            raise ConfigWriteError(path, exc) from exc
     finally:
         _remove_temp(temporary)
     return True
