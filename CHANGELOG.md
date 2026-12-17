@@ -6,7 +6,7 @@ Changes:
 
 - **Breaking:** CLI flags must be spelled in full on every command, including `setup` and `serve`. Undocumented prefixes now return JSON `usage_error`, exit 2 and write nothing. Use the full flag spelling; exact flags, `--flag=value`, short flags and documented aliases remain supported (b.qhp).
 
-- **Breaking:** Each CLI flag may now be given only once, including config and zero-argument flags on `setup` and `serve`. Repeats return JSON `usage_error` naming the flag, exit 2 and empty stderr, without reading or writing data. Give multiple IDs as one `--ids A B`; single occurrences, aliases, mutual exclusion and help/version remain unchanged (b.3sk).
+- **Breaking:** Each CLI flag may now be given only once per command, on every command including `setup` and `serve`; this covers `--config`, `--test-config` and zero-argument flags such as `--force`. A repeat (`--flag value` or `--flag=value`) returns JSON `usage_error` naming the flag, exit 2 and empty stderr, and reads or writes nothing. Give several IDs as one `--ids A B`; single occurrences, aliases, mutual exclusion and `-h`/`-V` are unchanged (b.3sk).
 
 - Add archive location hints to CLI `edit-ticket-body` and MCP `edit_ticket_body` for archived ticket IDs, Long-Form IDs and bare GUIDs. They retain `ticket_not_found`; archived tickets stay read-only (b.cp3).
 
