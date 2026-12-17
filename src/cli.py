@@ -827,7 +827,11 @@ def _serve_stderr_line(message: str, hint: str | None = None) -> str:
     text = f"bees serve: {message.rstrip('.')}."
     if hint:
         text += f" {hint.rstrip('.')}."
-    return f"{text} Log: {_serve_log_path()}"
+    text += f" Log: {_serve_log_path()}"
+    return text.translate(str.maketrans({
+        char: char.encode("unicode_escape").decode("ascii")
+        for char in "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+    }))
 
 
 def _serve_fatal(message: str, hint: str | None = None, code: int = 1) -> NoReturn:
@@ -852,6 +856,18 @@ def _serve_dependencies_fatal(message: str) -> NoReturn:
         pass  # unwritable ~/.bees: stderr still gets the message
     print(f"{message}\nLog: {_serve_log_path()}", file=sys.stderr)
     sys.exit(1)
+
+
+def _serve_configure_logging() -> None:
+    """Refuse to start if file logging cannot be configured; report only to stderr."""
+    try:
+        _configure_file_logging()
+    except OSError as exc:
+        print(_serve_stderr_line(
+            f"Cannot open log file {_serve_log_path()}: {exc}",
+            "Check that ~/.bees is a writable directory and mcp.log is writable",
+        ), file=sys.stderr)
+        sys.exit(1)
 
 
 def handle_serve(args):
@@ -884,7 +900,7 @@ def handle_serve(args):
 
     if args.http:
         # Reconfigure logging to file-only (required for clean HTTP server output)
-        _configure_file_logging()
+        _serve_configure_logging()
 
         # Deferred imports — must not happen at module level to avoid pulling
         # uvicorn/starlette/fastmcp at CLI load time.
@@ -1074,7 +1090,7 @@ def handle_serve(args):
 
     # --stdio path
     # Reconfigure logging to file-only (required for stdio MCP compatibility)
-    _configure_file_logging()
+    _serve_configure_logging()
 
     # Deferred import — must not happen at module level to avoid pulling fastmcp
     # at CLI load time.  The [serve] guard above ensures fastmcp and mcp are usable before

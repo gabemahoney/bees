@@ -380,6 +380,8 @@ HTTP config diagnostics depend on the stage at which the error occurs.
 
 Startup failures handled by `_serve_fatal()`, including caught transport errors, are logged and reported on stderr with the log path.
 
+If the log directory cannot be created or the log file cannot be opened, both transports refuse to start with exit 1 and one stderr line naming the log path and OS error, nothing on stdout, no traceback and nothing logged to the file.
+
 **`[serve]` version bounds**: The `serve` extra declares `fastmcp` (3.x) and `mcp` (1.x), each capped below its next major version. `mcp` is declared directly, not left to come in through `fastmcp`, because `mcp_roots.py` imports `McpError` from `mcp.shared.exceptions`. The caps are required: without them, pip resolves fastmcp 4, which pulls in mcp 2, where that import fails; the dependency check then stops `bees serve` at startup with the fix on stderr. The PEP 621 extra in `[project.optional-dependencies]` must match the Poetry caret pins; `tests/test_package_entry_point.py` checks both the caps and the match.
 
 **Per-hive integrity model**: The server always starts regardless of hive state (the config file itself must load for `--http`, see above). Use `sanitize_hive` to detect and repair corruption in a specific hive.
