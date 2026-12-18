@@ -3,6 +3,7 @@
 import logging
 import threading
 import time
+from contextvars import copy_context
 from pathlib import Path
 
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
@@ -34,6 +35,8 @@ class TicketChangeHandler(FileSystemEventHandler):
         self.pending_regeneration = False
         self._timer: threading.Timer | None = None
         self._timer_lock: threading.Lock = threading.Lock()
+        # Preserve the caller's context before events arrive on watchdog's thread.
+        self._context = copy_context()
 
     def _should_process_event(self, event: FileSystemEvent) -> bool:
         """
@@ -129,8 +132,10 @@ class TicketChangeHandler(FileSystemEventHandler):
             self.last_change_time = time.time()
             self.pending_regeneration = True
 
-            # Schedule regeneration after debounce period
-            timer = threading.Timer(self.debounce_seconds, lambda: self._do_regeneration(timer))
+            # Give overlapping callbacks independent copies of the caller's context.
+            timer = threading.Timer(
+                self.debounce_seconds, lambda: self._context.copy().run(self._do_regeneration, timer)
+            )
             self._timer = timer
             self._timer.start()
 
