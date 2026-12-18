@@ -121,9 +121,14 @@ Stop if the two fields disagree. For `publish-only`, use that existing value as
 
 7. **Stale bee check — resolved but not marked done?**
 
-   Query the Bugs and Ideas hives for bees that are NOT in a "done" state but have a
-   `github` resolver in their `reference_materials`. For each, call `show_ticket` to
-   get the GitHub URL, then check if the GitHub issue is closed:
+   Query the Bugs and Ideas hives for bees whose status is neither `done` nor `invalid`. For each,
+   use `show_ticket` to collect issues from both `reference_materials` entries with
+   `resolver: "github"` and `https://github.com/gabemahoney/bees/issues/<N>` links
+   under the body's `## Source References` only, because other sections cite
+   unrelated issues. With `match: '^## Source References.*?(?=^## |\Z)'`, one call
+   returns that section and keeps `reference_materials`; if no section matches,
+   read without `match` for the metadata. De-duplicate by issue number, then
+   check each issue's state:
 
    ```bash
    gh issue view <number> --repo gabemahoney/bees --json state --jq '.state'
@@ -287,10 +292,20 @@ On failure, warn but do not stop — the package is already published. Report: "
 
 ## Step 10 — Close resolved GitHub issues
 
-Query the Bugs and Ideas hives for tickets that are in a "done" state (e.g. `fixed`)
-and have a `github` resolver in their `reference_materials`. For each one, extract the
-GitHub issue URL and check whether the issue is still open. If it is, close it with a
-comment referencing the release:
+Use only the release worker's ticket list: tickets merged between the previous
+release tag and `release_commit`, so later work and older done tickets cannot
+close issues in this release. You can identify ticket IDs from `Merge branch '<id>'`
+subjects in `git log --merges --format=%s <previous-release-tag>..<release_commit>`.
+Use `list_hives` to find this Project's Bugs and Ideas hives, and the bees MCP tools
+to select only those released tickets whose status is `done`.
+
+For each ticket, find issues as in Step 1 check 7, using both sources and
+de-duplicating by issue number. Read its body to check coverage: if it says an
+issue is covered only partly, skip that issue and list its number, ticket ID and
+remaining scope for the Managing Intelligence, because a partial fix must not
+close the whole issue. Check all selected tickets before closing shared issues
+so a partial-coverage note is not missed. For each remaining open issue, close it
+once with a comment referencing the release:
 
 ```
 Resolved in v<version>: https://github.com/gabemahoney/bees/releases/tag/v<version>
@@ -299,20 +314,6 @@ Resolved in v<version>: https://github.com/gabemahoney/bees/releases/tag/v<versi
 ```bash
 gh issue close <number> --repo gabemahoney/bees --comment "Resolved in v<version>: https://github.com/gabemahoney/bees/releases/tag/v<version>"
 ```
-
-Use the bees MCP tools to query — something like:
-
-```yaml
-stages:
-  - [hive=<bugs-hive>, status=fixed]
-report: [title, ticket_status]
-```
-
-where `<bugs-hive>` is the normalized name of this repo's bugs hive, as `list_hives` reports it
-(hive names differ between machines), and `fixed` stands for whatever "done" status that hive uses.
-
-Then call `show_ticket` on each to inspect `reference_materials` for `resolver: "github"`.
-Repeat for the Ideas hive with whatever "done" status it uses.
 
 Report each issue closed:
 ```
@@ -342,4 +343,5 @@ Published bees-md <version> to PyPI.
   Release : https://github.com/gabemahoney/bees/releases/tag/v<version>
   Installed locally via pipx.
   GitHub issues closed: <count> (or "none")
+  Partly covered issues for the Managing Intelligence: <Step 10 list: number, ticket, remaining scope> (or "none")
 ```
