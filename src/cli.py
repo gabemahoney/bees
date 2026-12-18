@@ -244,24 +244,34 @@ def _invalid_priority_result(value: str) -> dict:
 def _reject_oversized_body_cli(arg_name: str, value: str) -> None:
     """Reject body/chunk values that exceed the BODY_MAX_LENGTH cap.
 
-    Shared by ``handle_append_ticket_body`` (for ``--chunk``) and, in Epic 5,
-    by ``handle_create_ticket`` / ``handle_update_ticket`` (for ``--body``).
+    Shared by ``handle_append_ticket_body`` (for ``--chunk``) and
+    ``handle_create_ticket`` / ``handle_update_ticket`` (for ``--body``).
     Mirrors the MCP-side ``maxLength=BODY_MAX_LENGTH`` schema enforcement so
     the CLI surface returns the same kind of structured rejection without
     invoking the core ticket I/O path.
 
     On oversized input: write a single-line error to stderr that names the
     offending flag, the cap (10000), the actual size, and points the caller
-    at ``bees append-ticket-body`` as the chunked alternative. Then exit
+    at the corresponding uncapped file flag first, then chunked appends. Then exit
     non-zero. On in-bounds input: return without side effects.
     """
     if len(value) <= BODY_MAX_LENGTH:
         return
+    if arg_name == "--body":
+        guidance = (
+            "Use --body-file PATH to send the body in one call without a size cap, "
+            "or create/keep a stub and use 'bees append-ticket-body --ticket-id <id> "
+            f"--chunk <text>' in chunks of up to {BODY_MAX_LENGTH} characters each."
+        )
+    else:
+        guidance = (
+            "Use 'bees append-ticket-body --ticket-id <id> --chunk-file PATH' "
+            "to append in one call without a size cap, "
+            f"or split the text into several appends of up to {BODY_MAX_LENGTH} characters each."
+        )
     print(
         f"Error: {arg_name} is {len(value)} characters, which exceeds the "
-        f"10000 character cap. Use 'bees append-ticket-body --ticket-id <id> "
-        f"--chunk <text>' to write large bodies in chunks of up to 10000 "
-        f"characters each.",
+        f"{BODY_MAX_LENGTH} character inline cap. {guidance}",
         file=sys.stderr,
     )
     sys.exit(1)

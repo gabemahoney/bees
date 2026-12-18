@@ -1391,9 +1391,18 @@ async def _edit_ticket_body(
     hive_name restrict the shared lookup. Archived tickets remain read-only.
     """
     for name, value in (("old", old), ("new", new)):
-        if not isinstance(value, str) or len(value) > BODY_MAX_LENGTH:
+        if not isinstance(value, str):
             return {"status": "error", "error_type": "invalid_argument",
                     "message": f"{name} must be a string of at most {BODY_MAX_LENGTH} characters"}
+        if len(value) > BODY_MAX_LENGTH:
+            return {"status": "error", "error_type": "invalid_argument",
+                    "message": (
+                        f"{name} is {len(value)} characters, which exceeds the {BODY_MAX_LENGTH} "
+                        "character per-argument cap (including --old-file/--new-file). "
+                        f"Split the edit into calls of at most {BODY_MAX_LENGTH} characters per argument "
+                        "(or match a shorter unique old), or replace the whole body with "
+                        "update-ticket --body-file PATH (CLI) or update_ticket body_file (MCP)."
+                    )}
     if not old or not isinstance(replace_all, bool):
         return {"status": "error", "error_type": "invalid_argument",
                 "message": "old must be nonempty and replace_all must be a boolean"}
