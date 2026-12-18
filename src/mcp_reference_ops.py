@@ -12,11 +12,12 @@ import os
 import shlex
 import signal
 import sys
+from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any
 
 from .builtin_resolvers import resolve_bee, resolve_github
-from .config import load_resolver_registry
+from .config import ResolverEntry, load_resolver_registry
 
 # Logger
 logger = logging.getLogger(__name__)
@@ -38,6 +39,9 @@ _KILL_PROCESS_GROUP = os.name == "posix" and hasattr(os, "killpg")
 # After killing a timed-out resolver, how long to wait for its pipes to reach
 # EOF before closing them ourselves.
 _POST_KILL_DRAIN_TIMEOUT = 1.0
+
+# Shared by custom and GitHub resolver calls within one ticket's resolution.
+_MAX_CONCURRENT_RESOLVERS = 8
 
 
 def resolve_file_path(value: Any, repo_root: Path | None = None) -> dict:
@@ -85,15 +89,9 @@ async def _resolve_references(
     """
     Resolve all entries in a reference_materials list.
 
-    For each entry in reference_materials:
-    - Reads the ``resolver`` key (defaults to ``"default"`` if absent)
-    - If ``"default"``: resolves via ``resolve_file_path()``
-    - If the name is registered in the resolver registry: invokes via
-      ``_invoke_custom_resolver()`` using the entry's path and timeout
-    - If unregistered: fails gracefully for that entry, returning the raw
-      value with an error
-
-    Each entry is resolved independently; a failure on one does not affect others.
+    Resolver calls share a concurrency bound and results keep entry order.
+    Expected resolver failures stay per-entry; unexpected exceptions or caller
+    cancellation cancel and await all outstanding entries before propagating.
 
     Args:
         reference_materials: The reference_materials list from a bee ticket.
@@ -111,41 +109,80 @@ async def _resolve_references(
         return None
 
     registry = load_resolver_registry()
-    results: list[dict[str, Any]] = []
+    semaphore = asyncio.Semaphore(_MAX_CONCURRENT_RESOLVERS)
+    tasks = [
+        asyncio.create_task(_resolve_reference(entry, registry, semaphore, repo_root))
+        for entry in reference_materials
+    ]
+    batch = asyncio.gather(*tasks)
+    try:
+        # Own cancellation here: gather would cancel entries before this handler,
+        # and cancelling them again could interrupt their subprocess cleanup.
+        return await asyncio.shield(batch)
+    except (Exception, asyncio.CancelledError):
+        for task in tasks:
+            task.cancel()
+        await _finish_cleanup(asyncio.gather(batch, *tasks, return_exceptions=True))
+        raise
 
-    for entry in reference_materials:
-        value = entry.get("value")
-        resolver_name = entry.get("resolver", "default")
 
-        if resolver_name in ("default", "file-path"):
-            resolved = resolve_file_path(value, repo_root)
-        elif resolver_name == "github":
-            resolved = await asyncio.to_thread(resolve_github, value)
-        elif resolver_name == "bees":
-            resolved = resolve_bee(value)
-        elif resolver_name in registry:
-            resolver_entry = registry[resolver_name]
-            try:
+async def _resolve_reference(
+    entry: dict[str, Any],
+    registry: dict[str, ResolverEntry],
+    semaphore: asyncio.Semaphore,
+    repo_root: Path | None,
+) -> dict[str, Any]:
+    """Resolve one entry, starting its call's timeout only after it gets a slot."""
+    value = entry.get("value")
+    resolver_name = entry.get("resolver", "default")
+
+    if resolver_name in ("default", "file-path"):
+        resolved = resolve_file_path(value, repo_root)
+    elif resolver_name == "github":
+        async with semaphore:
+            resolved = await _await_resolver_work(asyncio.to_thread(resolve_github, value))
+    elif resolver_name == "bees":
+        resolved = resolve_bee(value)
+    elif resolver_name in registry:
+        resolver_entry = registry[resolver_name]
+        try:
+            async with semaphore:
                 resolved = await _invoke_custom_resolver(
                     command=resolver_entry.path,
                     value=value,
                     repo_root=repo_root or Path("."),
                     timeout=resolver_entry.timeout,
                 )
-            except RuntimeError as e:
-                resolved = {"status": "error", "raw_value": value, "error": str(e)}
-        else:
-            resolved = {
-                "status": "error",
-                "raw_value": value,
-                "error": f"unregistered resolver: {resolver_name!r}",
-            }
+        except RuntimeError as e:
+            resolved = {"status": "error", "raw_value": value, "error": str(e)}
+    else:
+        resolved = {
+            "status": "error",
+            "raw_value": value,
+            "error": f"unregistered resolver: {resolver_name!r}",
+        }
 
-        result_entry = dict(entry)
-        result_entry["resolved"] = resolved
-        results.append(result_entry)
+    return {**entry, "resolved": resolved}
 
-    return results
+
+async def _finish_cleanup(cleanup: asyncio.Future[Any]) -> None:
+    """Consume one owned cleanup future despite further caller cancellations."""
+    while not cleanup.done():
+        try:
+            await asyncio.shield(cleanup)
+        except asyncio.CancelledError:
+            pass
+    cleanup.result()
+
+
+async def _await_resolver_work(work: Coroutine[Any, Any, Any]) -> Any:
+    """On cancellation, finish the resolver work before propagating cancellation."""
+    task = asyncio.create_task(work)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await _finish_cleanup(asyncio.gather(task, return_exceptions=True))
+        raise
 
 
 def _kill_resolver(proc: asyncio.subprocess.Process) -> None:
@@ -294,7 +331,7 @@ async def _invoke_custom_resolver(
             # a surviving child keeps the pipes open, and the call would then
             # block until that child exits. Then reap with a bounded wait.
             _kill_resolver(proc)
-            await _reap_killed_resolver(proc)
+            await _await_resolver_work(_reap_killed_resolver(proc))
             timeout_msg = f"Resolver timed out after {timeout} seconds"
             logger.error(timeout_msg)
             raise RuntimeError(timeout_msg) from None
@@ -304,7 +341,7 @@ async def _invoke_custom_resolver(
             # Reap it too: an unreaped subprocess transport is left for the
             # event loop's teardown, which then warns that the loop is closed.
             _kill_resolver(proc)
-            await _reap_killed_resolver(proc)
+            await _finish_cleanup(asyncio.create_task(_reap_killed_resolver(proc)))
             raise
 
         # Check exit code

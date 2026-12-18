@@ -20,11 +20,13 @@ import threading
 import time
 from collections.abc import Coroutine
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.config import ResolverEntry, save_resolver_registry
 from src.mcp_reference_ops import (
     DEFAULT_RESOLVER_CONVENTION,
     _invoke_custom_resolver,
@@ -614,6 +616,83 @@ def spawning_resolver(tmp_path):
                     pass  # Exited since the check
 
 
+@pytest.fixture
+def gated_reaping(spawning_resolver, monkeypatch, initial):
+    """Real resolver reaping paused at an event, with an optional failing sibling."""
+    import src.mcp_reference_ops as reference_ops
+
+    script, pid_file = spawning_resolver()
+    save_resolver_registry({"custom": ResolverEntry(path=str(script), timeout=1 if initial == "timeout" else None)})
+    entered, release, completed, interrupted = (asyncio.Event() for _ in range(4))
+    processes = []
+    failure = ValueError("initial entry failure")
+    original_reap = reference_ops._reap_killed_resolver
+
+    async def reap(proc):
+        processes.append(proc)
+        entered.set()
+        try:
+            await release.wait()
+            await original_reap(proc)
+            completed.set()
+        finally:
+            if not completed.is_set():
+                interrupted.set()
+
+    async def invoke(**kwargs):
+        if kwargs["value"] == "fail":
+            await _wait_for_resolver_pids([pid_file])
+            raise failure
+        return await _invoke_custom_resolver(**kwargs)
+
+    monkeypatch.setattr(reference_ops, "_reap_killed_resolver", reap)
+    monkeypatch.setattr(reference_ops, "_invoke_custom_resolver", invoke)
+    return SimpleNamespace(pid_file=pid_file, entered=entered, release=release, completed=completed,
+                           interrupted=interrupted, processes=processes, failure=failure, reap=original_reap)
+
+
+@pytest.fixture
+def gated_github(tmp_path, monkeypatch):
+    """Real GitHub resolver thread with a fake gh gated by local files; no network."""
+    import src.mcp_reference_ops as reference_ops
+
+    started, release = tmp_path / "gh-started", tmp_path / "gh-release"
+    pids = [tmp_path / "gh-issue-pid", tmp_path / "gh-comments-pid"]
+    gh = tmp_path / "gh"
+    gh.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, pathlib, sys, time\n"
+        f"root = pathlib.Path({str(tmp_path)!r})\n"
+        "comments = sys.argv[-1].endswith('/comments')\n"
+        "(root / ('gh-comments-pid' if comments else 'gh-issue-pid')).write_text(str(os.getpid()))\n"
+        "if not comments:\n"
+        "    (root / 'gh-started').touch()\n"
+        "    deadline = time.monotonic() + 15\n"
+        "    while not (root / 'gh-release').exists():\n"
+        "        if time.monotonic() > deadline:\n"
+        "            sys.exit(9)\n"
+        "        time.sleep(0.01)\n"
+        "print(json.dumps([] if comments else {'number': 42}))\n"
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    original = reference_ops.resolve_github
+    finished = threading.Event()
+
+    def resolve(value):
+        try:
+            return original(value)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(reference_ops, "resolve_github", resolve)
+    yield started, release, pids, finished
+    release.touch()
+    # A failed test must release and join the actual resolver work as well.
+    if started.exists():
+        assert finished.wait(5), "GitHub resolver thread did not finish after release"
+
+
 @pytest.mark.skipif(os.name != "posix", reason="process groups and `sleep` are POSIX-only")
 class TestCustomResolverKillsChildren:
     """A timed-out or cancelled resolver's children must not outlive the call or block it (b.bh8)."""
@@ -716,6 +795,377 @@ class TestResolveReferencesNull:
         """None reference_materials returns None directly."""
         result = await _resolve_references(None, repo_root=tmp_path)
         assert result is None
+
+
+class TestResolveReferencesConcurrency:
+    """Bounded entry resolution preserves order and owns all subprocess lifetimes (b.qz9)."""
+
+    @pytest.mark.parametrize("resolvers", ["custom", "github", "mixed"])
+    async def test_resolver_calls_overlap_within_shared_bound(self, tmp_path, monkeypatch, resolvers):
+        """Custom and GitHub calls share eight slots, including when interleaved."""
+        save_resolver_registry({"custom": ResolverEntry(path="unused.py", timeout=1)})
+        full = asyncio.Event()
+        release = asyncio.Event()
+        active = peak = 0
+        calls = []
+
+        async def invoke(value):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            calls.append(value)
+            if active == 8:
+                full.set()
+            try:
+                await release.wait()
+                return {"value": value}
+            finally:
+                active -= 1
+
+        async def custom(**kwargs):
+            return await invoke(kwargs["value"])
+
+        async def github_thread(func, value):
+            return await invoke(value)
+
+        monkeypatch.setattr("src.mcp_reference_ops._invoke_custom_resolver", custom)
+        monkeypatch.setattr("src.mcp_reference_ops.asyncio.to_thread", github_thread)
+        entries = [{"value": i, "resolver": "github" if resolvers == "github" or
+                    (resolvers == "mixed" and i % 2) else "custom"} for i in range(19)]
+        task = asyncio.create_task(_resolve_references(entries, tmp_path))
+        try:
+            await asyncio.wait_for(full.wait(), timeout=5)
+            assert active == 8
+        finally:
+            release.set()
+            result = await asyncio.wait_for(task, timeout=5)
+        assert 1 < peak <= 8
+        assert sorted(calls) == list(range(len(entries)))
+        assert result == [{**entry, "resolved": {"value": entry["value"]}} for entry in entries]
+
+    async def test_results_keep_entry_order_after_reverse_completion(self, tmp_path, monkeypatch):
+        """Result and metadata order follow inputs even when calls complete in reverse."""
+        save_resolver_registry({"custom": ResolverEntry(path="unused.py", timeout=1)})
+        gates = [asyncio.Event() for _ in range(3)]
+        started = [asyncio.Event() for _ in gates]
+        finished = [asyncio.Event() for _ in gates]
+        completion = []
+
+        async def custom(*, value, **kwargs):
+            started[value].set()
+            await gates[value].wait()
+            completion.append(value)
+            finished[value].set()
+            return value
+
+        monkeypatch.setattr("src.mcp_reference_ops._invoke_custom_resolver", custom)
+        entries = [{"value": i, "resolver": "custom", "label": str(i)} for i in range(3)]
+        task = asyncio.create_task(_resolve_references(entries, tmp_path))
+        try:
+            await asyncio.wait_for(asyncio.gather(*(event.wait() for event in started)), timeout=5)
+            for i in reversed(range(3)):
+                gates[i].set()
+                await asyncio.wait_for(finished[i].wait(), timeout=5)
+            result = await task
+            assert completion == [2, 1, 0]
+            assert result == [{**entry, "resolved": i} for i, entry in enumerate(entries)]
+            assert all("resolved" not in entry for entry in entries)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    @pytest.mark.skipif(os.name != "posix", reason="process groups and sleep are POSIX-only")
+    def test_entry_errors_stay_local_and_timeout_kills_group(self, tmp_path, spawning_resolver, run_cleanly):
+        """Real timeout, exit and JSON failures leave neighboring results intact."""
+
+        async def check():
+            script, pid_file = spawning_resolver()
+            normal = tmp_path / "normal.py"
+            normal.write_text(
+                "import json, sys\n"
+                "value = sys.argv[-1]\n"
+                "if value == 'exit':\n    sys.exit(7)\n"
+                "print('invalid' if value == 'json' else json.dumps(value))\n"
+            )
+            save_resolver_registry({
+                "normal": ResolverEntry(path=str(normal), timeout=5),
+                "hang": ResolverEntry(path=str(script), timeout=1),
+            })
+            entries = [{"value": "before", "resolver": "normal"},
+                       {"value": "hang", "resolver": "hang"},
+                       {"value": "exit", "resolver": "normal"},
+                       {"value": "json", "resolver": "normal"},
+                       {"value": "missing", "resolver": "unregistered"}]
+            entries += [{"value": str(i), "resolver": "normal"} for i in range(10)]
+            result = await asyncio.wait_for(_resolve_references(entries, tmp_path), timeout=10)
+            assert result[0]["resolved"] == "before"
+            for i, error in enumerate(("timed out", "code 7", "invalid JSON", "unregistered resolver"), 1):
+                assert result[i]["resolved"]["status"] == "error"
+                assert result[i]["resolved"]["raw_value"] == entries[i]["value"]
+                assert error in result[i]["resolved"]["error"]
+            assert [entry["resolved"] for entry in result[5:]] == [str(i) for i in range(10)]
+            pids = json.loads(pid_file.read_text())
+            assert _gone_within(pids["resolver"])
+            assert _gone_within(pids["child"])
+
+        run_cleanly(check())
+
+    @pytest.mark.skipif(os.name != "posix", reason="process groups and sleep are POSIX-only")
+    def test_queued_call_gets_its_own_timeout(self, tmp_path, spawning_resolver, run_cleanly):
+        """A short call queued behind eight timeouts still gets its full execution timeout."""
+
+        async def check():
+            scripts = [spawning_resolver() for _ in range(8)]
+            normal = tmp_path / "normal.py"
+            normal.write_text("print('\"after\"')\n")
+            save_resolver_registry({**{str(i): ResolverEntry(path=str(script), timeout=1)
+                                       for i, (script, _) in enumerate(scripts)},
+                                   "normal": ResolverEntry(path=str(normal), timeout=1)})
+            entries = [{"value": "hang", "resolver": str(i)} for i in range(len(scripts))]
+            entries.append({"value": "after", "resolver": "normal"})
+            result = await asyncio.wait_for(_resolve_references(entries, tmp_path), timeout=20)
+            assert all("timed out" in entry["resolved"]["error"] for entry in result[:8])
+            assert result[8]["resolved"] == "after"
+            _assert_resolver_groups_dead(scripts)
+
+        run_cleanly(check())
+
+    @pytest.mark.skipif(os.name != "posix", reason="process groups and sleep are POSIX-only")
+    def test_cancel_batch_kills_running_groups(self, tmp_path, spawning_resolver, run_cleanly):
+        """Cancellation kills all active groups and does not start entries waiting for slots."""
+
+        async def check():
+            scripts = [spawning_resolver() for _ in range(11)]
+            save_resolver_registry({str(i): ResolverEntry(path=str(script), timeout=None)
+                                    for i, (script, _) in enumerate(scripts)})
+            entries = [{"value": "hang", "resolver": str(i)} for i in range(len(scripts))]
+            task = asyncio.create_task(_resolve_references(entries, tmp_path))
+            try:
+                await _wait_for_resolver_pids([pid_file for _, pid_file in scripts[:8]])
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, timeout=5)
+                _assert_resolver_groups_dead(scripts[:8])
+                assert all(not pid_file.exists() for _, pid_file in scripts[8:])
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+        run_cleanly(check())
+
+    @pytest.mark.skipif(os.name != "posix", reason="process groups and sleep are POSIX-only")
+    def test_unexpected_error_cleans_siblings_before_show_ticket_returns(
+        self, hive_env_with_refs, spawning_resolver, monkeypatch, run_cleanly,
+    ):
+        """An escaping entry error reaches show-ticket only after live siblings are reaped."""
+
+        async def check():
+            from src.mcp_ticket_ops import _show_ticket
+            from src.ticket_factory import create_bee
+
+            root, _ = hive_env_with_refs
+            scripts = [spawning_resolver() for _ in range(3)]
+            save_resolver_registry({**{str(i): ResolverEntry(path=str(script), timeout=None)
+                                       for i, (script, _) in enumerate(scripts)},
+                                   "explode": ResolverEntry(path="unused.py", timeout=None)})
+            # First entry raises only once every later subprocess has spawned its child.
+            entries = [{"value": "explode", "resolver": "explode"}] + [
+                {"value": "hang", "resolver": str(i)} for i in range(len(scripts))]
+            ticket_id, _ = create_bee("Resolver error", hive_name=HIVE_BACKEND, reference_materials=entries)
+
+            # Inject outside the custom resolver's expected RuntimeError-to-entry conversion.
+            original = _invoke_custom_resolver
+
+            async def invoke(**kwargs):
+                if kwargs["value"] == "explode":
+                    await _wait_for_resolver_pids([pid_file for _, pid_file in scripts])
+                    raise ValueError("unexpected entry failure")
+                return await original(**kwargs)
+
+            monkeypatch.setattr("src.mcp_reference_ops._invoke_custom_resolver", invoke)
+            result = await asyncio.wait_for(_show_ticket(ticket_ids=[ticket_id], resolved_root=root), timeout=10)
+            assert result["errors"] == [{"id": ticket_id, "reason": "unexpected entry failure"}]
+            assert result["tickets"][0]["reference_materials"] == entries
+            _assert_resolver_groups_dead(scripts)
+
+        run_cleanly(check())
+
+    @pytest.mark.parametrize("initial", ["error", "cancel", "timeout"])
+    @pytest.mark.skipif(os.name != "posix", reason="process groups and sleep are POSIX-only")
+    def test_cancellation_during_cleanup_waits_for_reaping(
+        self, tmp_path, gated_reaping, run_cleanly, initial,
+    ):
+        """Further cancellations cannot abandon reaping or replace the original outcome (CR1)."""
+        gate = gated_reaping
+
+        async def check():
+            entries = [{"value": "hang", "resolver": "custom"}]
+            if initial == "error":
+                entries.append({"value": "fail", "resolver": "custom"})
+            task = asyncio.create_task(_resolve_references(entries, tmp_path))
+            try:
+                await _wait_for_resolver_pids([gate.pid_file])
+                if initial == "cancel":
+                    task.cancel("initial cancellation")
+                await asyncio.wait_for(gate.entered.wait(), timeout=5)
+                for _ in range(3):
+                    task.cancel("cancellation during cleanup")
+                    await _flush_cancellation_callbacks()
+                    assert not gate.interrupted.is_set()
+                    assert not task.done()
+                gate.release.set()
+                expected = ValueError if initial == "error" else asyncio.CancelledError
+                with pytest.raises(expected) as caught:
+                    await task
+                if initial == "error":
+                    assert caught.value is gate.failure
+                elif initial == "cancel" and sys.version_info >= (3, 11):
+                    # Task awaiters only retain cancellation messages on Python 3.11+.
+                    assert str(caught.value) == "initial cancellation"
+                if initial != "error":
+                    assert task.cancelled()
+                assert gate.completed.is_set()
+                assert all(proc._transport.is_closing() for proc in gate.processes)
+                assert all(proc._transport.get_pipe_transport(fd).is_closing()
+                           for proc in gate.processes for fd in (1, 2))
+            finally:
+                gate.release.set()
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                if not gate.completed.is_set():
+                    for proc in gate.processes:
+                        await gate.reap(proc)
+
+        run_cleanly(check())
+
+    @pytest.mark.parametrize("initial", ["error", "cancel"])
+    @pytest.mark.skipif(os.name != "posix", reason="fake gh uses a POSIX executable shebang")
+    def test_cancelled_github_entry_waits_for_thread_and_gh(
+        self, tmp_path, monkeypatch, gated_github, run_cleanly, initial,
+    ):
+        """Sibling errors and request cancellation retain the real GitHub thread/subprocess (CR2)."""
+        started, release, pids, finished = gated_github
+        save_resolver_registry({"custom": ResolverEntry(path="unused.py", timeout=None)})
+        failure = ValueError("GitHub sibling failed")
+
+        async def check():
+            failure_raised = asyncio.Event()
+
+            async def fail(**kwargs):
+                await _wait_for_resolver_pids([started])
+                failure_raised.set()
+                raise failure
+
+            monkeypatch.setattr("src.mcp_reference_ops._invoke_custom_resolver", fail)
+            entries = [{"value": GITHUB_ISSUE_URL, "resolver": "github"}]
+            if initial == "error":
+                entries.append({"value": "fail", "resolver": "custom"})
+            task = asyncio.create_task(_resolve_references(entries, tmp_path))
+            try:
+                await _wait_for_resolver_pids([started])
+                os.kill(int(pids[0].read_text()), 0)  # Real local PID, independent of /proc's namespace.
+                if initial == "cancel":
+                    task.cancel("initial cancellation")
+                else:
+                    await asyncio.wait_for(failure_raised.wait(), timeout=5)
+                await _flush_cancellation_callbacks()
+                assert not task.done(), "resolution returned while gh and its resolver thread were running"
+                assert not finished.is_set()
+                for _ in range(3):
+                    task.cancel("cancellation during GitHub cleanup")
+                    await _flush_cancellation_callbacks()
+                    assert not task.done()
+                release.touch()
+                with pytest.raises(ValueError if initial == "error" else asyncio.CancelledError) as caught:
+                    await task
+                if initial == "error":
+                    assert caught.value is failure
+                assert finished.is_set()
+                for pid_file in pids:
+                    with pytest.raises(ProcessLookupError):
+                        os.kill(int(pid_file.read_text()), 0)
+            finally:
+                release.touch()
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                await _wait_for_github_thread(finished)
+
+        run_cleanly(check())
+
+    @pytest.mark.skipif(os.name != "posix", reason="fake gh uses a POSIX executable shebang")
+    def test_cancelled_github_entry_holds_slot_until_thread_finishes(self, tmp_path, gated_github, run_cleanly):
+        """Cancellation cannot free a slot for another call while its gh work still runs."""
+        from src.mcp_reference_ops import _resolve_reference
+
+        started, release, _, finished = gated_github
+
+        async def check():
+            semaphore = asyncio.Semaphore(1)
+            entry = {"value": GITHUB_ISSUE_URL, "resolver": "github"}
+            task = asyncio.create_task(_resolve_reference(entry, {}, semaphore, tmp_path))
+            waiter = None
+            try:
+                await _wait_for_resolver_pids([started])
+                task.cancel("entry cancellation")
+                waiter = asyncio.create_task(semaphore.acquire())
+                await _flush_cancellation_callbacks()
+                assert not waiter.done(), "GitHub slot released before its thread finished"
+                for _ in range(3):
+                    task.cancel("further entry cancellation")
+                    await _flush_cancellation_callbacks()
+                    assert not waiter.done()
+                release.touch()
+                with pytest.raises(asyncio.CancelledError) as caught:
+                    await task
+                assert task.cancelled()
+                if sys.version_info >= (3, 11):
+                    assert str(caught.value) == "entry cancellation"
+                await asyncio.wait_for(waiter, timeout=5)
+                assert finished.is_set()
+            finally:
+                release.touch()
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                if waiter is not None:
+                    waiter.cancel()
+                    await asyncio.gather(waiter, return_exceptions=True)
+
+        run_cleanly(check())
+
+
+async def _flush_cancellation_callbacks():
+    """Advance ready callbacks through nested tasks, shields and gathers without a time threshold."""
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+
+async def _wait_for_github_thread(finished):
+    """Join the gated resolver thread on a failed test without blocking the event loop."""
+    async def ready():
+        while not finished.is_set():
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(ready(), timeout=5)
+
+
+async def _wait_for_resolver_pids(pid_files):
+    """Wait for atomic PID files, with a generous deadline that detects serial execution."""
+    async def ready():
+        while not all(pid_file.exists() for pid_file in pid_files):
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(ready(), timeout=5)
+
+
+def _assert_resolver_groups_dead(scripts):
+    """Assert cleanup before fixture teardown can hide a surviving resolver or child."""
+    for _, pid_file in scripts:
+        pids = json.loads(pid_file.read_text())
+        assert _gone_within(pids["resolver"])
+        assert _gone_within(pids["child"])
 
 
 class TestResolveReferencesDefaultResolver:

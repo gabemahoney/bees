@@ -450,6 +450,8 @@ For `ConfigWriteError`, an `OSError` subclass, `path` names the selected config 
 
 The reference_materials system enables per-entry resolution of values from bee tickets. Each entry in the `reference_materials` list can specify its own named resolver; resolution happens automatically when tickets are read via `show_ticket`.
 
+Resolver calls for a ticket may run concurrently, with at most eight calls at once and each call's own timeout starting when it gets a slot.
+
 ### Per-Entry Resolution
 
 Resolution is driven by each entry's `resolver` key (defaults to `"file-path"` when absent):

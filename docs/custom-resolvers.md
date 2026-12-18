@@ -44,6 +44,8 @@ An identity resolver for Bee ticket IDs. Returns the value as-is, confirming it 
 
 ## Resolver Contract
 
+Resolver calls for a ticket may run concurrently, with at most eight calls at once and each call's own timeout starting when it gets a slot.
+
 A custom resolver is a script that implements this interface:
 
 ### Input (CLI Arguments)
