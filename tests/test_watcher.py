@@ -25,16 +25,20 @@ RELATED FILES:
 """
 
 import json
+import logging
 import threading
+from contextvars import Context, copy_context
 from unittest.mock import Mock, patch
 
 import pytest
 from watchdog.events import FileCreatedEvent, FileDeletedEvent, FileModifiedEvent, FileSystemEvent
 
 from src.config import config_label, set_config_path, set_test_config_override
+from src.reader import read_ticket
 from src.repo_context import repo_root_context
 from src.watcher import TicketChangeHandler, start_watcher
 from tests.conftest import write_scoped_config
+from tests.helpers import write_ticket_file
 
 
 @pytest.fixture
@@ -69,6 +73,38 @@ def fake_timers(monkeypatch):
     yield timers
     for timer in timers:
         timer.cancel()
+
+
+@pytest.fixture
+def real_timer_handler(multi_hive_config, monkeypatch):
+    """Retain real regeneration threads and join them before fixture teardown."""
+    repo_root, _, _ = multi_hive_config
+    with repo_root_context(repo_root):
+        handler = TicketChangeHandler(debounce_seconds=0)
+    completed = threading.Event()
+    timer_threads = []
+    regenerate = handler._do_regeneration
+
+    def record_regeneration(timer=None):
+        timer_threads.append(threading.current_thread())
+        try:
+            regenerate(timer)
+        finally:
+            completed.set()
+
+    monkeypatch.setattr(handler, "_do_regeneration", record_regeneration)
+    try:
+        yield handler, completed, timer_threads
+    finally:
+        with handler._timer_lock:
+            pending_timer = handler._timer
+        handler.cleanup()
+        threads = list(timer_threads)
+        if pending_timer is not None and pending_timer not in threads:
+            threads.append(pending_timer)
+        for timer in threads:
+            timer.join(timeout=5)
+            assert not timer.is_alive(), "Regeneration timer did not stop"
 
 
 class TestTicketChangeHandler:
@@ -630,6 +666,51 @@ class TestWatcherHierarchicalStorage:
 
 class TestWatcherLinterIntegration:
     """Integration tests for watcher-linter pipeline."""
+
+    @pytest.mark.parametrize("multi_hive_config", ["two_hives_isolated"], indirect=True)
+    @pytest.mark.parametrize("dispatcher_has_root", [False, True], ids=["empty-context", "different-root"])
+    def test_real_timer_retains_originating_repo_context(
+        self, multi_hive_config, real_timer_handler, dispatcher_has_root, tmp_path, monkeypatch, caplog
+    ):
+        """A timer lints and indexes the original hives despite unrelated event-thread context."""
+        _, hive_paths, _ = multi_hive_config
+        ticket_paths = [
+            write_ticket_file(hive, ticket_id, title=f"Watched {ticket_id}", guid=None)
+            for hive, ticket_id in zip(hive_paths, ["b.abc", "b.def"], strict=True)
+        ]
+        other_root = tmp_path / "other-repo"
+        other_root.mkdir()
+        monkeypatch.chdir(other_root)
+        handler, completed, timer_threads = real_timer_handler
+        caplog.set_level(logging.INFO, logger="src.watcher")
+
+        with repo_root_context(other_root):
+            dispatcher_context = copy_context() if dispatcher_has_root else Context()
+            dispatcher = threading.Thread(
+                target=dispatcher_context.run,
+                args=(handler.on_modified, FileModifiedEvent(str(ticket_paths[0]))),
+            )
+            dispatcher.start()
+            try:
+                dispatcher.join(timeout=5)
+                assert not dispatcher.is_alive(), "Event dispatcher did not stop"
+                assert completed.wait(timeout=5), "Regeneration did not finish"
+            finally:
+                dispatcher.join(timeout=5)
+
+        timer, = timer_threads
+        timer.join(timeout=5)
+        assert isinstance(timer, threading.Timer)
+        assert not timer.is_alive()
+        for ticket_path in ticket_paths:
+            assert read_ticket(ticket_path.stem, file_path=ticket_path).guid is not None
+        for hive, ticket_path in zip(hive_paths, ticket_paths, strict=True):
+            assert f"Watched {ticket_path.stem}" in (hive / "index.md").read_text()
+        watcher_records = [record for record in caplog.records if record.name == "src.watcher"]
+        assert all(record.levelno < logging.ERROR for record in watcher_records)
+        assert sum("Linter complete for hive" in record.message for record in watcher_records) == 2
+        assert any(record.message == "Indexes regenerated for all hives" for record in watcher_records)
+        assert all(record.thread == timer.ident for record in watcher_records)
 
     @patch("src.watcher.generate_index")
     @patch("src.linter.Linter")
