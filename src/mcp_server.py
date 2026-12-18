@@ -18,6 +18,7 @@ from fastmcp import Context, FastMCP
 from fastmcp.tools import FunctionTool
 from pydantic import BeforeValidator, Field, WithJsonSchema
 from pydantic.json_schema import PydanticJsonSchemaWarning
+from pydantic_core import PydanticCustomError
 
 from .config import (  # noqa: F401 - re-exported for test mocking
     CONFIG_ERRORS,
@@ -141,6 +142,28 @@ def _null_text_to_none(value: Any) -> Any:
 
 # Normalize before list validation and alias resolution, retaining the array-or-null schema.
 _DependencyParam = Annotated[list[str] | None, BeforeValidator(_null_text_to_none)]
+
+
+def _inline_body_validator(param: str, file_param: str) -> BeforeValidator:
+    """Give oversized strings an actionable schema error without changing the schema."""
+    def validate(value: Any) -> Any:
+        if isinstance(value, str) and len(value) > BODY_MAX_LENGTH:
+            guidance = (
+                f"Pass {file_param} with a file path to send it in one call without a size cap, "
+                "or create/keep a stub and use append_ticket_body in chunks "
+                f"of up to {BODY_MAX_LENGTH} characters each."
+                if param == "body" else
+                f"Pass {file_param} with a file path to append in one call without a size cap, "
+                f"or split the text into several appends of up to {BODY_MAX_LENGTH} characters each."
+            )
+            raise PydanticCustomError(
+                "string_too_long",
+                f"{param} is {len(value)} characters, which exceeds the "
+                f"{BODY_MAX_LENGTH} character inline cap. {guidance}",
+            )
+        return value
+
+    return BeforeValidator(validate)
 
 
 def _resolve_dependency_alias(short_name: str, long_name: str, short_value: Any, long_value: Any) -> Any:
@@ -319,7 +342,7 @@ async def create_ticket(
     ticket_type: str,
     title: str,
     hive: str,
-    body: Annotated[str, Field(max_length=BODY_MAX_LENGTH)] = "",
+    body: Annotated[str, Field(max_length=BODY_MAX_LENGTH), _inline_body_validator("body", "body_file")] = "",
     body_file: str | None = None,
     parent: str | None = None,
     children: list[str] | None = None,
@@ -408,7 +431,10 @@ async def create_ticket(
 async def update_ticket(
     ticket_ids: str | list[str],
     title: str | None | Literal["__UNSET__"] = _UNSET,
-    body: Annotated[str, Field(max_length=BODY_MAX_LENGTH)] | None | Literal["__UNSET__"] = _UNSET,
+    body: Annotated[
+        Annotated[str, Field(max_length=BODY_MAX_LENGTH)] | None | Literal["__UNSET__"],
+        _inline_body_validator("body", "body_file"),
+    ] = _UNSET,
     body_file: str | None = None,
     up_deps: _DependencyParam = _DEPENDENCY_OMITTED,
     down_deps: _DependencyParam = _DEPENDENCY_OMITTED,
@@ -535,7 +561,9 @@ mcp.add_tool(_tool_from_function(update_ticket))
 @_config_errors_as_result
 async def append_ticket_body(
     ticket_id: str,
-    chunk: Annotated[str, Field(max_length=BODY_MAX_LENGTH)] | None = None,
+    chunk: Annotated[
+        str, Field(max_length=BODY_MAX_LENGTH), _inline_body_validator("chunk", "chunk_file"),
+    ] | None = None,
     chunk_file: str | None = None,
     hive: str | None = None,
     ctx: Context | None = None,
