@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.11rc1 (2026-12-17)
+## 0.9.11 (2026-12-19)
 
 Behaviour changes:
 
