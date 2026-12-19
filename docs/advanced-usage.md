@@ -239,6 +239,8 @@ Each bee ticket has an optional `reference_materials` field — a list of dicts,
 
 Three built-in resolvers are available immediately after installation: `file-path` (validates file paths, used when no resolver is specified), `github` (fetches GitHub issue/PR data), and `bees` (returns a Bee ticket ID as-is). Custom resolvers can also be configured to resolve `reference_materials` values at read time. Tell your LLM to set up a custom resolver using `bees set-resolver` or by updating the configuration. See [Configuration](#configuration) and [Custom Resolvers](custom-resolvers.md).
 
+The hive's `allowed_resolvers` applies on create/update and read. On `show-ticket`, an excluded resolver is not called: its entry gets an error in `resolved`, other entries still resolve, and the call succeeds. This also covers entries stored before an allowlist change or brought in by clone, `move-bee` or hand edits.
+
 ## Undertaker
 
 The undertaker archives completed bee tickets by moving them out of the active hive into a `/cemetery` directory, where they are excluded from normal operations and queries. Given an unresolved archived ID, `show-ticket`, `update-ticket`, `delete-ticket`, `append-ticket-body`, `edit-ticket-body`, `move-bee` and `clone` (and their MCP tools) can report its hive and file path so you can open the file directly. You can run the undertaker manually by telling your LLM to run it on a hive with a query that matches the tickets to archive.
@@ -514,7 +516,7 @@ bees get-status-values
 
 ### Reference Material Resolvers
 
-Resolvers are registered globally by name and referenced per-entry in `reference_materials`. Use `bees set-resolver` to register a resolver script:
+Resolvers are registered globally by name and referenced per-entry in `reference_materials`, subject to the hive's `allowed_resolvers` on write and read. An absent or null allowlist allows all resolvers; `[]` denies all, including built-ins. A missing `resolver` key, `default` and `file-path` count as one name for these checks. Use `bees set-resolver` to register a resolver script:
 
 ```
 bees set-resolver --name my_resolver --path /path/to/resolve.sh --timeout 5

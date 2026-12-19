@@ -1,9 +1,10 @@
-"""Resolver allowlist parsing, persistence, colonize validation and re-registration policy."""
+"""Resolver allowlist parsing, persistence, registration and read/write enforcement."""
 
 import asyncio
 import json
 import shutil
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -13,11 +14,15 @@ from src.config import (
     ResolverEntry,
     load_global_config,
     parse_scope_to_bees_config,
+    save_global_config,
     save_resolver_registry,
     serialize_bees_config_to_scope,
 )
-from src.mcp_hive_ops import colonize_hive_core
+from src.mcp_hive_ops import colonize_hive_core, read_identity, write_identity
 from src.repo_context import repo_root_context
+from tests.conftest import write_multi_scope_config, write_queen_repos_config
+from tests.helpers import tree_snapshot, write_ticket_file
+from tests.test_constants import GITHUB_ISSUE_URL
 
 TS = "2026-02-01T12:00:00"
 _HIVE_BASE = {"path": "/path", "display_name": "Test", "created_at": TS}
@@ -27,6 +32,35 @@ def _scope_with_allowed(allowed_resolvers):
     """Build a minimal scope dict with allowed_resolvers on the single hive."""
     hive_data = {**_HIVE_BASE, "allowed_resolvers": allowed_resolvers}
     return {"hives": {"test": hive_data}}
+
+
+@pytest.fixture
+def set_hive_allowlist():
+    """Set the isolated registration and marker policy, including post-migration spellings."""
+    def set_allowed(hive, allowed):
+        config = load_global_config()
+        config["scopes"][str(hive.parent)]["hives"][hive.name]["allowed_resolvers"] = allowed
+        save_global_config(config)
+        marker = hive / ".hive"
+        identity = read_identity(marker)
+        identity["allowed_resolvers"] = allowed
+        write_identity(marker, identity)
+
+    return set_allowed
+
+
+@pytest.fixture
+def fake_resolver(tmp_path):
+    """Register an immediately exiting fake resolver with an invocation marker."""
+    invoked = tmp_path / "invoked.log"
+    script = tmp_path / "fake.py"
+    script.write_text(
+        "from pathlib import Path\n"
+        f"with Path({str(invoked)!r}).open('a') as log:\n    log.write('invoked\\n')\n"
+        "print('{\"status\": \"success\", \"executed\": true}')\n"
+    )
+    save_resolver_registry({"fake": ResolverEntry(path=str(script), timeout=5)})
+    return invoked
 
 
 class TestAllowedResolversParsing:
@@ -220,9 +254,12 @@ def hive_api(request, cli_runner):
                 kwargs.setdefault("name", "My Hive")  # MCP requires a name even with a marker.
             return asyncio.run(getattr(mcp_server, operation)(repo_root=str(Path.cwd()), **kwargs))
 
-        argv = [operation.replace("_", "-")]
+        argv = ["clone" if operation == "clone_bee" else operation.replace("_", "-")]
         for key, value in kwargs.items():
-            flag = "ids" if key == "ticket_ids" else key.replace("_", "-")
+            flag = "ids" if key in ("ticket_ids", "bee_ids") else key.replace("_", "-")
+            if flag == "ids" and isinstance(value, list):
+                argv.extend(["--ids", *value])
+                continue
             arg = json.dumps(value) if isinstance(value, (list, dict)) or value is None else str(value)
             argv.extend([f"--{flag}", arg])
         stdout, code = cli_runner(argv)
@@ -231,6 +268,281 @@ def hive_api(request, cli_runner):
         return result
 
     return call
+
+
+@pytest.mark.parametrize("multi_hive_config", ["two_hives_isolated"], indirect=True)
+@pytest.mark.parametrize("ingress", ["tighten", "clone", "move"])
+def test_show_refuses_disallowed_resolvers_and_keeps_file_aliases(
+    multi_hive_config, hive_api, set_hive_allowlist, fake_resolver, ingress,
+):
+    """Stored references obey their current hive's policy, including clone/move bypasses (b.rqo)."""
+    root, (source, destination), _ = multi_hive_config
+    target = root / "spec.md"
+    target.write_text("reference contents")
+    entries = [
+        {"value": "spec.md", "label": "implicit"},
+        {"value": "hello", "resolver": "fake", "label": "blocked-first"},
+        {"value": "spec.md", "resolver": "default", "label": "legacy"},
+        {"value": {"key": "raw value"}, "resolver": "fake", "label": "blocked-second"},
+        {"value": "spec.md", "resolver": "file-path", "label": "canonical"},
+    ]
+    created = hive_api(
+        "create_ticket", ticket_type="bee", title="Stored references", hive=source.name,
+        reference_materials=entries,
+    )
+    assert created["status"] == "success", created
+    ticket_id = created["ticket_id"]
+    restricted = source if ingress == "tighten" else destination
+    set_hive_allowlist(restricted, ["file-path"])
+    if ingress == "clone":
+        cloned = hive_api("clone_bee", bee_id=ticket_id, hive=restricted.name)
+        assert cloned["status"] == "success" and cloned["failed"] == [], cloned
+        ticket_id = cloned["ticket_id"]
+    elif ingress == "move":
+        moved = hive_api("move_bee", bee_ids=[ticket_id], hive=restricted.name)
+        assert moved["status"] == "success" and moved["moved"] == [ticket_id], moved
+        assert moved["failed"] == [], moved
+    assert (restricted / ticket_id / f"{ticket_id}.md").is_file()
+
+    with patch("src.mcp_reference_ops.asyncio.create_subprocess_exec", wraps=asyncio.create_subprocess_exec) as spawn:
+        shown = hive_api("show_ticket", ticket_ids=[ticket_id])
+
+    assert shown["status"] == "success" and shown["errors"] == [] and shown["not_found"] == [], shown
+    assert len(shown["tickets"]) == 1
+    resolved = shown["tickets"][0]["reference_materials"]
+    assert [{k: v for k, v in entry.items() if k != "resolved"} for entry in resolved] == entries
+    for i in (0, 2, 4):
+        assert resolved[i]["resolved"] == {"status": "success", "resolved_path": str(target)}
+    for i in (1, 3):
+        refused = resolved[i]["resolved"]
+        assert refused["status"] == "error", refused
+        assert refused["raw_value"] == entries[i]["value"]
+        assert "fake" in refused["error"] and restricted.name in refused["error"]
+    spawn.assert_not_called()
+    assert not fake_resolver.exists()
+
+
+@pytest.mark.parametrize("hive_tier_config", ["bees_only"], indirect=True)
+@pytest.mark.parametrize("operation", ["create_ticket", "update_ticket"])
+@pytest.mark.parametrize("resolver", [None, "default", "file-path"], ids=["missing", "default", "file-path"])
+@pytest.mark.parametrize("allowed", [["file-path"], ["default"]], ids=["migrated", "legacy"])
+def test_migrated_file_path_allowlist_accepts_write_aliases(
+    hive_tier_config, hive_api, set_hive_allowlist, operation, resolver, allowed,
+):
+    """Migrated and legacy policies accept every file-path alias on write and read (b.rqo)."""
+    root, hive, _ = hive_tier_config
+    (root / "spec.md").write_text("reference contents")
+    set_hive_allowlist(hive, allowed)
+    entry = {"value": "spec.md"}
+    if resolver is not None:
+        entry["resolver"] = resolver
+    kwargs = {"ticket_type": "bee", "title": "Alias reference"}
+    if operation == "update_ticket":
+        seed = hive_api("create_ticket", hive=hive.name, **kwargs)
+        assert seed["status"] == "success", seed
+        kwargs = {"ticket_ids": seed["ticket_id"]}
+    result = hive_api(operation, hive=hive.name, reference_materials=[entry], **kwargs)
+    assert result["status"] == "success", result
+    ticket_id = result["ticket_id"] if operation == "create_ticket" else seed["ticket_id"]
+    from src.reader import read_ticket
+
+    stored = read_ticket(ticket_id, file_path=hive / ticket_id / f"{ticket_id}.md")
+    assert stored.reference_materials == [entry]
+    shown = hive_api("show_ticket", ticket_ids=[ticket_id])
+    assert shown["status"] == "success" and shown["errors"] == [], shown
+    assert shown["tickets"][0]["reference_materials"] == [
+        {**entry, "resolved": {"status": "success", "resolved_path": str(root / "spec.md")}},
+    ]
+
+
+@pytest.mark.parametrize("hive_tier_config", ["bees_only"], indirect=True)
+@pytest.mark.parametrize("operation", ["create_ticket", "update_ticket"])
+@pytest.mark.parametrize("resolver", [[], {}], ids=["list", "dict"])
+@pytest.mark.parametrize("allowed", [["file-path"], []], ids=["restricted", "deny-all"])
+def test_malformed_resolver_write_is_structured_and_unchanged(
+    hive_tier_config, hive_api, set_hive_allowlist, operation, resolver, allowed,
+):
+    """Unhashable entry names are policy errors with no disk changes over CLI and MCP (CR1)."""
+    root, hive, _ = hive_tier_config
+    set_hive_allowlist(hive, allowed)
+    kwargs = {"ticket_type": "bee", "title": "Rejected reference"}
+    if operation == "update_ticket":
+        seed = hive_api("create_ticket", hive=hive.name, **kwargs)
+        assert seed["status"] == "success", seed
+        kwargs = {"ticket_ids": seed["ticket_id"]}
+    before = tree_snapshot(root)
+
+    result = hive_api(operation, hive=hive.name, reference_materials=[{"value": "raw", "resolver": resolver}], **kwargs)
+
+    assert result["status"] == "error" and result["error_type"] == "resolver_not_allowed", result
+    assert hive.name in result["message"] and str(resolver) in result["message"]
+    assert tree_snapshot(root) == before
+
+
+@pytest.mark.parametrize("hive_tier_config", ["bees_only"], indirect=True)
+@pytest.mark.parametrize("resolver", [[], {}], ids=["list", "dict"])
+@pytest.mark.parametrize("allowed", [["file-path"], None], ids=["restricted", "unrestricted"])
+def test_show_malformed_resolver_refuses_only_that_entry(
+    hive_tier_config, hive_api, set_hive_allowlist, resolver, allowed,
+):
+    """Malformed names fail per entry under restricted and unrestricted policies (CR1, CR3/TR1)."""
+    root, hive, _ = hive_tier_config
+    (root / "spec.md").write_text("reference contents")
+    entries = [{"value": "raw", "resolver": resolver}, {"value": "spec.md", "resolver": "file-path"}]
+    write_ticket_file(hive, "b.abc", reference_materials=entries)
+    set_hive_allowlist(hive, allowed)
+    with patch("src.mcp_reference_ops.asyncio.create_subprocess_exec", wraps=asyncio.create_subprocess_exec) as spawn:
+        shown = hive_api("show_ticket", ticket_ids=["b.abc"])
+
+    assert shown["status"] == "success" and shown["errors"] == [] and shown["not_found"] == [], shown
+    resolved = shown["tickets"][0]["reference_materials"]
+    assert [{k: v for k, v in entry.items() if k != "resolved"} for entry in resolved] == entries
+    assert resolved[0]["resolved"]["status"] == "error"
+    assert resolved[0]["resolved"]["raw_value"] == "raw"
+    error = resolved[0]["resolved"]["error"]
+    assert str(resolver) in error
+    assert ("unregistered resolver" if allowed is None else hive.name) in error
+    assert resolved[1]["resolved"] == {"status": "success", "resolved_path": str(root / "spec.md")}
+    spawn.assert_not_called()
+
+
+@pytest.mark.parametrize("hive_tier_config", ["bees_only"], indirect=True)
+@pytest.mark.parametrize("allowed", [None, []], ids=["unrestricted", "deny-all"])
+def test_show_null_and_empty_policy_control_resolver_execution(
+    hive_tier_config, hive_api, set_hive_allowlist, fake_resolver, allowed,
+):
+    """Null runs resolvers; an empty policy refuses every entry before a process can start (CR2)."""
+    root, hive, _ = hive_tier_config
+    (root / "spec.md").write_text("reference contents")
+    entries = [{"value": "raw", "resolver": "fake"}, {"value": "spec.md", "resolver": "file-path"}]
+    write_ticket_file(hive, "b.abc", reference_materials=entries)
+    set_hive_allowlist(hive, allowed)
+    with patch("src.mcp_reference_ops.asyncio.create_subprocess_exec", wraps=asyncio.create_subprocess_exec) as spawn:
+        shown = hive_api("show_ticket", ticket_ids=["b.abc"])
+
+    assert shown["status"] == "success" and shown["errors"] == [] and shown["not_found"] == [], shown
+    resolved = shown["tickets"][0]["reference_materials"]
+    assert [{k: v for k, v in entry.items() if k != "resolved"} for entry in resolved] == entries
+    if allowed is None:
+        assert resolved[0]["resolved"] == {"status": "success", "executed": True}
+        assert resolved[1]["resolved"] == {"status": "success", "resolved_path": str(root / "spec.md")}
+        assert spawn.call_count == 1
+        assert fake_resolver.read_text() == "invoked\n"
+    else:
+        for entry in resolved:
+            refusal = entry["resolved"]
+            assert refusal["status"] == "error" and refusal["raw_value"] == entry["value"]
+            assert hive.name in refusal["error"] and entry["resolver"] in refusal["error"]
+        spawn.assert_not_called()
+        assert not fake_resolver.exists()
+
+
+@pytest.mark.parametrize("multi_hive_config", ["two_hives_isolated"], indirect=True)
+@pytest.mark.parametrize("owner_allowed", [True, False], ids=["owner-allows", "owner-refuses"])
+def test_show_queen_duplicate_hive_name_uses_later_owner_policy(
+    multi_hive_config, mock_global_bees_dir, monkeypatch, hive_api, owner_allowed,
+):
+    """Same-named queen hives use the later owning path's policy in both directions (CR2)."""
+    root, hives, _ = multi_hive_config
+    queen = root / "queen"
+    queen.mkdir()
+    target = root / "spec.md"
+    target.write_text("reference contents")
+    scopes = {}
+    for i, hive in enumerate(hives):
+        allowed = owner_allowed if i == 1 else not owner_allowed
+        policy = ["file-path"] if allowed else []
+        marker = hive / ".hive"
+        identity = read_identity(marker)
+        identity.update(normalized_name="shared", allowed_resolvers=policy)
+        write_identity(marker, identity)
+        scopes[str(hive)] = {"hives": {"shared": {"path": str(hive), "allowed_resolvers": policy}}}
+    write_multi_scope_config(mock_global_bees_dir, scopes)
+    write_queen_repos_config(mock_global_bees_dir, [(str(queen), False)])
+    entry = {"value": str(target), "resolver": "file-path"}
+    write_ticket_file(hives[1], "b.abc", title="Later owner", reference_materials=[entry])
+    monkeypatch.chdir(queen)
+    with repo_root_context(queen):
+        shown = hive_api("show_ticket", ticket_ids=["b.abc"])
+
+    assert shown["status"] == "success" and shown["errors"] == [] and shown["not_found"] == [], shown
+    assert len(shown["tickets"]) == 1 and shown["tickets"][0]["title"] == "Later owner"
+    resolved = shown["tickets"][0]["reference_materials"][0]
+    assert {k: v for k, v in resolved.items() if k != "resolved"} == entry
+    if owner_allowed:
+        assert resolved["resolved"] == {"status": "success", "resolved_path": str(target)}
+    else:
+        assert resolved["resolved"]["status"] == "error" and resolved["resolved"]["raw_value"] == str(target)
+        assert "file-path" in resolved["resolved"]["error"] and "shared" in resolved["resolved"]["error"]
+
+
+@pytest.mark.parametrize("hive_tier_config", ["bees_only"], indirect=True)
+@pytest.mark.parametrize("refused_resolver", ["blocked", "github"])
+async def test_show_refused_entry_takes_no_slot_and_preserves_entry_order(
+    hive_tier_config, set_hive_allowlist, monkeypatch, refused_resolver,
+):
+    """Custom and GitHub refusals take no slot while permitted calls finish backwards (b.rqo, TR2)."""
+    from src.mcp_ticket_ops import _create_ticket, _show_ticket
+
+    root, hive, _ = hive_tier_config
+    save_resolver_registry({name: ResolverEntry(path="unused.py", timeout=5) for name in ("permitted", "blocked")})
+    entries = [{"value": i, "resolver": "permitted", "label": str(i)} for i in range(3)]
+    refused_value = GITHUB_ISSUE_URL if refused_resolver == "github" else "denied"
+    entries.insert(1, {"value": refused_value, "resolver": refused_resolver, "label": "refused"})
+    created = await _create_ticket(
+        "bee", "Concurrent policy", hive_name=hive.name, reference_materials=entries, resolved_root=root,
+    )
+    assert created["status"] == "success", created
+    set_hive_allowlist(hive, ["permitted"])
+    gates = [asyncio.Event() for _ in range(3)]
+    started = [asyncio.Event() for _ in gates]
+    finished = [asyncio.Event() for _ in gates]
+    completion, calls, acquisitions = [], [], []
+
+    class ObservedSemaphore(asyncio.Semaphore):
+        async def acquire(self):
+            acquisitions.append(True)
+            return await super().acquire()
+
+    async def invoke(*, value, **kwargs):
+        calls.append(value)
+        if value == refused_value:
+            return {"status": "success", "unexpected": True}
+        started[value].set()
+        try:
+            await gates[value].wait()
+            completion.append(value)
+            return {"value": value}
+        finally:
+            finished[value].set()
+
+    monkeypatch.setattr("src.mcp_reference_ops.asyncio.Semaphore", ObservedSemaphore)
+    monkeypatch.setattr("src.mcp_reference_ops._invoke_custom_resolver", invoke)
+    github = MagicMock(side_effect=AssertionError("Excluded GitHub resolver must never be called"))
+    monkeypatch.setattr("src.mcp_reference_ops.resolve_github", github)
+    task = asyncio.create_task(_show_ticket([created["ticket_id"]], resolved_root=root))
+    try:
+        await asyncio.wait_for(asyncio.gather(*(event.wait() for event in started)), timeout=5)
+        for i in reversed(range(3)):
+            gates[i].set()
+            await asyncio.wait_for(finished[i].wait(), timeout=5)
+        shown = await asyncio.wait_for(task, timeout=5)
+        github.assert_not_called()
+        assert completion == [2, 1, 0]
+        assert len(acquisitions) == 3, "Refused entries must not acquire a resolver semaphore slot"
+        assert sorted(calls) == [0, 1, 2]
+        assert shown["status"] == "success" and shown["errors"] == [], shown
+        resolved = shown["tickets"][0]["reference_materials"]
+        assert [{k: v for k, v in entry.items() if k != "resolved"} for entry in resolved] == entries
+        assert [resolved[i]["resolved"] for i in (0, 2, 3)] == [{"value": i} for i in range(3)]
+        assert resolved[1]["resolved"]["status"] == "error"
+        assert resolved[1]["resolved"]["raw_value"] == refused_value
+        assert refused_resolver in resolved[1]["resolved"]["error"] and hive.name in resolved[1]["resolved"]["error"]
+    finally:
+        for gate in gates:
+            gate.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 @pytest.fixture

@@ -70,7 +70,7 @@ Bees uses a single global config file at `~/.bees/config.json` with scoped direc
 - `path`: Absolute path to hive directory
 - `display_name`: User-friendly display name
 - `created_at`: ISO 8601 timestamp of hive creation
-- `allowed_resolvers`: (Optional) List of resolver names permitted for this hive (list of strings or null). Each name must exist in the global `resolvers` registry or be one of the built-in names (`"file-path"`, `"github"`, `"bees"`, or `"default"`). When set, only the listed resolvers may be used with this hive. See Named Resolver Registry below.
+- `allowed_resolvers`: (Optional) List of resolver names permitted for this hive (list of strings or null). Each name must exist in the global `resolvers` registry or be one of the built-in names (`"file-path"`, `"github"`, `"bees"`, or `"default"`). Enforced on create/update and when `show_ticket` resolves stored entries: a refused entry gets an error in `resolved` without calling its resolver; other entries still resolve and the call succeeds. See Named Resolver Registry below for policy and alias rules.
 
 **Note**: Ticket IDs are globally unique across all hives. Dependencies can reference tickets in any hive, with same-tier restriction (bee→bee, t1→t1, etc.).
 
@@ -473,11 +473,14 @@ Resolution is driven by each entry's `resolver` key (defaults to `"file-path"` w
 
 There is no fallback chain at the scope or hive level for resolver selection. The resolver is chosen per entry, not per hive.
 
+The hive's `allowed_resolvers` policy is checked before invoking any resolver or acquiring a concurrency slot. A missing `resolver` key, `"default"`, and `"file-path"` have the same identity for both write and read checks; stored entry fields are preserved. See [allowed_resolvers on HiveConfig](#allowed_resolvers-on-hiveconfig).
+
 ### Custom Resolver Interface
 
-Custom resolvers are invoked as subprocesses with two arguments:
+Custom resolvers are invoked through `asyncio.create_subprocess_exec`, with no shell, using two named arguments:
+
 - `--repo-root {path}`: Absolute path to repository root
-- `--value {shlex.quote(value)}`: The entry's `value` field (shell-quoted; non-string values are JSON-encoded)
+- `--value {value}`: The entry's `value` field, passed as one raw argument without shell quoting. Non-string values are JSON-encoded; null values return null without invoking the resolver.
 
 **Output Requirements**:
 - Must print valid JSON to stdout
@@ -495,11 +498,11 @@ Custom resolvers are invoked as subprocesses with two arguments:
 ### Implementation
 
 **Functions**:
-- `_resolve_references(reference_materials, repo_root) -> list | None`: Resolve all entries in a `reference_materials` list. Each entry is resolved independently; a failure on one does not affect others.
+- `_resolve_references(reference_materials, repo_root, *, allowed_resolvers=None, hive_name=None) -> list | None`: Resolve entries using a snapshot of the hive policy. Policy refusals and expected resolver failures stay in each entry's `resolved` value; unexpected exceptions cancel and await outstanding entries before propagating. Results keep input order.
 - `resolve_file_path(value, repo_root) -> dict`: Built-in default resolver; validates file path existence.
 - `_invoke_custom_resolver(command, value, repo_root, timeout) -> Any`: Invoke a named resolver script as a subprocess.
 
-**Integration**: `show_ticket` in `src/mcp_ticket_ops.py` calls `_resolve_references()` for each bee ticket when `allowed_resolvers` is configured for the hive. The `reference_materials` field in the response contains the original entries augmented with a `resolved` key for each entry.
+**Integration**: `show_ticket` in `src/mcp_ticket_ops.py` calls `_resolve_references()` for every bee ticket, whether or not `allowed_resolvers` is configured. Before creating entry tasks, it snapshots the policy from the same hive registration that supplied the ticket path, including for queen reads across scopes. The `reference_materials` field in the response contains the original entries augmented with a `resolved` key for each entry.
 
 ## Status Values Configuration
 
@@ -775,6 +778,10 @@ The names `"file-path"`, `"github"`, `"bees"`, and `"default"` are reserved for 
 ### allowed_resolvers on HiveConfig
 
 `allowed_resolvers` on a hive entry restricts which resolver names may be used for that hive. Each name must exist in the registry or be one of the built-in names (`"file-path"`, `"github"`, `"bees"`, or `"default"`). Validated at colonize time — unknown names return `unknown_resolver`.
+
+Create/update reject supplied entries whose resolver is excluded with `resolver_not_allowed`, before writing. On every `show_ticket` read, excluded stored entries get `status: error`, their original value as `raw_value`, and an `error` naming the resolver and hive in their `resolved` value. Their resolvers are not called; other entries still resolve and the call succeeds (CLI exit 0). This also applies after cloning, `move-bee`, hand edits or a tightened allowlist.
+
+An absent or null allowlist is unrestricted; `[]` denies all resolvers, including built-ins. A missing entry `resolver` key, `"default"`, and `"file-path"` count as one name on write and read. Allowlist members use that same identity, so either `["default"]` or `["file-path"]` permits all three forms.
 
 ```json
 {

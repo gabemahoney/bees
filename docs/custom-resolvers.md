@@ -6,14 +6,14 @@ Resolvers transform `reference_materials` entry values from Bee tickets into res
 
 1. Reads each entry in the Bee's `reference_materials` list
 2. Determines which resolver to use based on the entry's `resolver` key (defaults to `"file-path"`)
-3. Invokes the resolver with the entry's `value`
+3. Checks the hive's allowlist before invoking the resolver with the entry's `value`; refused entries get an error without invoking the resolver
 4. Returns the original entry augmented with a `resolved` key containing the resolution result
 
 Three resolvers are built in and available immediately after installation — no setup required. You can also implement custom resolution logic for your project's needs — for example, resolving GUIDs to file paths, expanding ticket references, or validating resource existence.
 
 ## Built-in Resolvers
 
-Three resolvers ship with bees and are always available without any configuration:
+Three resolvers ship with bees and require no registration; hive allowlists still apply:
 
 ### `file-path`
 
@@ -23,7 +23,7 @@ The default resolver. Accepts a string file path (absolute or relative). Relativ
 - **`path`**: `null` (inline — no subprocess is invoked)
 - **Convention**: Store the file path in the `value` field. Absolute paths are normalized with `Path.resolve()` and checked for existence. Relative paths are resolved against `repo_root`.
 
-When no `resolver` key is specified in a `reference_materials` entry, bees uses `file-path`. The name `default` is kept as a backward-compatible alias and resolves identically.
+When no `resolver` key is specified in a `reference_materials` entry, bees uses `file-path`. The name `default` is kept as a backward-compatible alias. All three forms count as one name for create/update and read-time allowlist checks, so either `["file-path"]` or `["default"]` permits them.
 
 ### `github`
 
@@ -191,10 +191,14 @@ bees colonize-hive --name "My Hive" --path /path/to/hive \
 ```
 
 When `allowed_resolvers` is set:
-- Only the listed resolver names are valid for that hive.
+
+- Create/update reject supplied entries whose resolver is excluded with `resolver_not_allowed`, before writing.
+- On `show-ticket`, a refused entry gets `resolved` containing `status: error`, `raw_value` and an `error` naming the resolver and hive. Its resolver is not called, other entries still resolve, and the call succeeds (CLI exit 0). This applies to already-stored entries, including after clone, `move-bee`, hand edits or a tightened allowlist.
 - Attempting to unset a resolver that is still listed in any hive's `allowed_resolvers` returns an error — remove it from the hive first.
 
 For a new hive, omitting `--allowed-resolvers` leaves it unrestricted. When re-registering an existing hive, omission preserves the marker's allowlist. An explicit list replaces it; `[]` disallows every resolver. Explicit JSON `null` (CLI `--allowed-resolvers null` or MCP `allowed_resolvers: null`) removes the allowlist from both marker and registration, restoring unrestricted resolver use.
+
+An entry's `resolver` must be a string when present; explicit `null` is not the same as an omitted key. A non-string name is refused by any configured allowlist on create/update and read. Without an allowlist, writes do not validate resolver names, but reads return a per-entry `unregistered resolver` error. In either read case, no resolver is invoked for that entry and valid siblings still resolve.
 
 ## Using Resolvers in Tickets
 
@@ -218,7 +222,7 @@ bees create-ticket --ticket-type bee --title "My Feature" --hive backend \
   --reference-materials '[{"value": "b.abc123", "resolver": "bees"}]'
 ```
 
-When `show-ticket` is called, each entry is resolved using its specified resolver (or `file-path` when omitted) and the result appears in the `resolved` key of each entry in the `reference_materials` field.
+When `show-ticket` is called, each entry's resolver (or `file-path` when omitted) is checked against the hive's allowlist before resolution. The resolution result or policy-refusal error appears in that entry's `resolved` key in `reference_materials`; original entry fields and entry order are preserved.
 
 ## Testing Your Resolver
 

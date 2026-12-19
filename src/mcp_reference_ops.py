@@ -16,7 +16,7 @@ from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any
 
-from .builtin_resolvers import resolve_bee, resolve_github
+from .builtin_resolvers import normalize_resolver_name, resolve_bee, resolve_github, resolver_not_allowed_message
 from .config import ResolverEntry, load_resolver_registry
 
 # Logger
@@ -85,9 +85,11 @@ def resolve_file_path(value: Any, repo_root: Path | None = None) -> dict:
 async def _resolve_references(
     reference_materials: list[dict[str, Any]] | None,
     repo_root: Path | None = None,
+    *,
+    allowed_resolvers: list[str] | None = None,
+    hive_name: str | None = None,
 ) -> list[dict[str, Any]] | None:
-    """
-    Resolve all entries in a reference_materials list.
+    """Resolve all entries in a reference_materials list.
 
     Resolver calls share a concurrency bound and results keep entry order.
     Expected resolver failures stay per-entry; unexpected exceptions or caller
@@ -98,6 +100,8 @@ async def _resolve_references(
             Each entry is a dict with at least a ``"value"`` key and an optional
             ``"resolver"`` key.
         repo_root: Repository root for resolving relative file paths.
+        allowed_resolvers: Hive policy; None allows all, an empty list denies all.
+        hive_name: Owning hive name for policy refusal messages.
 
     Returns:
         None if reference_materials is None.
@@ -110,8 +114,12 @@ async def _resolve_references(
 
     registry = load_resolver_registry()
     semaphore = asyncio.Semaphore(_MAX_CONCURRENT_RESOLVERS)
+    allowed_resolvers, allowed_names = _reference_policy_snapshot(allowed_resolvers)
     tasks = [
-        asyncio.create_task(_resolve_reference(entry, registry, semaphore, repo_root))
+        asyncio.create_task(_resolve_reference(
+            entry, registry, semaphore, repo_root, allowed_resolvers=allowed_resolvers,
+            hive_name=hive_name, allowed_names=allowed_names,
+        ))
         for entry in reference_materials
     ]
     batch = asyncio.gather(*tasks)
@@ -126,15 +134,49 @@ async def _resolve_references(
         raise
 
 
+def _reference_policy_snapshot(allowed_resolvers: list[str] | None) -> tuple[list[str] | None, frozenset[str] | None]:
+    """Copy a policy and normalize its names once before entry tasks are created."""
+    if allowed_resolvers is None:
+        return None, None
+    snapshot = list(allowed_resolvers)
+    return snapshot, frozenset(normalize_resolver_name(name) for name in snapshot)
+
+
+def _reference_entry_error(
+    entry: dict[str, Any],
+    hive_name: str | None,
+    allowed_resolvers: list[str] | None,
+    allowed_names: frozenset[str] | None,
+) -> dict[str, Any] | None:
+    """Reject malformed or disallowed names before any resolver invocation or slot."""
+    if allowed_resolvers is not None and allowed_names is None:
+        allowed_resolvers, allowed_names = _reference_policy_snapshot(allowed_resolvers)
+    resolver_name = entry.get("resolver", "file-path")
+    message = resolver_not_allowed_message(
+        resolver_name, hive_name, allowed_resolvers, allowed_names,
+    )
+    if message is None and not isinstance(resolver_name, str):
+        message = f"unregistered resolver: {resolver_name!r}"
+    if message is None:
+        return None
+    return {**entry, "resolved": {"status": "error", "raw_value": entry.get("value"), "error": message}}
+
+
 async def _resolve_reference(
     entry: dict[str, Any],
     registry: dict[str, ResolverEntry],
     semaphore: asyncio.Semaphore,
     repo_root: Path | None,
+    *,
+    allowed_resolvers: list[str] | None = None,
+    hive_name: str | None = None,
+    allowed_names: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """Resolve one entry, starting its call's timeout only after it gets a slot."""
+    if error := _reference_entry_error(entry, hive_name, allowed_resolvers, allowed_names):
+        return error
     value = entry.get("value")
-    resolver_name = entry.get("resolver", "default")
+    resolver_name = normalize_resolver_name(entry.get("resolver", "file-path"))
 
     if resolver_name in ("default", "file-path"):
         resolved = resolve_file_path(value, repo_root)

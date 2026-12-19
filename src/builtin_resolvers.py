@@ -8,10 +8,36 @@ import json
 import re
 import shutil
 import subprocess
+from collections.abc import Collection
 
 #: Names of the built-in resolvers. They are never stored in the resolver
 #: registry, and cannot be registered or removed by users.
 BUILTIN_RESOLVER_NAMES = frozenset({"default", "file-path", "github", "bees"})
+
+
+def normalize_resolver_name(name: str) -> str:
+    """Return the canonical identity of a resolver, including the legacy alias."""
+    return "file-path" if name == "default" else name
+
+
+def resolver_not_allowed_message(
+    resolver_name: object,
+    hive_name: str | None,
+    allowed_resolvers: list[str] | None,
+    allowed_names: Collection[str] | None,
+) -> str | None:
+    """Describe a refused resolver using a pre-normalized hive policy, or allow it."""
+    if allowed_resolvers is None:
+        return None
+    if isinstance(resolver_name, str):
+        resolver_name = normalize_resolver_name(resolver_name)
+        if allowed_names is not None and resolver_name in allowed_names:
+            return None
+    return (
+        f"Resolver '{resolver_name}' is not in the allowed list for "
+        f"hive '{hive_name}': {allowed_resolvers}"
+    )
+
 
 # ---------------------------------------------------------------------------
 # Resolver convention strings

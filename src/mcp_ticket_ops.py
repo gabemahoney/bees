@@ -24,6 +24,7 @@ from typing import Any, Literal
 
 from . import cache
 from .archive_hints import ArchiveHint, lookup_archive_hints
+from .builtin_resolvers import normalize_resolver_name, resolver_not_allowed_message
 from .config import (
     _parse_child_tiers_data,
     _serialize_child_tiers,
@@ -512,21 +513,10 @@ async def _create_ticket(
         }
 
     # Validate allowed_resolvers when reference_materials is provided
-    if reference_materials is not None:
-        hive_allowed = config.hives[normalized_hive].allowed_resolvers
-        if hive_allowed is not None:
-            for entry in reference_materials:
-                if isinstance(entry, dict):
-                    resolver_name = entry.get("resolver", "default")
-                    if resolver_name not in hive_allowed:
-                        return {
-                            "status": "error",
-                            "error_type": "resolver_not_allowed",
-                            "message": (
-                                f"Resolver '{resolver_name}' is not in the allowed list for "
-                                f"hive '{hive_name}': {hive_allowed}"
-                            ),
-                        }
+    if error := _reference_materials_error(
+        reference_materials, hive_name, config.hives[normalized_hive].allowed_resolvers,
+    ):
+        return error
 
     # Call appropriate factory function based on ticket type
     try:
@@ -953,6 +943,24 @@ async def _update_ticket_batch(
     return result
 
 
+def _reference_materials_error(
+    reference_materials: list[dict] | None, hive_name: str, allowed_resolvers: list[str] | None,
+) -> dict[str, Any] | None:
+    """Validate supplied reference names against one hive policy before a write."""
+    if reference_materials is None or allowed_resolvers is None:
+        return None
+    allowed_names = frozenset(normalize_resolver_name(name) for name in allowed_resolvers)
+    for entry in reference_materials:
+        if not isinstance(entry, dict):
+            continue
+        message = resolver_not_allowed_message(
+            entry.get("resolver", "file-path"), hive_name, allowed_resolvers, allowed_names,
+        )
+        if message is not None:
+            return {"status": "error", "error_type": "resolver_not_allowed", "message": message}
+    return None
+
+
 def _update_reference_materials_error(reference_materials: list[dict], hive_name: str) -> dict[str, Any] | None:
     """Preserve the live update's resolver allowlist validation at shallow nesting.
 
@@ -970,19 +978,7 @@ def _update_reference_materials_error(reference_materials: list[dict], hive_name
     config = load_bees_config()
     if not config or hive_name not in config.hives:
         return None
-    allowed = config.hives[hive_name].allowed_resolvers
-    if allowed is None:
-        return None
-    for entry in reference_materials:
-        if not isinstance(entry, dict):
-            continue
-        resolver_name = entry.get("resolver", "default")
-        if resolver_name not in allowed:
-            return {
-                "status": "error", "error_type": "resolver_not_allowed",
-                "message": f"Resolver '{resolver_name}' is not in the allowed list for hive '{hive_name}': {allowed}",
-            }
-    return None
+    return _reference_materials_error(reference_materials, hive_name, config.hives[hive_name].allowed_resolvers)
 
 
 async def _update_ticket_single(
@@ -2047,6 +2043,21 @@ def _apply_show_ticket_archive_hints(result: dict[str, Any], archive_hints: list
             error["error_type"] = "archived_ticket"
 
 
+def _show_reference_policy(
+    ticket_id: str, hive_name: str, ticket_path: Path, hive_collection: list[tuple[str, Any]],
+) -> dict[str, Any]:
+    """Snapshot policy from the registration that supplied this live ticket path.
+
+    Queen collections can contain the same hive name in different scopes, so
+    preserve lookup order and match the deterministic path as well as the name.
+    """
+    for name, hive_config in hive_collection:
+        if name == hive_name and compute_ticket_path(ticket_id, Path(hive_config.path)) == ticket_path:
+            allowed = hive_config.allowed_resolvers
+            return {"allowed_resolvers": None if allowed is None else list(allowed), "hive_name": hive_name}
+    raise RuntimeError(f"Cannot determine resolver policy for hive '{hive_name}'")
+
+
 async def _show_ticket(
     ticket_ids: list[str], resolved_root: Path | None = None, *, match: str | None = None,
 ) -> dict[str, Any]:
@@ -2189,7 +2200,8 @@ async def _show_ticket(
             if ticket.type == "bee":
                 try:
                     resolved_reference_materials = await _resolve_references(
-                        ticket.reference_materials, repo_root=resolved_root
+                        ticket.reference_materials, repo_root=resolved_root,
+                        **_show_reference_policy(ticket_id, resolved_hive, ticket_path, hive_collection),
                     )
                 except Exception as e:
                     logger.error(f"Reference resolver failed for {ticket_id}: {e}")
