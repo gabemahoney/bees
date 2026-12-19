@@ -5,6 +5,11 @@
 Behaviour changes:
 
 - Stored references whose resolver the hive's allowlist excludes now show a per-entry error instead of being resolved, including after clone, `move-bee`, hand edits or a tightened allowlist. A missing `resolver` key, `default` and `file-path` now count as one name on write and read, so a `["file-path"]` allowlist no longer refuses entries without a resolver key (b.rqo).
+
+## 0.9.11 (2026-12-19)
+
+Behaviour changes:
+
 - CLI `update-ticket` and MCP `update_ticket` now apply `tags` full replacement (single mode only), then `remove_tags`, then `add_tags` per ticket. A tag in both incremental lists ends up present instead of removed, in single and batch updates regardless of CLI flag order (b.syj, GH#59).
 - Unknown `hive=` names or names outside the query's configured hive collection now return `hive_not_found`, listing available hives (CLI exit 1), instead of succeeding with empty results. This affects saved named queries and undertaker queries, including `undertaker_schedule`. Freeform/named queries use scope-merged hives (all scopes for queens); undertaker queries retain their current/owning-scope view, including for queens. `hive~` with no match still succeeds empty (b.np4, GH#57).
 - A config with two keys for the same scope, such as `/projects/myrepo` and `/projects/myrepo/`, is now invalid. Every command that uses scopes, `update-config` included, fails with `config_load_error`, naming the file, both keys and their shared scope. Before, bees silently picked one key, so settings written to one block could be ignored by another command. There is no automatic migration. To fix the config by hand:
@@ -12,10 +17,17 @@ Behaviour changes:
   - Keep one of the two keys. Move the other block's `hives`, `child_tiers`, `status_values` and `queries` into it, keeping one entry where both blocks define the same name or setting.
   - Delete the other key and save. Leave `config_revision` and the revision directory as they are.
   - The next command loads the fixed file, and a running server needs no restart. See [Scopes](docs/advanced-usage.md#scopes) (b.9va).
+- A config write that fails before committing, for example under a read-only `~/.bees` or on a full disk, now returns `error_type: config_error` from every config-writing command and tool. `colonize-hive` used to return `config_write_error` and `rename-hive` `config_save_error` for these failures; callers matching those types for write failures should match `config_error` instead. `rename-hive` keeps `config_save_error` for its other save failures (b.9f4, GH#62).
 
 Changes:
 
-- Session-start CLI guidance now lists per-command selector and body flags; MCP tools are unchanged (b.unc).
+- Fix `get-types` (MCP `get_types`) to list in `hives` every hive registered in any scope matching the repo root, not only the most specific scope's; the most specific scope's entry wins for a duplicate hive name. `scope` still reports the most specific matching scope's raw `child_tiers` (b.dyo, GH#53).
+
+- Session-start CLI guidance now lists per-command selector and body flags; MCP tools are unchanged (b.unc, GH#50).
+
+- `show-ticket` help, MCP descriptions, `bees sting` and the README now say it always returns the body (or `matches`) and point to `execute-freeform-query` with an `id=` stage and `report` for a ticket's fields without its body. `--match` help adds a lazy-match and lookahead example for text up to the next line starting with chosen text. Behaviour is unchanged (b.jvb, GH#56).
+
+- `update-ticket` help and MCP `edit_ticket_body` descriptions now call `edit-ticket-body` a plain-text find-and-replace of exact text you supply, not a body-section edit. Behaviour is unchanged (b.y5f).
 
 - Normalize `hive=` values like other hive-name inputs, accepting display names, any case and space/hyphen spellings in freeform, named and undertaker queries on CLI and MCP (b.np4, GH#57).
 
@@ -23,13 +35,23 @@ Changes:
 
 - Fix `--test-config` resolution errors to return JSON on stdout outside `serve`: malformed inline JSON is `usage_error` (exit 2); file read, UTF-8, file JSON and shape errors are `invalid_argument` (exit 1). Serve keeps one stderr line and exit 1; file read failures no longer print tracebacks (b.nnb).
 
-- Add `--line` to `append-ticket-body` (MCP `line: true`) to append whole lines, adding one newline before the chunk only when a nonempty body lacks one. Default concatenation, empty-chunk no-ops and archive hints are unchanged (b.wu2).
+- Add `--line` to `append-ticket-body` (MCP `line: true`) to append whole lines, adding one newline before the chunk only when a nonempty body lacks one. Default concatenation, empty-chunk no-ops and archive hints are unchanged (b.wu2, GH#55).
 
 - **Breaking:** CLI flags must be spelled in full on every command, including `setup` and `serve`. Undocumented prefixes now return JSON `usage_error`, exit 2 and write nothing. Use the full flag spelling; exact flags, `--flag=value`, short flags and documented aliases remain supported (b.qhp).
 
 - **Breaking:** Each CLI flag may now be given only once per command, on every command including `setup` and `serve`; this covers `--config`, `--test-config` and zero-argument flags such as `--force`. A repeat (`--flag value` or `--flag=value`) returns JSON `usage_error` naming the flag, exit 2 and empty stderr, and reads or writes nothing. Give several IDs as one `--ids A B`; single occurrences, aliases, mutual exclusion and `-h`/`-V` are unchanged (b.3sk).
 
 - Refuse configs with two keys for the same canonical scope on every load, cached read, `--test-config` override and config write, instead of resolving the tie. The error names the config's source. `colonize-hive`, with or without `--scope`, now reuses an existing key for the same scope instead of adding a second one. A new key keeps its spelling: the bare repo path by default, or the canonical form for an explicit `--scope` (b.9va).
+
+- Fix `--test-config` hangs: `abandon-hive` naming a hive that no matching scope holds, and `update-config` migrating a schema 2.0 config with an existing registered hive folder, no longer deadlock. Under `serve --test-config` the server keeps answering later requests (b.bmr).
+
+- Route FastMCP's own log lines under `bees serve --stdio`, such as its startup line and tool-call failure tracebacks, to `~/.bees/mcp.log` instead of stderr. stdout is unchanged, and fatal startup errors still also print one stderr line naming the log (b.5tr).
+
+- Return JSON `config_error` instead of a traceback (CLI) or raw tool error (MCP) when a config write fails before committing, such as under a read-only `~/.bees`. `path` names the selected config and `message` reads `Cannot write <config path>: <OS error>`. The CLI prints it on stdout, exits 1 and leaves stderr empty; the attempted config change is not committed (b.9f4, GH#62).
+
+- `bees serve` (stdio and HTTP) now exits 1 with one stderr line naming the log path when it can't open `~/.bees/mcp.log`, such as under a read-only `~/.bees`, instead of a Python traceback. Line breaks inside serve's one-line stderr messages are escaped (b.ut5).
+
+- Name the config bees actually read in no-matching-scope messages, `abandon-hive --scope` misses and `serve`'s invalid-config message: the `--config` path, or "the supplied test config" under `--test-config`, instead of always `~/.bees/config.json` (b.jqg).
 
 ## 0.9.10 (2026-12-16)
 
