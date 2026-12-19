@@ -4,6 +4,7 @@
 
 Behaviour changes:
 
+- MCP write tools now refuse an explicit `repo_root` that differs from the client's own root (live or remembered), returning `repo_root_mismatch` and writing nothing instead of silently writing to the client's root. Omit `repo_root` or open the client in the intended folder; reads and clients without an available root keep their existing behavior (b.imv, GH#65).
 - Stored references whose resolver the hive's allowlist excludes now show a per-entry error instead of being resolved, including after clone, `move-bee`, hand edits or a tightened allowlist. A missing `resolver` key, `default` and `file-path` now count as one name on write and read, so a `["file-path"]` allowlist no longer refuses entries without a resolver key (b.rqo).
 - CLI `update-ticket` and MCP `update_ticket` now apply `tags` full replacement (single mode only), then `remove_tags`, then `add_tags` per ticket. A tag in both incremental lists ends up present instead of removed, in single and batch updates regardless of CLI flag order (b.syj, GH#59).
 - Unknown `hive=` names or names outside the query's configured hive collection now return `hive_not_found`, listing available hives (CLI exit 1), instead of succeeding with empty results. This affects saved named queries and undertaker queries, including `undertaker_schedule`. Freeform/named queries use scope-merged hives (all scopes for queens); undertaker queries retain their current/owning-scope view, including for queens. `hive~` with no match still succeeds empty (b.np4, GH#57).

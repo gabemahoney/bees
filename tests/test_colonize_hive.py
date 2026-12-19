@@ -13,6 +13,7 @@ SCOPE - Tests that belong here:
 - Name normalization during colonization
 - .hive marker format and persistence
 - Integration tests (real filesystem + config)
+- MCP roots mismatch refusal with filesystem and config preservation (b.imv)
 - Unit tests (mocked config system)
 
 SCOPE - Tests that DON'T belong here:
@@ -21,7 +22,7 @@ SCOPE - Tests that DON'T belong here:
 - Config registry operations -> test_config_registration.py
 - Hive renaming -> test_mcp_rename_hive.py
 - Hive sanitization/linting -> test_sanitize_hive.py
-- MCP colonize_hive tool wrapper -> test_mcp_adapter.py (TestColonizeHiveAdapterRepoRoot)
+- MCP wrapper root-forwarding unit tests -> test_mcp_adapter.py (TestColonizeHiveAdapterRepoRoot)
 
 RELATED FILES:
 - test_mcp_scan_validate.py: Hive scanning and path validation
@@ -34,14 +35,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from fastmcp import Client
 
 from src.config import ConfigUpdateResult, load_global_config
 from src.mcp_hive_ops import _list_hives
 from src.mcp_hive_ops import colonize_hive_core as colonize_hive
 from src.mcp_hive_utils import scan_for_hive
+from src.mcp_server import mcp
 from src.repo_context import repo_root_context
 from tests.conftest import write_multi_scope_config
-from tests.helpers import break_config_with_trailing_comma
+from tests.helpers import break_config_with_trailing_comma, tree_snapshot
 from tests.test_constants import (
     RESULT_STATUS_ERROR,
     RESULT_STATUS_SUCCESS,
@@ -1428,3 +1431,64 @@ class TestColonizeHiveMalformedGlobalConfig:
         assert str(config_path) in result["message"]
         assert config_path.read_bytes() == damaged
         assert not (beta / ".hive").exists()
+
+
+class TestColonizeHiveMcpRoots:
+    """Registered MCP colonization refuses mismatched roots without creating a hive (b.imv)."""
+
+    @pytest.fixture
+    def roots_env(self, tmp_path, monkeypatch, mock_global_bees_dir):
+        """Two distinct project scopes with no hives yet, using the isolated test config."""
+        root_a, root_b = tmp_path / "folderA", tmp_path / "folderB"
+        root_a.mkdir()
+        root_b.mkdir()
+        monkeypatch.chdir(root_a)
+        write_multi_scope_config(mock_global_bees_dir, {
+            str(root_a): {"hives": {}}, str(root_b): {"hives": {}},
+        })
+        return root_a, root_b
+
+    @pytest.mark.parametrize("hive_in", ["client-root", "explicit-root"])
+    async def test_mismatched_repo_root_refuses_colonization(self, roots_env, tmp_path, hive_in):
+        """Neither the root fallback nor the catch-all may bypass a mismatched repo_root."""
+        root_a, root_b = roots_env
+        hive_path = (root_a if hive_in == "client-root" else root_b) / "new_hive"
+        before = tree_snapshot(tmp_path)
+
+        async with Client(mcp, roots=[root_a.as_uri()]) as client:
+            result = await client.call_tool("colonize_hive", {
+                "name": "New Hive", "path": str(hive_path), "repo_root": str(root_b),
+            })
+
+        assert result.data["status"] == "error", result.data
+        assert result.data["error_type"] == "repo_root_mismatch", result.data
+        assert result.data["client_root"] == str(root_a.resolve())
+        assert result.data["repo_root"] == str(root_b)
+        assert str(root_a.resolve()) in result.data["message"]
+        assert str(root_b) in result.data["message"]
+        assert "nothing was written" in result.data["message"].lower()
+        assert not hive_path.exists()
+        assert tree_snapshot(tmp_path) == before
+
+    @pytest.mark.parametrize("mode", ["no-client-root", "omitted-repo-root", "matching-repo-root"])
+    async def test_compatible_roots_register_under_selected_scope(self, roots_env, mock_global_bees_dir, mode):
+        """No client root uses B; omitted or matching repo_root retains client root A."""
+        root_a, root_b = roots_env
+        selected_root = root_b if mode == "no-client-root" else root_a
+        hive_path = selected_root / "new_hive"
+        arguments = {"name": "New Hive", "path": str(hive_path)}
+        if mode != "omitted-repo-root":
+            arguments["repo_root"] = str(selected_root)
+
+        async with Client(mcp, roots=None if mode == "no-client-root" else [root_a.as_uri()]) as client:
+            result = await client.call_tool("colonize_hive", arguments)
+
+        assert result.data["status"] == "success", result.data
+        identity = json.loads((hive_path / ".hive" / "identity.json").read_text())
+        assert identity["normalized_name"] == "new_hive"
+        config = json.loads((mock_global_bees_dir / "config.json").read_text())
+        assert set(config["scopes"]) == {str(root_a), str(root_b)}
+        assert config["scopes"][str(selected_root)]["hives"]["new_hive"]["path"] == str(hive_path)
+        other_root = root_a if selected_root == root_b else root_b
+        assert config["scopes"][str(other_root)]["hives"] == {}
+        assert not (other_root / "new_hive").exists()

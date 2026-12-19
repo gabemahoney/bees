@@ -228,7 +228,7 @@ class TestColonizeHiveAdapterRepoRoot:
         [
             pytest.param(_roots_ctx, False, "client", "client", id="roots_hive_inside_roots_root"),
             pytest.param(_roots_ctx, False, "elsewhere", "hive", id="roots_hive_outside_roots_root"),
-            pytest.param(_roots_ctx, True, "client", "client", id="roots_beat_repo_root_param"),
+            pytest.param(_roots_ctx, True, "client", "mismatch", id="roots_refuse_mismatched_repo_root"),
             pytest.param(_mcp_error_ctx, False, "param", "hive", id="no_roots_mcp_error_no_repo_root"),
             pytest.param(_empty_roots_ctx, False, "param", "hive", id="no_roots_empty_list_no_repo_root"),
             # Regression b.vtq: a client without roots support passes repo_root and it is used
@@ -251,7 +251,7 @@ class TestColonizeHiveAdapterRepoRoot:
         ],
     )
     async def test_resolved_repo_root(self, tmp_path, ctx_factory, pass_repo_root, hive_in, expected):
-        """colonize_hive resolves roots first, then repo_root, falling back to the hive path."""
+        """colonize_hive refuses root conflicts and preserves its no-root/hive-path fallbacks."""
         from src.mcp_server import colonize_hive
 
         dirs = {name: tmp_path / name for name in ("client", "param", "elsewhere")}
@@ -260,7 +260,7 @@ class TestColonizeHiveAdapterRepoRoot:
             "client": dirs["client"].resolve(),
             "param": dirs["param"],
             "hive": hive_path.resolve(),
-        }[expected]
+        }.get(expected)
         ctx = ctx_factory(dirs["client"]) if ctx_factory else None
         repo_root = str(dirs["param"]) if pass_repo_root else None
 
@@ -268,7 +268,15 @@ class TestColonizeHiveAdapterRepoRoot:
             patch("src.mcp_server._guard_queen_write", return_value=None) as mock_guard,
             patch("src.mcp_server._colonize_hive", new_callable=AsyncMock) as mock_colonize,
         ):
-            await colonize_hive(name="Test Hive", path=str(hive_path), ctx=ctx, repo_root=repo_root)
+            result = await colonize_hive(name="Test Hive", path=str(hive_path), ctx=ctx, repo_root=repo_root)
 
+        if expected == "mismatch":
+            assert result["status"] == "error"
+            assert result["error_type"] == "repo_root_mismatch"
+            assert result["client_root"] == str(dirs["client"].resolve())
+            assert result["repo_root"] == repo_root
+            mock_guard.assert_not_called()
+            mock_colonize.assert_not_awaited()
+            return
         mock_guard.assert_called_once_with(expected_root)
         assert mock_colonize.call_args.kwargs["repo_root"] == expected_root

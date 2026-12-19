@@ -48,7 +48,12 @@ from .mcp_query_ops import (
     _list_named_queries,
 )
 from .mcp_resolver_ops import _get_resolvers, _set_resolver
-from .mcp_roots import get_client_repo_root, get_repo_root, resolve_repo_root  # noqa: F401 - re-exported
+from .mcp_roots import (  # noqa: F401 - re-exported
+    check_repo_root_mismatch,
+    get_client_repo_root,
+    get_repo_root,
+    resolve_repo_root,
+)
 from .mcp_ticket_ops import (
     _append_ticket_body,
     _create_ticket,
@@ -406,6 +411,8 @@ async def create_ticket(
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
         resolved_root = get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     with repo_root_context(resolved_root):
@@ -531,6 +538,8 @@ async def update_ticket(
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
         resolved_root = get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     with repo_root_context(resolved_root):
@@ -623,6 +632,8 @@ async def append_ticket_body(
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
         resolved_root = get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     with repo_root_context(resolved_root):
@@ -670,6 +681,8 @@ async def edit_ticket_body(
         hive: Optional hive name for lookup.
     """
     resolved_root = await resolve_repo_root(ctx, repo_root) if ctx else get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     with repo_root_context(resolved_root):
@@ -703,6 +716,8 @@ async def delete_ticket(
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
         resolved_root = get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     with repo_root_context(resolved_root):
@@ -823,6 +838,8 @@ async def set_types(
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
         resolved_root = get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     if scope == "global":
@@ -870,6 +887,8 @@ async def set_status_values(
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
         resolved_root = get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     if scope == "global":
@@ -960,6 +979,8 @@ async def colonize_hive(
         except Exception as e:
             logger.warning(f"colonize_hive adapter: Repo root resolution failed ({e}), using repo_root or hive path")
             candidate_root = Path(repo_root) if repo_root else get_repo_root_from_path(hive_path)
+        if err := await check_repo_root_mismatch(candidate_root, repo_root):
+            return err
         # Verify the hive path is within the candidate root
         try:
             hive_path.resolve(strict=False).relative_to(candidate_root.resolve())
@@ -1039,6 +1060,8 @@ async def abandon_hive(
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
         resolved_root = get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     with repo_root_context(resolved_root):
@@ -1067,6 +1090,8 @@ async def rename_hive(
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
         resolved_root = get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     with repo_root_context(resolved_root):
@@ -1095,6 +1120,8 @@ async def sanitize_hive(
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
         resolved_root = get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     with repo_root_context(resolved_root):
@@ -1143,6 +1170,8 @@ async def add_named_query(
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
         resolved_root = get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     with repo_root_context(resolved_root):
@@ -1284,6 +1313,8 @@ async def delete_named_query(
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
         resolved_root = get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     with repo_root_context(resolved_root):
@@ -1321,6 +1352,8 @@ async def generate_index(
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
         resolved_root = get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     with repo_root_context(resolved_root):
@@ -1370,6 +1403,8 @@ async def undertaker(
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
         resolved_root = get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     with repo_root_context(resolved_root):
@@ -1406,6 +1441,8 @@ async def move_bee(
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
         resolved_root = get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     with repo_root_context(resolved_root):
@@ -1446,6 +1483,8 @@ async def clone_bee(
         resolved_root = await resolve_repo_root(ctx, repo_root)
     else:
         resolved_root = get_repo_root_from_path(Path.cwd())
+    if ctx and (err := await check_repo_root_mismatch(resolved_root, repo_root)):
+        return err
     if err := _guard_queen_write(resolved_root):
         return err
     with repo_root_context(resolved_root):
