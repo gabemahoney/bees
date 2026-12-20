@@ -1,17 +1,5 @@
 # Changelog
 
-## Unreleased
-
-Fixes:
-
-- `show-ticket` and freeform/named queries (CLI and MCP) now explain why no hives are visible when their searched collection is empty, through an optional `message` while preserving successful read results (b.66e, GH#72).
-- Percent-decode MCP roots' local file URIs so folders with spaces, percent signs or non-ASCII names resolve correctly, including with a real-path `repo_root`. Non-local or invalid roots use the existing no-client-root fallback. A hand-written percent-encoded scope key (for example, `.../my%20project`) will stop matching; use the decoded path instead (b.dau).
-
-Behaviour changes:
-
-- MCP write tools now refuse an explicit `repo_root` that differs from the client's own root (live or remembered), returning `repo_root_mismatch` and writing nothing instead of silently writing to the client's root. Omit `repo_root` or open the client in the intended folder; reads and clients without an available root keep their existing behavior (b.imv, GH#65).
-- Stored references whose resolver the hive's allowlist excludes now show a per-entry error instead of being resolved, including after clone, `move-bee`, hand edits or a tightened allowlist. A missing `resolver` key, `default` and `file-path` now count as one name on write and read, so a `["file-path"]` allowlist no longer refuses entries without a resolver key (b.rqo).
-
 ## 0.9.11 (2026-12-19)
 
 Behaviour changes:

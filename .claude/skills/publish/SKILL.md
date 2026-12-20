@@ -19,7 +19,8 @@ With `publish-only`, the version is already committed during release prep:
 archive that commit → build → check → upload → tag that commit → push the tag →
 GitHub release → merge into main → tear down the release branch and worktree.
 No version edit or version-bump commit is made.
-For a release train, prepare and commit the version first, then use `publish-only`.
+For a release train, follow **Release prep** on the release branch, then use
+`publish-only`.
 
 **Run `/ci` first.** Publishing assumes CI has already passed.
 For `publish-only`, the release gates must have passed on the supplied commit.
@@ -66,6 +67,21 @@ If the argument is `show`:
    If local is ahead, add: `(local is ahead — ready to publish)`
 
 Stop after reporting. Do not proceed to preflight.
+
+## Release prep
+
+Read `changelog.d/README.md` for the note format and soak-fix rules before prep,
+so fixes and their notes follow the same release path.
+In the version-prep commit, join every note in `changelog.d/` into a new
+`## <version> (<date>)` section at the top of CHANGELOG.md and `git rm` those notes,
+keeping `README.md` for its format instructions.
+Use the prep date, labels in the order Breaking, Behaviour changes, Changes,
+Fixes, and entries within each label in ticket-ID order, so release sections
+stay consistent.
+Join later release-branch notes into that release's section the same way and
+change no other section, so only released work enters its history.
+When turning an rc heading into the final heading, change only the version,
+so the date still records prep.
 
 ## Step 1 — Preflight
 
@@ -166,7 +182,7 @@ Stop if the two fields disagree. For `publish-only`, use that existing value as
 Report the version and mode: either "Bumping <current> → <version>" or
 "Publishing existing version <version> from <release-commit> without a bump."
 
-## Step 2 — Bump version in pyproject.toml
+## Step 2 — Bump version and join changelog notes
 
 **Bump modes only.** `publish-only` goes directly to Step 3.
 
@@ -186,6 +202,7 @@ grep '^version = ' pyproject.toml
 ```
 
 Both lines must show the new version. If not, stop and report the mismatch.
+Follow **Release prep** to join and remove the notes using the new version.
 
 ## Step 3 — Build
 
@@ -213,6 +230,10 @@ List what was built:
 ```bash
 ls "$publish_dist/"
 ```
+
+If `publish-only` stops before upload succeeds, keep `$release_build` and its
+Poetry venv to retry from Step 4. If you abandon the run, use Step 6's cleanup
+commands instead, so temporary resources do not accumulate.
 
 ## Step 4 — Check
 
@@ -291,13 +312,14 @@ rm -rf "$release_build"
 
 ## Step 7 — Commit and tag
 
-**Bump modes only:** stage and commit the version bump. `publish-only` skips this
-commit and keeps the release commit from preflight.
+**Bump modes only:** stage and commit the version, CHANGELOG.md and removed notes
+together, so the release consumes its notes. `publish-only` skips this commit
+and keeps the release commit from preflight.
 Write the version-bump message to `<commit-message-file>`, ending it with the
 committing agent's own attribution trailer, if it has one. Leave one blank line
 before the trailer block.
 ```bash
-git add pyproject.toml
+git add pyproject.toml CHANGELOG.md changelog.d/
 git commit --file '<commit-message-file>'
 ```
 
@@ -377,8 +399,10 @@ On failure to close an individual issue, warn but continue with the rest.
 ## Step 11 — Merge the release into main
 
 **`publish-only` only.** On clean `main` in the main checkout, use `rel-<version>`.
-If missing locally, create it from `origin/rel-<version>`:
+If missing locally, fetch it before creating it from `origin/rel-<version>`,
+so the remote-tracking ref is current:
 ```bash
+git fetch origin "rel-<version>"
 git branch "rel-<version>" "origin/rel-<version>"
 ```
 Stop if neither exists or the branch tip differs from `release_commit`.
@@ -395,21 +419,41 @@ Otherwise:
 ```bash
 git merge --no-ff "rel-<version>" -m "Merge branch 'rel-<version>': release <version>"
 ```
-Stop on conflicts outside `CHANGELOG.md` or `pyproject.toml`. In those files,
-keep the release's version lines and release section, and main's other changes.
-Complete the merge, then check by hand:
+Resolve only `pyproject.toml` conflicts: keep the release's version lines and
+main's other changes, then complete the merge.
+For any other conflict, run `git merge --abort`, then stop and report to the
+Managing Intelligence, because only `pyproject.toml` conflicts have a defined resolution.
+
+After the `--no-ff` merge completes, with or without a resolved `pyproject.toml`
+conflict, remove any consumed notes still in HEAD and amend the merge, because
+the next release would join them again (paths have no spaces):
+```bash
+for note in $(git log --format= --name-only --diff-filter=D "$branch_point..$release_commit" -- changelog.d | sort -u); do
+  if git cat-file -e "HEAD:$note" 2>/dev/null; then
+    git rm -- "$note"
+  fi
+done
+git diff --cached --quiet || git commit --amend --no-edit
+```
+A fast-forward needs no removal or amend.
+Then check:
 
 - Both version fields in HEAD's `pyproject.toml` must equal `<version>`. Excluding
   version lines, changes shown by `git diff "$release_commit" HEAD -- pyproject.toml`
   must exactly match those in `git diff "$branch_point" HEAD^1 -- pyproject.toml`
   (main's changes since branching;
   `HEAD^1` is main before merging). For a fast-forward, the first diff must be empty.
-- `git diff "$release_commit" HEAD -- CHANGELOG.md` must show only main's
-  unreleased entries, under `## Unreleased` above the release heading.
+- `git diff "$release_commit" HEAD -- CHANGELOG.md` must be empty, so released
+  history matches the release commit.
+- No path the removal loop's `git log` query prints may exist in HEAD, to catch
+  skipped or failed removal.
 
-For merge commits, repair deviations and amend; never revert main's changes or
-mislabel unreleased work. Refresh the Poetry install, then run the tests that read
-CHANGELOG.md or the version:
+For merge commits, repair only `pyproject.toml` deviations, amend and recheck;
+never revert main's changes. Never edit CHANGELOG.md; consumed-note removal above
+is the only note edit allowed during the merge, so released history stays intact.
+Stop and report any other failed check, test or lint to the Managing
+Intelligence, because the merge is unverified.
+Refresh the Poetry install, then run the tests that read the version:
 ```bash
 poetry install --extras serve
 poetry run pytest tests/test_docs_cli_examples.py tests/test_integration_docs.py \
@@ -417,7 +461,6 @@ poetry run pytest tests/test_docs_cli_examples.py tests/test_integration_docs.py
   tests/test_mcp_server_lifecycle.py tests/test_cli_sting.py
 poetry run ruff check .
 ```
-Stop on failure.
 Push main only where the release guide and your task allow it.
 
 ## Step 12 — Tear down the release worktree and branch
