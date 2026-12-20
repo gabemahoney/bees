@@ -4,6 +4,7 @@
 
 Fixes:
 
+- `show-ticket` and freeform/named queries (CLI and MCP) now explain why no hives are visible when their searched collection is empty, through an optional `message` while preserving successful read results (b.66e, GH#72).
 - Percent-decode MCP roots' local file URIs so folders with spaces, percent signs or non-ASCII names resolve correctly, including with a real-path `repo_root`. Non-local or invalid roots use the existing no-client-root fallback. A hand-written percent-encoded scope key (for example, `.../my%20project`) will stop matching; use the decoded path instead (b.dau).
 
 Behaviour changes:

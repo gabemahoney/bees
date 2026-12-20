@@ -299,7 +299,7 @@ An exact scope and a recursive scope can coexist. In this example, `myrepo` uses
 }
 ```
 
-If no scope matches a non-queen directory, `list_hives` returns an empty list. When another scope has hives, the message names the directory and says no scope matches it. When the registry is empty, the message is "No hives configured". Commands that look up a hive by name usually return `hive_not_found`. Run bees from a matched directory or register a scope for the current one.
+If no scope matches a non-queen directory, `list_hives` returns an empty list. When another scope has hives, the message names the directory and says no scope matches it. When the registry is empty, the message is "No hives configured". Commands that look up a hive by name usually return `hive_not_found`. Run bees from a matched directory or register a scope for the current one. Successful `show_ticket` reads with valid-format IDs and freeform/named queries also include this explanation as an optional top-level `message` when their searched hive collection is empty.
 
 Hive paths are absolute. Worktrees that share a wildcard scope write tickets to the same hive directory, usually in the main checkout. To keep tickets on each worktree’s branch, give each worktree its own hive.
 

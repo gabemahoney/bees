@@ -28,10 +28,17 @@ RELATED FILES:
 - test_multi_hive_query.py: Multi-hive filtering in pipelines
 """
 
+import subprocess
+import sys
+from contextlib import nullcontext
+from pathlib import Path
+from unittest.mock import Mock
+
 import pytest
 import yaml
 
 from src.pipeline import PipelineEvaluator
+from src.repo_context import get_repo_root, repo_root_context
 from tests.test_constants import (
     TICKET_ID_EP1,
     TICKET_ID_EP2,
@@ -155,6 +162,91 @@ class TestPipelineEvaluatorInit:
 
         ep2 = pipeline.tickets[TICKET_ID_EP2]
         assert TICKET_ID_EP1 in ep2["down_dependencies"]
+
+
+@pytest.mark.no_repo_context
+@pytest.mark.parametrize("with_context,bad_config", [(False, False), (False, True), (True, True)])
+@pytest.mark.parametrize("logging_disabled", [False, True])
+def test_explicit_empty_collection_needs_no_config_or_context(
+    tmp_path, mock_global_bees_dir, monkeypatch, caplog, with_context, bad_config, logging_disabled,
+):
+    if bad_config:
+        (mock_global_bees_dir / "config.json").write_text("{malformed")
+    with pytest.raises(RuntimeError, match="repo_root not set"):
+        get_repo_root()
+    monkeypatch.setattr("src.pipeline.logger.disabled", logging_disabled)
+    with repo_root_context(tmp_path) if with_context else nullcontext():
+        evaluator = PipelineEvaluator(hive_collection=[])
+        assert evaluator.execute_query([["type=bee"]]) == set()
+    assert evaluator.hive_names == set() and evaluator.tickets == {}
+    if not logging_disabled:
+        assert "No hives configured, no tickets will be loaded" in caplog.messages
+
+
+def test_implicit_empty_collection_diagnostic_survives_config_change(
+    tmp_path, mock_global_bees_dir, monkeypatch, caplog,
+):
+    from src import config
+
+    load = config.get_scoped_config
+
+    def load_then_damage(*args, **kwargs):
+        result = load(*args, **kwargs)
+        (mock_global_bees_dir / "config.json").write_text("{malformed")
+        return result
+
+    monkeypatch.setattr(config, "get_scoped_config", load_then_damage)
+    with repo_root_context(tmp_path):
+        evaluator = PipelineEvaluator()
+        assert evaluator.execute_query([["type=bee"]]) == set()
+    assert "No hives configured" in caplog.messages
+
+
+@pytest.mark.no_repo_context
+@pytest.mark.parametrize("message", [None, "Supplied empty-collection diagnostic"])
+def test_explicit_empty_collection_never_looks_up_context_or_config(monkeypatch, caplog, message):
+    unexpected_lookup = Mock(side_effect=AssertionError("Explicit collections must not look up config or context"))
+    monkeypatch.setattr("src.config.load_global_config", unexpected_lookup)
+    monkeypatch.setattr("src.config.get_repo_root", unexpected_lookup)
+    monkeypatch.setattr("src.repo_context.get_repo_root", unexpected_lookup)
+    evaluator = PipelineEvaluator(hive_collection=[], empty_hives_message=message)
+    assert evaluator.execute_query([["type=bee"]]) == set()
+    unexpected_lookup.assert_not_called()
+    assert (message or "No hives configured, no tickets will be loaded") in caplog.messages
+
+
+@pytest.mark.no_repo_context
+def test_explicit_empty_collection_in_config_callback_does_not_block(tmp_path):
+    script = """
+import sys
+from pathlib import Path
+from src.config import set_test_config_override, update_global_config
+from src.pipeline import PipelineEvaluator
+from src.repo_context import repo_root_context
+
+set_test_config_override({"scopes": {}})
+with repo_root_context(Path(sys.argv[1])):
+    result = update_global_config(
+        lambda cfg: PipelineEvaluator(hive_collection=[]).execute_query([["type=bee"]])
+    )
+assert result.value == set()
+print("callback completed")
+"""
+    # subprocess.run kills and reaps the child on timeout, bounding the lock regression.
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path)], cwd=Path(__file__).resolve().parents[1],
+        capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "callback completed" in result.stdout
+
+
+def test_implicit_collection_still_rejects_malformed_config(mock_global_bees_dir):
+    from src.config import ConfigLoadError
+
+    (mock_global_bees_dir / "config.json").write_text("{malformed")
+    with pytest.raises(ConfigLoadError, match="Malformed JSON"):
+        PipelineEvaluator()
 
 
 class TestQueryExecution:

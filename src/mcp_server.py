@@ -771,6 +771,8 @@ async def show_ticket(
     hint message as `reason`; other IDs are still reported. Even an all-invalid
     call returns `status: success`.
     An archived ticket's ID gets an `archive_hints` entry with its hive and file path.
+    When no hives are visible and a valid-format ID was looked up, an optional
+    top-level `message` explains why; status and per-ID results stay unchanged.
 
     Args:
         ticket_ids: List of ticket IDs to retrieve (e.g., ["b.amx", "b.xyz"]).
@@ -1195,6 +1197,9 @@ async def execute_named_query(
     includes "tickets" (list of dicts). Otherwise it includes "ticket_ids"
     (list of strings).
 
+    Successful results include an optional top-level `message` when the searched
+    hive collection is empty, explaining why no hives are visible.
+
     Args:
         query_name: Name of the query to execute.
     """
@@ -1252,6 +1257,9 @@ async def execute_freeform_query(
     hive= accepts any case and space/hyphen spellings. Unknown or out-of-scope
     names return hive_not_found with available hives, including in saved named
     and undertaker queries. hive~ with no match returns empty success.
+
+    Successful results include an optional top-level `message` when the searched
+    hive collection is empty, explaining why no hives are visible.
 
     Priority terms (search stages, AND logic with the other search terms):
         @PRIORITY_TERMS_HELP@

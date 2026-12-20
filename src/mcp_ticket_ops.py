@@ -36,6 +36,7 @@ from .config import (
     hive_not_found_error,
     load_bees_config,
     load_global_config,
+    no_hives_visible_message,
     resolve_child_tiers_for_hive,
     resolve_status_values_for_hive,
     update_global_config,
@@ -62,7 +63,7 @@ from .mcp_relationships import (
 )
 from .parser import ParseError
 from .paths import (
-    _build_queen_hive_collection,
+    build_read_hive_collection,
     build_ticket_path_map,
     compute_ticket_path,
     get_ticket_path,
@@ -73,6 +74,7 @@ from .paths import (
 )
 from .queen_write import queen_write_scope, select_write_archive_hives
 from .reader import read_ticket
+from .repo_context import get_repo_root
 from .repo_utils import get_repo_root_from_path  # noqa: F401 - kept for monkeypatching in tests
 from .ticket_factory import create_bee, create_child_tier
 from .validator import ValidationError, validate_ticket_type
@@ -2105,6 +2107,9 @@ async def _show_ticket(
         "matches": [{"hive": <registered hive name>, "path": <absolute file path>}]}.
         Archived ticket-ID misses stay in `not_found`.
 
+        An optional top-level `message` explains an empty searched hive collection
+        when at least one valid-format ID was looked up; per-ID results stay unchanged.
+
         With match supplied, each ticket has `matches`: list[str] instead of
         `body`. No non-empty matches omits only the affected ticket and adds an
         `errors` entry with `id`, `reason` naming the pattern and `error_type`
@@ -2171,10 +2176,10 @@ async def _show_ticket(
         valid_ids.append(ticket_id)
 
     # Single walk across all hives to resolve paths for every ticket
-    hive_collection = _build_queen_hive_collection(resolved_root)
-    if hive_collection is None:
-        config = load_bees_config()
-        hive_collection = list(config.hives.items()) if config and config.hives else []
+    root = resolved_root or get_repo_root()
+    global_config = load_global_config()
+    hive_collection = build_read_hive_collection(root, global_config)
+    empty_hives_message = no_hives_visible_message(root, global_config) if valid_ids and not hive_collection else None
     path_map = build_ticket_path_map(set(valid_ids), hive_collection=hive_collection)
 
     for ticket_id in valid_ids:
@@ -2240,6 +2245,8 @@ async def _show_ticket(
             errors.append({"id": ticket_id, "reason": error_msg})
 
     result = {"status": "success", "tickets": tickets, "not_found": not_found, "errors": errors}
+    if empty_hives_message is not None:
+        result["message"] = empty_hives_message
     unresolved_ids = set(not_found)
     unresolved_ids.update(
         error["id"] for error in errors if error.get("error_type") == "invalid_ticket_id"
