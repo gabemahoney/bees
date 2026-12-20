@@ -108,10 +108,14 @@ tests.
 
 Use the [`/publish` skill](.claude/skills/publish/SKILL.md). For a release whose
 version was already bumped and committed during release prep, use the
-publish-only path. It fast-forwards main to that release commit, builds, checks,
-uploads to PyPI, tags the same commit and creates the GitHub Release without
-another bump. Follow the project's release guide for authorization. Uploads use
-a private token file via `PYPI_TOKEN_FILE`, never `~/.pypirc`.
+publish-only path. It builds and checks an archive of that exact commit, uploads
+to PyPI, tags the same commit, pushes only the tag and creates the GitHub Release
+without another bump. It then merges the release into main, fast-forwarding
+only when main is an ancestor of the release commit; otherwise it makes a merge
+commit and checks the version and CHANGELOG. It removes any local release
+worktree and branch, keeping the remote branch. Follow the project's release
+guide for authorization; push main only when the guide and task allow it.
+Uploads use a private token file via `PYPI_TOKEN_FILE`, never `~/.pypirc`.
 Release trains use this path after preparing, committing and gating the version.
 
 ```

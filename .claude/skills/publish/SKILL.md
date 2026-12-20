@@ -16,11 +16,13 @@ description: Publish bees-md to PyPI, with a version bump or from an already com
 Publishes `bees-md` to the real PyPI. With `major`, `minor` or `patch`:
 bump version → build → check → upload → commit → tag → GitHub release.
 With `publish-only`, the version is already committed during release prep:
-fast-forward main to that commit → build → check → upload → tag that commit →
-push → GitHub release. No version edit or new commit is made.
+archive that commit → build → check → upload → tag that commit → push the tag →
+GitHub release → merge into main → tear down the release branch and worktree.
+No version edit or version-bump commit is made.
 For a release train, prepare and commit the version first, then use `publish-only`.
 
-**Run `/ci` first.** This skill does not run tests — it assumes CI has already passed.
+**Run `/ci` first.** Publishing assumes CI has already passed; `publish-only`
+also checks the later merge into main below.
 For `publish-only`, the release gates must have passed on the supplied commit.
 Follow the project's release guide for permission to publish and tag.
 
@@ -80,14 +82,14 @@ Stop after reporting. Do not proceed to preflight.
    ```
    If dirty, stop: "Working tree is not clean. Settle uncommitted changes first."
 
-   For `publish-only`, resolve the supplied commit and fast-forward main to it:
+   For `publish-only`, resolve the supplied commit without changing main:
    ```bash
    release_commit=$(git rev-parse --verify '<release-commit>^{commit}')
-   git merge --ff-only "$release_commit"
-   test "$(git rev-parse HEAD)" = "$release_commit"
    ```
-   Stop if any command fails, including when main is already ahead of that
-   commit. Keep this exact `release_commit` for the checks and tag below.
+   Stop if resolution fails. Keep this full SHA for the build, authorization
+   and tag. Record whether `git merge-base --is-ancestor main "$release_commit"`
+   returns 0 (yes) or 1 (no); stop on any other result. This selects the later
+   merge, not whether publishing can proceed.
 
 4. **twine installed?**
    ```bash
@@ -101,7 +103,12 @@ Stop after reporting. Do not proceed to preflight.
    ```
    If not, stop: "No PyPI token found. See One-Time Setup above."
 
-Read both version fields from pyproject.toml (`[project]` and `[tool.poetry]`):
+Read both version fields (`[project]` and `[tool.poetry]`). For `publish-only`,
+read the committed file, because main may hold a different version:
+```bash
+git show "$release_commit:pyproject.toml"
+```
+For bump modes, read the working tree as before:
 ```bash
 grep '^version = ' pyproject.toml
 ```
@@ -118,6 +125,15 @@ Stop if the two fields disagree. For `publish-only`, use that existing value as
    curl -sf https://pypi.org/pypi/bees-md/<version>/json > /dev/null 2>&1
    ```
    If it returns 200, stop: "Version <version> is already published on PyPI."
+
+   For `publish-only`, also check the local and origin tags:
+   ```bash
+   git show-ref --verify --quiet "refs/tags/v<version>"
+   git ls-remote --tags origin "refs/tags/v<version>"
+   ```
+   Stop if the local check returns 0 or the remote check prints a tag. Proceed
+   only if the local check returns 1 and the remote check succeeds with no tag,
+   because an existing release tag must not be replaced.
 
 7. **Stale bee check — resolved but not marked done?**
 
@@ -173,22 +189,35 @@ Both lines must show the new version. If not, stop and report the mismatch.
 
 ## Step 3 — Build
 
+**`publish-only`:** Build from a new, empty archive directory so main's later
+work cannot enter the release:
+```bash
+release_build="$(mktemp -d)"
+git archive --format=tar --output="$release_build/source.tar" "$release_commit"
+tar -xf "$release_build/source.tar" -C "$release_build"
+rm "$release_build/source.tar"
+poetry -C "$release_build" build
+publish_dist="$release_build/dist"
+```
+
+**Bump modes:** Build from the working tree:
 ```bash
 rm -rf dist/
 poetry build
+publish_dist=dist
 ```
 
-On failure, stop: "Build failed. Fix errors above before publishing."
+Stop on any command failure: "Build failed. Fix errors above before publishing."
 
 List what was built:
 ```bash
-ls dist/
+ls "$publish_dist/"
 ```
 
 ## Step 4 — Check
 
 ```bash
-twine check dist/bees_md-<version>*
+twine check "$publish_dist/"bees_md-<version>*
 ```
 
 On failure, stop: "Twine check failed. Fix packaging errors above."
@@ -199,15 +228,16 @@ Show a summary:
 ```
 Ready to publish:
   Package : bees-md <version>
-  Files   : <list from dist/>
+  Files   : <list from publish_dist/>
   Target  : https://pypi.org/project/bees-md/
 ```
 
 **`publish-only`:** Apply the project's release guide. For a release train,
 require the recorded train go for this exact version and commit; an existing
 go needs no new user confirmation. Without the required authorization, stop
-before upload or tagging. Verify HEAD still equals `release_commit` and the
-working tree is still clean. A changed commit needs fresh gates and authorization.
+before upload or tagging. Verify the train go names the full `release_commit`
+SHA, the build archive came from it, and the working tree is still clean.
+A changed commit needs fresh gates and authorization.
 
 **`major`, `minor`, `patch`:** Ask "Proceed? (yes to continue)" and wait for the
 user to confirm. If they say anything other than yes/y, stop: "Publish cancelled."
@@ -247,7 +277,7 @@ except (OSError, UnicodeError, ValueError):
 PY
   unset TWINE_USERNAME TWINE_PASSWORD TWINE_REPOSITORY_URL
   twine upload --non-interactive --repository pypi \
-    --config-file "$bees_twine_config" dist/bees_md-<version>*
+    --config-file "$bees_twine_config" "$publish_dist/"bees_md-<version>*
 )
 ```
 
@@ -266,14 +296,24 @@ git commit --file '<commit-message-file>'
 ```
 
 For a bump mode, set `release_commit` to the new commit's full SHA with
-`git rev-parse HEAD`. For both paths, verify HEAD still equals `release_commit`
-and the working tree is clean, then create an annotated tag on that commit:
+`git rev-parse HEAD` and verify HEAD still equals it. For both paths, verify the
+working tree is clean, then create an annotated tag on the release commit:
 ```bash
 git tag -a "v<version>" "$release_commit" -m "Release v<version>"
 ```
+For `publish-only`, verify `git rev-parse "v<version>^{commit}"` equals
+`release_commit`, because the tag must name the approved commit rather than main.
 
 ## Step 8 — Push to GitHub
 
+**`publish-only`:** Push only the tag; main is merged after publishing:
+```bash
+git push origin "refs/tags/v<version>"
+git ls-remote --tags origin "refs/tags/v<version>^{}"
+```
+Stop unless the remote's peeled tag SHA equals `release_commit`.
+
+**Bump modes:**
 ```bash
 git push origin main "v<version>"
 ```
@@ -285,7 +325,7 @@ On failure, stop: "Push failed. Output above."
 Create a GitHub release with auto-generated notes from merged PRs:
 
 ```bash
-gh release create "v<version>" --title "v<version>" --generate-notes
+gh release create "v<version>" --verify-tag --title "v<version>" --generate-notes
 ```
 
 On failure, warn but do not stop — the package is already published. Report: "Warning: GitHub release creation failed. Create manually at https://github.com/gabemahoney/bees/releases"
@@ -296,6 +336,8 @@ Use only the release worker's ticket list: tickets merged between the previous
 release tag and `release_commit`, so later work and older done tickets cannot
 close issues in this release. You can identify ticket IDs from `Merge branch '<id>'`
 subjects in `git log --merges --format=%s <previous-release-tag>..<release_commit>`.
+Skip `Merge branch 'rel-*'` subjects, because they merge earlier releases rather
+than identify tickets.
 Use `list_hives` to find this Project's Bugs and Ideas hives, and the bees MCP tools
 to select only those released tickets whose status is `done`.
 
@@ -326,7 +368,48 @@ If no resolved GitHub issues are found, report: "No GitHub issues to close."
 
 On failure to close an individual issue, warn but continue with the rest.
 
-## Step 11 — Install locally
+## Step 11 — Merge the release into main
+
+**`publish-only` only.** After publishing, work in the main checkout with a clean
+working tree on `main`. Recheck whether main is an ancestor of `release_commit`,
+because it may have moved since preflight. If it is, fast-forward:
+```bash
+git merge --ff-only "$release_commit"
+```
+Otherwise, identify the local release branch and verify its tip equals
+`release_commit` before merging, so no unapproved commit enters the merge:
+```bash
+git merge --no-ff <release-branch> -m "Merge branch 'rel-X.Y.Z': release X.Y.Z"
+```
+Stop on a conflict outside `CHANGELOG.md` or `pyproject.toml`. Resolve conflicts
+in those two files, complete the merge, then check by hand:
+
+- `git diff "$release_commit" HEAD -- pyproject.toml` must be empty.
+- `git diff "$release_commit" HEAD -- CHANGELOG.md` must show only main's
+  unreleased entries, under `## Unreleased` above the release heading.
+
+For a merge commit, correct either file if needed and amend that merge before
+continuing, because publishing must not mislabel main's unreleased work. Refresh
+the Poetry install, then run the tests that read CHANGELOG.md or the version:
+```bash
+poetry install --extras serve
+poetry run pytest tests/test_docs_cli_examples.py tests/test_integration_docs.py \
+  tests/test_serve_deps.py tests/test_package_entry_point.py \
+  tests/test_mcp_server_lifecycle.py tests/test_cli_sting.py
+poetry run ruff check .
+```
+Stop on failure.
+Push main only where the release guide and your task allow it.
+
+## Step 12 — Tear down the release worktree and branch
+
+**`publish-only` only.** After the merge checks pass, remove the release worktree,
+if any, with `git worktree remove <release-worktree>`. Use `--force` only for
+ignored files. If there is a separate local release branch, delete it with
+`git branch -d <release-branch>` and keep the remote branch. Use plain git, because
+a release branch has no ticket `## Worktrees` record for teardown-worktree's Gate.
+
+## Step 13 — Install locally
 
 Reinstall the newly published version via pipx:
 
