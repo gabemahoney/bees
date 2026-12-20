@@ -1,5 +1,9 @@
 """Tests for MCP roots protocol integration."""
 import asyncio
+import json
+import os
+import subprocess
+import sys
 from collections import deque
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
@@ -9,7 +13,8 @@ from unittest.mock import Mock
 
 import anyio
 import pytest
-from fastmcp import Context
+from fastmcp import Client, Context
+from fastmcp.client.transports import StdioTransport
 from mcp import ClientSession, types
 from mcp.shared.memory import create_client_server_memory_streams
 
@@ -225,7 +230,7 @@ async def test_show_ticket_match_remembers_root_after_slow_reply(
 @pytest.mark.parametrize("refresh", [False, True], ids=["first-root", "newest-root"])
 async def test_slow_roots_reply_uses_latest_session_root(root_probe, tmp_path, operation, refresh):
     """A fresh successful reply replaces the root used on subsequent timeouts."""
-    first, newest = tmp_path / "first", tmp_path / "newest"
+    first, newest = tmp_path / "first root", tmp_path / "newest root"
     first.mkdir()
     newest.mkdir()
     replies = [("prompt", first)] + ([("prompt", newest)] if refresh else []) + [("delayed", first)]
@@ -238,6 +243,74 @@ async def test_slow_roots_reply_uses_latest_session_root(root_probe, tmp_path, o
             client, root_probe, operation, repo_root=str(tmp_path / "explicit"),
         ) == {"root": str(expected)}
         await release()
+
+
+@pytest.fixture
+def stdio_root_workspace(tmp_path):
+    """Colonize a space-named folder using an isolated CLI config and home."""
+    folder = tmp_path / "my project"
+    folder.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    config = tmp_path / "config.json"
+    bees = Path(sys.executable).with_name("bees")
+    child_env = {"HOME": str(home), "USERPROFILE": str(home), "PATH": os.environ.get("PATH", "")}
+    setup = subprocess.run([
+        str(bees), "colonize-hive", "--name", "h", "--path", str(folder / "h"),
+        "--config", str(config),
+    ], cwd=folder, env=child_env, capture_output=True, text=True, timeout=10)
+    assert setup.returncode == 0, setup.stderr or setup.stdout
+    assert json.loads(setup.stdout)["status"] == "success"
+    transport = StdioTransport(
+        command=str(bees), args=["serve", "--stdio", "--config", str(config)],
+        env=child_env, cwd=str(tmp_path),
+    )
+    return folder, transport
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit_root", [False, True], ids=["no-repo-root", "real-repo-root"])
+@pytest.mark.parametrize("root_form", ["space", "remote", "nul", "non-file"])
+async def test_root_uris_over_stdio(stdio_root_workspace, root_form, explicit_root):
+    """Resolve real roots replies and write in the client's folder (b.dau)."""
+    folder, transport = stdio_root_workspace
+    uri = folder.as_uri()
+    if root_form == "remote":
+        uri = uri.replace("file://", "file://otherhost")
+    elif root_form == "nul":
+        uri += "%00tail"
+    elif root_form == "non-file":
+        uri = "https://example.com/root"
+
+    async def unvalidated_roots(_ctx):
+        return [types.Root.model_construct(uri=uri)]
+
+    roots = [uri] if root_form != "non-file" else unvalidated_roots
+    arguments = {"repo_root": str(folder)} if explicit_root else {}
+    with anyio.fail_after(15):
+        async with Client(transport, roots=roots, timeout=5) as client:
+            listing = await client.call_tool("list_hives", arguments, raise_on_error=False)
+            if root_form != "space" and not explicit_root:
+                assert listing.is_error, listing
+                reason = str(listing.content).lower()
+                assert "repo_root" in reason
+                assert any(word in reason for word in ("invalid", "local", "validation", "unusable"))
+                return
+            assert not listing.is_error, listing
+            assert listing.data["hives"][0]["normalized_name"] == "h", listing
+            created = await client.call_tool("create_ticket", {
+                "ticket_type": "bee", "title": "URI regression", "hive": "h", **arguments,
+            })
+            assert created.data["status"] == "success", created
+            ticket_id = created.data["ticket_id"]
+            shown = await client.call_tool("show_ticket", {"ticket_ids": [ticket_id], **arguments})
+            assert shown.data["tickets"][0]["title"] == "URI regression", shown
+            if root_form == "space":
+                refused = await client.call_tool("create_ticket", {
+                    "ticket_type": "bee", "title": "Refuse URI repo_root", "hive": "h", "repo_root": uri,
+                })
+                assert refused.data["error_type"] == "repo_root_mismatch", refused
+                assert refused.data["client_root"] == str(folder)
 
 
 @pytest.mark.asyncio
