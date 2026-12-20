@@ -104,10 +104,16 @@ ended: check its final status, exit code and pytest output. This image is
 separate from `docker/Dockerfile.test`, which `/ci` uses for release integration
 tests.
 
+### Changelog notes
+
+Record each change in `changelog.d/<ticket id>.md` using the
+[note format](changelog.d/README.md), so unreleased work stays separate from
+released history. Follow the publish skill's release-prep steps when joining notes.
+
 ### Publish to PyPI
 
 Use the [`/publish` skill](.claude/skills/publish/SKILL.md):
 `/publish publish-only <release-commit>` for release trains after preparing,
-committing and gating the version; `/publish major`, `/publish minor` or
-`/publish patch` when a bump is needed. Supply the token through
+joining changelog notes, committing and gating the version; `/publish major`,
+`/publish minor` or `/publish patch` when a bump is needed. Supply the token through
 `PYPI_TOKEN_FILE` and follow the project's release guide for authorization.
