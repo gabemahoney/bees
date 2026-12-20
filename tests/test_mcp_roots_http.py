@@ -80,13 +80,35 @@ async def test_raw_http_without_roots(hive_env, explicit_root, deps):
 
 @pytest.mark.asyncio
 async def test_capable_client_roots_take_precedence(hive_env):
-    """Advertised roots still win over a conflicting explicit repo_root."""
+    """A conflicting explicit repo_root refuses the write instead of redirecting it."""
     root, _, name = hive_env
+    explicit_root = str(root / "wrong-scope")
+    before = tree_snapshot(root)
     async with Client(mcp, roots=[root.as_uri()]) as client:
         result = await asyncio.wait_for(client.call_tool("create_ticket", {
             "ticket_type": "bee", "title": "Roots first", "hive": name,
-            "repo_root": str(root / "wrong-scope"),
+            "repo_root": explicit_root,
+        }), timeout=2)
+        assert result.data["status"] == "error", result.data
+        assert result.data["error_type"] == "repo_root_mismatch", result.data
+        assert result.data["client_root"] == str(root.resolve())
+        assert result.data["repo_root"] == explicit_root
+        assert str(root.resolve()) in result.data["message"]
+        assert explicit_root in result.data["message"]
+        assert "nothing was written" in result.data["message"].lower()
+    assert tree_snapshot(root) == before
+
+
+@pytest.mark.asyncio
+async def test_capable_client_accepts_same_repo_root(hive_env):
+    """A matching explicit repo_root still creates a ticket in the client root."""
+    root, hive, name = hive_env
+    async with Client(mcp, roots=[root.as_uri()]) as client:
+        result = await asyncio.wait_for(client.call_tool("create_ticket", {
+            "ticket_type": "bee", "title": "Roots first", "hive": name,
+            "repo_root": str(root),
         }), timeout=2)
         assert result.data["status"] == "success", result.data
+        assert (hive / result.data["ticket_id"] / f"{result.data['ticket_id']}.md").is_file()
         shown = await client.call_tool("show_ticket", {"ticket_ids": [result.data["ticket_id"]]})
         assert shown.data["tickets"][0]["title"] == "Roots first"

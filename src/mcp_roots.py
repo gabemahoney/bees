@@ -10,7 +10,7 @@ import logging
 from pathlib import Path
 from weakref import WeakKeyDictionary
 
-from anyio import fail_after
+from anyio import fail_after, to_thread
 from fastmcp import Context
 from fastmcp.exceptions import NotFoundError
 from mcp.server.session import ServerSession
@@ -107,6 +107,11 @@ async def resolve_repo_root(ctx: Context, explicit_root: str | None) -> Path:
     On timeout, this session's latest successful root takes priority over an
     explicit root. If no client root is available, falls back to repo_root.
     If neither is available, raises an error distinguishing the lookup failure.
+    Read adapters use this precedence unchanged. Write adapters must call
+    check_repo_root_mismatch() on the result before authorizing or writing:
+    a non-empty explicit root must name the same absolute folder as the live
+    or remembered client root. Without a client root, the explicit fallback
+    is returned unchanged and remains allowed.
 
     Args:
         ctx: FastMCP Context object provided by MCP client
@@ -147,6 +152,40 @@ async def resolve_repo_root(ctx: Context, explicit_root: str | None) -> Path:
         f"{failure_reason} "
         "Please provide repo_root parameter when calling this tool."
     )
+
+
+async def check_repo_root_mismatch(resolved_root: Path, explicit_root: str | None) -> dict | None:
+    """Check a write's explicit root against resolve_repo_root()'s result.
+
+    Its unchanged explicit fallback matches immediately, including relative
+    paths used by clients without roots. A client root is always absolute.
+    """
+    if not explicit_root:
+        return None
+    explicit_path = Path(explicit_root)
+    if explicit_path == resolved_root:
+        return None
+    if explicit_path.is_absolute():
+        try:
+            if (
+                await to_thread.run_sync(explicit_path.resolve, False) == resolved_root
+                or await to_thread.run_sync(explicit_path.samefile, resolved_root)
+            ):
+                return None
+        except (OSError, RuntimeError, ValueError):
+            # Missing or unresolvable paths cannot establish folder identity.
+            pass
+    return {
+        "status": "error",
+        "error_type": "repo_root_mismatch",
+        "message": (
+            f"Refused: repo_root '{explicit_root}' is not this MCP client's root '{resolved_root}'. "
+            "Nothing was written. Writes use the client's own root: omit repo_root, "
+            f"or open the client in '{explicit_root}' to write there."
+        ),
+        "client_root": str(resolved_root),
+        "repo_root": explicit_root,
+    }
 
 
 async def get_repo_root(ctx: Context | None) -> Path | None:

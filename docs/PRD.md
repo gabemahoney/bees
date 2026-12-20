@@ -1460,7 +1460,7 @@ bees create-ticket --ticket-type bee --title "My Bee" --hive "Test Hive" \
 
 The MCP server needs to know which repository the caller is working in, so it can find the right scope and hives.
 
-1. **Roots-enabled clients** (e.g., Claude Desktop, Claude Code, OpenCode): The server requests roots and bounds the request to five seconds, even when `repo_root` is supplied. It reads the first root URI, strips the `file://` prefix, and uses that root before the explicit parameter when the reply arrives in time. Each successful, non-empty reply replaces the remembered root for that MCP session. On timeout, the server logs a warning and uses that session's latest successful root, still ahead of `repo_root`. Remembered roots end with their session and are never shared between sessions, including on a shared HTTP server. A late reply is discarded without changing the remembered root or ending the session, though the MCP SDK may log an unknown-request-ID error.
+1. **Roots-enabled clients** (e.g., Claude Desktop, Claude Code, OpenCode): The server requests roots and bounds the request to five seconds, even when `repo_root` is supplied. It reads the first root URI, strips the `file://` prefix, and uses that root, never the explicit parameter, when the reply arrives in time. Each successful, non-empty reply replaces the remembered root for that MCP session. On timeout, the server logs a warning and uses that session's latest successful root, still ahead of `repo_root`. Remembered roots end with their session and are never shared between sessions, including on a shared HTTP server. A late reply is discarded without changing the remembered root or ending the session, though the MCP SDK may log an unknown-request-ID error. When a write tool (`create_ticket`, `update_ticket`, `append_ticket_body`, `edit_ticket_body`, `delete_ticket`, `move_bee`, `clone_bee`, `set_types`, `set_status_values`, `colonize_hive`, `abandon_hive`, `rename_hive`, `sanitize_hive`, `generate_index`, `undertaker`, `add_named_query`, `delete_named_query`) gets a `repo_root` that is not the same folder as the client root it would use, live or remembered, it refuses with `repo_root_mismatch`, naming both folders, and writes nothing. The same folder means both paths resolve to one absolute folder, following symlinks; a subfolder, a parent folder, a relative path or a `file://` string is a different folder, as is any root the client lists after its first, and an empty `repo_root` counts as omitted. Queen repos are refused the same way; a queen still reaches another scope's hives by naming the hive, which is unchanged. Read tools still use the client root, as above.
 2. **No client root available** (unsupported Roots, empty roots, a timeout with no earlier successful root in this session, or a handled protocol error): The caller must pass `repo_root` explicitly for tools that require a root. If omitted, the server returns an error instructing the client to supply `repo_root` and identifying the cause: no advertised Roots support, no roots returned, a roots request error, or a timeout with no earlier root. Remembered roots are used only on timeout. Clients without Roots support are not sent a roots request. The exception is `colonize_hive`: if neither the Roots Protocol nor `repo_root` gives a repo root, it uses the hive path itself as the repo root. It does the same when the hive path lies outside the resolved repo root.
 
 ### 23.3 Complete MCP Tool List
@@ -1622,6 +1622,12 @@ Installs hook entries:
 | Error Type | When |
 |------------|------|
 | `missing_config` | Custom resolver without `resolved_root` |
+
+### 25.6 Repo Root (MCP)
+
+| Error Type | When |
+|------------|------|
+| `repo_root_mismatch` | A write tool's explicit `repo_root` is not the same folder as the roots client's root (live or remembered); nothing is written. Includes `client_root` and `repo_root` |
 
 ---
 
