@@ -10,10 +10,12 @@ Tests the _resolve_references pipeline and helper functions in mcp_reference_ops
 """
 
 import asyncio
+import errno
 import gc
 import json
 import logging
 import os
+import select
 import signal
 import sys
 import threading
@@ -469,12 +471,19 @@ if {wait}:
 
 def _is_running(pid: int) -> bool:
     """True while pid is a live process; a zombie (exited, not yet reaped) counts as gone."""
-    if Path("/proc/self/stat").exists():
+    if hasattr(os, "pidfd_open"):
         try:
-            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-        except OSError:
+            pidfd = os.pidfd_open(pid)
+        except ProcessLookupError:
             return False
-        return state not in ("Z", "X")
+        except OSError as exc:
+            if exc.errno == errno.EINVAL:  # PID reused by a non-leader thread
+                return False
+            raise
+        try:
+            return not select.select([pidfd], [], [], 0)[0]
+        finally:
+            os.close(pidfd)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -484,17 +493,47 @@ def _is_running(pid: int) -> bool:
     return True
 
 
-def _runs_resolver_or_child(pid: int, script: Path) -> bool:
-    """True if pid still runs `script` or a `sleep`, so a reused PID is never killed; without /proc, if it runs."""
+def _kill_resolver_or_child(pid: int, script: Path) -> None:
+    """Kill only a process still running `script` or a `sleep`; without procfs, kill if running."""
+    if hasattr(os, "pidfd_open"):
+        try:
+            pidfd = os.pidfd_open(pid)
+        except ProcessLookupError:
+            return
+        except OSError as exc:
+            if exc.errno == errno.EINVAL:  # PID reused by a non-leader thread
+                return
+            raise
+        try:
+            # fdinfo translates the pinned process's PID into procfs's namespace.
+            info = Path(f"/proc/self/fdinfo/{pidfd}").read_text()
+            proc_pid = int(next(line.split()[1] for line in info.splitlines() if line.startswith("Pid:")))
+            if proc_pid <= 0:  # Not visible in procfs's namespace, or already exited
+                return
+            try:
+                argv = Path(f"/proc/{proc_pid}/cmdline").read_bytes().split(b"\0")
+            except (FileNotFoundError, ProcessLookupError):
+                return  # The process can exit while its command line is read.
+            if argv[0] == b"sleep" or os.fsencode(script) in argv:
+                signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+        except ProcessLookupError:
+            pass  # Exited since the command-line check
+        finally:
+            os.close(pidfd)
+        return
     if not _is_running(pid):
-        return False
-    if not Path("/proc").exists():
-        return True  # No procfs (e.g. macOS) to read the command line from
+        return
+    if Path("/proc").exists():
+        try:
+            argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except (FileNotFoundError, ProcessLookupError):
+            return  # Exited while its command line was read
+        if argv[0] != b"sleep" and os.fsencode(script) not in argv:
+            return
     try:
-        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-    except OSError:
-        return False
-    return argv[0] == b"sleep" or os.fsencode(script) in argv
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass  # Exited since the check
 
 
 def _gone_within(pid: int, seconds: float = 3.0) -> bool:
@@ -609,11 +648,7 @@ def spawning_resolver(tmp_path):
             continue
         pids = json.loads(pid_file.read_text())
         for pid in (pids["resolver"], pids["child"]):
-            if _runs_resolver_or_child(pid, script):
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except OSError:
-                    pass  # Exited since the check
+            _kill_resolver_or_child(pid, script)
 
 
 @pytest.fixture
