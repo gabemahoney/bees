@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.9.12rc1 (2026-12-20)
+
+Behaviour changes:
+
+- MCP write tools now refuse an explicit `repo_root` that differs from the client's own root (live or remembered), returning `repo_root_mismatch` and writing nothing instead of silently writing to the client's root. Omit `repo_root` or open the client in the intended folder; reads and clients without an available root keep their existing behavior (b.imv, GH#65).
+- Stored references whose resolver the hive's allowlist excludes now show a per-entry error instead of being resolved, including after clone, `move-bee`, hand edits or a tightened allowlist. A missing `resolver` key, `default` and `file-path` now count as one name on write and read, so a `["file-path"]` allowlist no longer refuses entries without a resolver key (b.rqo).
+
+Changes:
+
+- Keep unreleased changelog entries in per-ticket notes, join them during release preparation, and check that merging a release preserves main's newer notes and the released history (b.2ar).
+- The maintainers' `/publish` skill now finds a ticket's GitHub issues under its `## Source References` as well as in `github` reference materials, and closes only the issues of tickets in the release, listing partly covered ones instead of closing them (b.8ov).
+- `show-ticket` (MCP `show_ticket`) now resolves a ticket's reference entries concurrently, up to 8 at a time, instead of one after another, keeping results in entry order. Per-entry errors, timeouts and resolver process cleanup are unchanged; multi-ID calls still handle tickets one at a time (b.qz9, GH#66).
+- `/publish publish-only <release-commit>` publishes a release version already committed on a release branch: it builds from an archive of that commit, tags it, then merges it into main, keeping main's newer changes. CONTRIBUTING describes this release-train path (b.wns).
+
+Fixes:
+
+- `show-ticket` and freeform/named queries (CLI and MCP) now explain why no hives are visible when their searched collection is empty, through an optional `message` while preserving successful read results (b.66e, GH#72).
+- Percent-decode MCP roots' local file URIs so folders with spaces, percent signs or non-ASCII names resolve correctly, including with a real-path `repo_root`. Non-local or invalid roots use the existing no-client-root fallback. A hand-written percent-encoded scope key (for example, `.../my%20project`) will stop matching; use the decoded path instead (b.dau).
+- Over-cap inline `body`, `chunk`, `old` and `new` refusals (CLI and MCP) now state the length and the 10000-character inline cap and name the uncapped route: `--body-file`/`body_file` (or a stub plus appends) for create and update, `--chunk-file`/`chunk_file` or split appends for append, and split edits or `update-ticket --body-file`/`update_ticket` `body_file` for `edit-ticket-body`. Error types are unchanged; MCP `update_ticket` no longer adds a stray `literal_error` (b.qmw, GH#68).
+- `start_watcher()` (`src/watcher.py`, PRD §20) now regenerates indexes after changes. Its debounced regeneration ran on a timer thread without the caller's repo root and failed with `repo_root not set in context` (b.ube).
+- `start_watcher()`'s no-hives error now names the repo root and the config bees read (`No hives configured for '<repo root>' in <config>. Cannot start watcher.`) instead of always `~/.bees/config.json` (b.xds).
+
 ## 0.9.11 (2026-12-19)
 
 Behaviour changes:
