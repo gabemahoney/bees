@@ -7,7 +7,9 @@ be imported by tests without pulling in the full server.
 """
 
 import logging
+import os
 from pathlib import Path
+from urllib.parse import unquote_to_bytes, urlsplit
 from weakref import WeakKeyDictionary
 
 from anyio import fail_after, to_thread
@@ -16,6 +18,7 @@ from fastmcp.exceptions import NotFoundError
 from mcp.server.session import ServerSession
 from mcp.shared.exceptions import McpError
 from mcp.types import ClientCapabilities, RootsCapability
+from pydantic import ValidationError
 
 from .repo_utils import get_repo_root_from_path
 
@@ -26,6 +29,26 @@ ROOTS_LIST_TIMEOUT_SECONDS = 5
 # Keys are the actual SDK sessions, never client-supplied IDs or headers.
 # Values must not retain the session, so closed sessions can be collected.
 _session_roots: WeakKeyDictionary[ServerSession, Path] = WeakKeyDictionary()
+
+
+def _root_uri_to_path(uri: str) -> Path | None:
+    """Decode a local file URI to its POSIX path, preserving filename bytes."""
+    try:
+        parts = urlsplit(uri)
+    except ValueError:
+        return None
+    if not parts.scheme:
+        return Path(uri)
+    if parts.scheme != "file" or parts.netloc.lower() not in ("", "localhost"):
+        return None
+    # An escaped slash cannot be part of a POSIX filename component.
+    if "%2f" in parts.path.lower():
+        return None
+    decoded = os.fsdecode(unquote_to_bytes(parts.path))
+    if "\x00" in decoded:
+        return None
+    path = Path(decoded)
+    return path if path.is_absolute() else None
 
 
 async def _lookup_client_repo_root(ctx: Context) -> tuple[Path | None, str | None]:
@@ -51,6 +74,9 @@ async def _lookup_client_repo_root(ctx: Context) -> tuple[Path | None, str | Non
             f"roots/list timed out after {ROOTS_LIST_TIMEOUT_SECONDS} seconds "
             "with no earlier root in this session."
         )
+    except ValidationError:
+        logger.info("Client roots/list reply failed validation")
+        return None, "Your MCP client's roots/list reply failed validation."
     except (NotFoundError, McpError) as error:
         logger.info("Client doesn't support roots protocol or roots/list failed: %s", error)
         return None, "Your MCP client's roots/list request failed with a roots error."
@@ -60,8 +86,10 @@ async def _lookup_client_repo_root(ctx: Context) -> tuple[Path | None, str | Non
         return None, "Your MCP client returned no roots."
 
     logger.info("Client provided %s root(s)", len(roots))
-    root_uri = str(roots[0].uri)
-    root = Path(root_uri[7:] if root_uri.startswith("file://") else root_uri)
+    root = _root_uri_to_path(str(roots[0].uri))
+    if root is None:
+        logger.info("Client's first root is not a valid local folder URI")
+        return None, "Your MCP client's first root is not a valid local folder URI."
     logger.info("Using first root as client repo root: %s", root)
     _session_roots[session] = root
     return root, None

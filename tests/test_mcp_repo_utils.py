@@ -2,10 +2,11 @@
 import asyncio
 import logging
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastmcp.exceptions import NotFoundError
+from mcp.types import ListRootsResult
 
 from src import mcp_roots
 from src.mcp_repo_utils import get_repo_root_from_path
@@ -72,6 +73,41 @@ async def test_resolve_repo_root_with_bounded_roots(bounded_roots_module, tmp_pa
     else:
         result = await asyncio.wait_for(resolving, timeout=0.5)
         assert result == (client_root if reply_mode == "prompt" else Path(explicit))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("uri", [
+    pytest.param("file://otherhost/tmp/root", id="remote-host"),
+    pytest.param("file:///tmp/root%00tail", id="nul"),
+    pytest.param("file:///tmp/root%2Fchild", id="encoded-slash"),
+    pytest.param("file:///tmp/root%2fchild", id="encoded-slash-lowercase"),
+    pytest.param("file:relative", id="relative-file-path"),
+    pytest.param("file://[broken", id="malformed-authority"),
+    pytest.param("https://example.com/root", id="non-file-mock"),
+])
+async def test_unusable_client_root_is_not_remembered(tmp_path, uri):
+    ctx = Mock()
+    ctx.list_roots = AsyncMock(side_effect=[
+        [Mock(uri=uri)], TimeoutError, [Mock(uri=uri)],
+    ])
+    assert await get_client_repo_root(ctx) is None
+    assert await mcp_roots.resolve_repo_root(ctx, str(tmp_path)) == tmp_path
+    with pytest.raises(ValueError, match="(?i)(invalid|local|unusable).+repo_root"):
+        await mcp_roots.resolve_repo_root(ctx, None)
+
+
+@pytest.mark.asyncio
+async def test_invalid_roots_reply_uses_explicit_fallback(tmp_path):
+    ctx = Mock()
+
+    async def invalid_roots():
+        return ListRootsResult.model_validate({"roots": [{"uri": "https://example.com/root"}]}).roots
+
+    ctx.list_roots = invalid_roots
+    assert await get_client_repo_root(ctx) is None
+    assert await mcp_roots.resolve_repo_root(ctx, str(tmp_path)) == tmp_path
+    with pytest.raises(ValueError, match="(?i)(invalid|validation).+repo_root"):
+        await mcp_roots.resolve_repo_root(ctx, None)
 
 
 # Tests for get_repo_root_from_path()

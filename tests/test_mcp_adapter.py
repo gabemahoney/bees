@@ -25,6 +25,7 @@ RELATED FILES:
 - test_mcp_hive_utils.py: Hive path validation
 """
 
+import os
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -76,6 +77,17 @@ class TestGetClientRepoRoot:
             ),
             pytest.param("file:///home/user/code/project", Path("/home/user/code/project"), id="strips_file_prefix"),
             pytest.param("/Users/test/projects/myrepo", Path("/Users/test/projects/myrepo"), id="no_file_prefix"),
+            pytest.param("file:///tmp/my%20project", Path("/tmp/my project"), id="space"),
+            pytest.param("file:///tmp/100%25done", Path("/tmp/100%done"), id="percent"),
+            pytest.param("file:///tmp/caf%C3%A9", Path("/tmp/café"), id="utf8"),
+            pytest.param("file:///tmp/caf%E9", Path(os.fsdecode(b"/tmp/caf\xe9")), id="non-utf8-byte"),
+            pytest.param("file://localhost/tmp/my%20project", Path("/tmp/my project"), id="localhost"),
+            pytest.param("FILE://LOCALHOST/tmp/my%20project", Path("/tmp/my project"), id="case-insensitive"),
+            pytest.param("file:/tmp/my%20project", Path("/tmp/my project"), id="single-slash"),
+            pytest.param("file:///tmp/my%20project?q=1#section", Path("/tmp/my project"), id="path-only"),
+            pytest.param("/tmp/my%20project?q=1#section", Path("/tmp/my%20project?q=1#section"),
+                         id="schemeless-unchanged"),
+            pytest.param("file:///tmp/literal%252F", Path("/tmp/literal%2F"), id="decode-once"),
         ],
     )
     async def test_extracts_path_from_context(self, uri, expected_path):
