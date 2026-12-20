@@ -1198,8 +1198,8 @@ def serialize_bees_config_to_scope(config: BeesConfig, existing_scope: dict | No
     return scope_dict
 
 
-def get_scoped_config(repo_root: Path) -> BeesConfig | None:
-    """Load global config, find all matching scopes for repo_root, return merged BeesConfig.
+def get_scoped_config(repo_root: Path, global_config: dict | None = None) -> BeesConfig | None:
+    """Find all matching scopes in the supplied or loaded config and return merged BeesConfig.
 
     Merges hives from all matching scopes (least-specific to most-specific), so hives
     defined in parent scopes (e.g. /Users/foo/**) are visible alongside hives in more
@@ -1209,11 +1209,13 @@ def get_scoped_config(repo_root: Path) -> BeesConfig | None:
 
     Args:
         repo_root: The repository root to match against scope patterns
+        global_config: Already-loaded config snapshot; load it only when omitted
 
     Returns:
         BeesConfig with merged hives from all matching scopes, or None if no scope matches
     """
-    global_config = load_global_config()
+    if global_config is None:
+        global_config = load_global_config()
     scope_configs = find_all_matching_scopes(repo_root, global_config)
     if not scope_configs:
         return None

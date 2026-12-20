@@ -12,11 +12,13 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from src.config import get_global_config_path
-from tests.conftest import write_multi_scope_config
+from tests.conftest import write_global_queries, write_multi_scope_config, write_queen_repos_config
+from tests.helpers import tree_snapshot, write_ticket_file
 
 NO_SCOPE_PHRASE = "No scope in "
 HINT_PHRASE = "wildcard scope over its parent"
@@ -47,6 +49,20 @@ def assert_names_unmatched_dir(message: str, directory) -> None:
     assert f"{directory.parent}/**" in message
     assert "None" not in message
     assert "MCP context" not in message
+
+
+@pytest.mark.parametrize("collection", [None, []], ids=["implicit", "explicit"])
+def test_empty_pipeline_log_keeps_scope_explanation(unmatched_dir, caplog, collection):
+    from src.config import load_global_config, no_hives_visible_message
+    from src.pipeline import PipelineEvaluator
+    from src.repo_context import repo_root_context
+
+    expected = no_hives_visible_message(unmatched_dir, load_global_config())
+    with repo_root_context(unmatched_dir):
+        assert PipelineEvaluator(hive_collection=collection, empty_hives_message=expected).execute_query(
+            [["type=bee"]]
+        ) == set()
+    assert expected in caplog.messages
 
 
 # Every CLI command that reports hive_not_found for a hive named with --hive (or --old-name)
@@ -250,12 +266,17 @@ def test_cli_generate_index_names_selected_config(selected_config_case):
     pytest.param("list_hives", {}, None, id="list-hives"),
     pytest.param("create_ticket", {"ticket_type": "bee", "title": "T", "hive": "bugs"},
                  "hive_not_found", id="create-ticket"),
+    pytest.param("show_ticket", {"ticket_ids": ["b.abc"]}, None, id="show-ticket"),
+    pytest.param("execute_freeform_query", {"query_yaml": "{stages: [[type=bee]]}"}, None, id="freeform"),
+    pytest.param("execute_named_query", {"query_name": "allbees"}, None, id="named"),
 ])
 async def test_stdio_no_scope_names_selected_config(selected_config_case, tool, args, error_type):
     from fastmcp import Client
     from fastmcp.client.transports import StdioTransport
 
     case = selected_config_case
+    if tool == "execute_named_query":
+        write_global_queries(case.path.parent, {"allbees": {"stages": [["type=bee"]]}})
     transport = StdioTransport(
         command=sys.executable, args=["-m", "src.cli", "serve", "--stdio", "--config", str(case.path)],
         cwd=str(case.root), env=case.env, keep_alive=False, log_file=case.root / "stdio.log",
@@ -265,3 +286,201 @@ async def test_stdio_no_scope_names_selected_config(selected_config_case, tool, 
         result = reply.data
         assert result.get("error_type") == error_type
         assert f"No scope in {case.path} matches '{case.root}'" in result["message"]
+
+
+@pytest.fixture(params=["unmatched", "empty_scope", "no_config", "in_scope", "missing", "invalid", "blank",
+                       "queen", "empty_queen", "empty_hive"])
+def read_visibility_case(request, tmp_path, monkeypatch, mock_global_bees_dir):
+    """Real scoped config with optional empty visibility, plus an accessible global query."""
+    state = request.param
+    repo, outside = tmp_path / "repo", tmp_path / "outside"
+    hive = repo / "bugs"
+    hive.mkdir(parents=True)
+    outside.mkdir()
+    config_path = mock_global_bees_dir / "config.json"
+    if state != "no_config":
+        scopes = {str(repo): {"hives": {"bugs": {"path": str(hive), "display_name": "Bugs"}}}}
+        if state == "empty_scope":
+            scopes[str(outside)] = {"hives": {}}
+        if state == "empty_queen":
+            scopes = {str(outside): {"hives": {}}}
+        write_multi_scope_config(mock_global_bees_dir, scopes)
+        write_global_queries(mock_global_bees_dir, {
+            "allbees": {"stages": [["type=bee"]]},
+        })
+        if state in {"queen", "empty_queen"}:
+            write_queen_repos_config(mock_global_bees_dir, [(str(outside), False)])
+    if state != "empty_hive":
+        write_ticket_file(hive, "b.abc", title="Visible ticket")
+    root = repo if state in {"in_scope", "missing", "empty_hive"} else outside
+    monkeypatch.chdir(root)
+    return SimpleNamespace(state=state, root=root, repo=repo, path=config_path, tree=tmp_path)
+
+
+def visibility_read_args(case, operation):
+    if operation == "show_ticket":
+        ids = {"invalid": ["bad-id"], "blank": ["", " "]}.get(
+            case.state, ["b.zzz"] if case.state == "missing" else ["b.abc", "b.zzz", "bad-id", ""]
+        )
+        return {"ticket_ids": ids}
+    if operation == "execute_named_query":
+        return {"query_name": "allbees"}
+    return {"query_yaml": "{stages: [[type=bee]]}"}
+
+
+def assert_visibility_read(result, case, operation, arguments):
+    if case.state == "no_config" and operation == "execute_named_query":
+        assert result == {"status": "error", "error_type": "query_not_found",
+                          "message": "Query not found: allbees", "available_queries": []}
+        return
+    assert result["status"] == "success", result
+    no_hives = case.state in {"unmatched", "empty_scope", "no_config", "invalid", "blank", "empty_queen"}
+    expected_message = no_hives and (operation != "show_ticket" or case.state not in {"invalid", "blank"})
+    if expected_message:
+        message = result["message"]
+        if case.state in {"no_config", "empty_queen"}:
+            assert message == "No hives configured"
+        elif case.state == "empty_scope":
+            assert message == f"No hives in the scopes matching '{case.root}'"
+        else:
+            assert_names_unmatched_dir(message, case.root)
+    else:
+        assert "message" not in result
+    found = case.state in {"in_scope", "queen", "missing"}
+    if operation == "show_ticket":
+        ids = arguments["ticket_ids"]
+        assert [ticket["ticket_id"] for ticket in result["tickets"]] == (
+            ["b.abc"] if found and "b.abc" in ids else []
+        )
+        assert result["not_found"] == (
+            [i for i in ids if not i.strip()]
+            + [i for i in ids if i.strip() and i != "bad-id" and not (i == "b.abc" and found)]
+        )
+        assert result["errors"] == ([{"id": "bad-id", "reason": "Invalid ticket ID format",
+                                       "error_type": "invalid_ticket_id"}] if "bad-id" in ids else [])
+        assert "archive_hints" not in result
+    else:
+        assert result["ticket_ids"] == (["b.abc"] if found else [])
+        assert result["result_count"] == int(found)
+
+
+@pytest.mark.needs_real_git_check
+@pytest.mark.parametrize("operation", ["show_ticket", "execute_freeform_query", "execute_named_query"])
+def test_cli_read_visibility_message(read_visibility_case, cli_runner, operation):
+    case = read_visibility_case
+    arguments = visibility_read_args(case, operation)
+    argv = [operation.replace("_", "-")]
+    for key, value in arguments.items():
+        argv += ["--ids" if key == "ticket_ids" else "--" + key.replace("_", "-")]
+        argv += value if isinstance(value, list) else [value]
+    stdout, exit_code = cli_runner(argv)
+    assert exit_code == int(case.state == "no_config" and operation == "execute_named_query")
+    assert_visibility_read(json.loads(stdout), case, operation, arguments)
+
+
+@pytest.mark.needs_real_git_check
+@pytest.mark.parametrize("root_mode", ["no_roots", "client_root", "client_root_with_repo_root"])
+@pytest.mark.parametrize("operation", ["show_ticket", "execute_freeform_query", "execute_named_query"])
+async def test_mcp_read_visibility_message(read_visibility_case, operation, root_mode):
+    from fastmcp import Client
+
+    from src.mcp_server import mcp
+
+    case = read_visibility_case
+    arguments = visibility_read_args(case, operation)
+    if root_mode != "client_root":
+        arguments["repo_root"] = str(case.root if root_mode == "no_roots" else case.repo)
+    async with Client(mcp, roots=None if root_mode == "no_roots" else [case.root.as_uri()]) as client:
+        reply = await client.call_tool(operation, arguments)
+        assert not reply.is_error
+        assert_visibility_read(reply.data, case, operation, arguments)
+
+
+@pytest.mark.needs_real_git_check
+async def test_unmatched_mcp_write_still_refuses_mismatched_root(read_visibility_case):
+    from fastmcp import Client
+
+    from src.mcp_server import mcp
+
+    case = read_visibility_case
+    async with Client(mcp, roots=[case.root.as_uri()]) as client:
+        before = tree_snapshot(case.tree)
+        reply = await client.call_tool("update_ticket", {
+            "ticket_ids": ["b.abc"], "title": "Refused", "repo_root": str(case.root / "other"),
+        })
+        assert reply.data["error_type"] == "repo_root_mismatch"
+        assert tree_snapshot(case.tree) == before
+
+
+@pytest.mark.needs_real_git_check
+@pytest.mark.parametrize("operation", ["execute_freeform_query", "execute_named_query"])
+def test_cli_empty_query_report_visibility_message(unmatched_dir, cli_runner, mock_global_bees_dir, operation):
+    write_global_queries(mock_global_bees_dir, {"titles": {"stages": [["type=bee"]], "report": ["title"]}})
+    arguments = (["--query-name", "titles"] if operation == "execute_named_query" else
+                 ["--query-yaml", "{stages: [[type=bee]], report: [title]}"])
+    stdout, exit_code = cli_runner([operation.replace("_", "-"), *arguments])
+    assert exit_code == 0
+    result = json.loads(stdout)
+    assert result["tickets"] == [] and result["result_count"] == 0
+    assert "ticket_ids" not in result
+    assert_names_unmatched_dir(result["message"], unmatched_dir)
+
+
+@pytest.mark.needs_real_git_check
+@pytest.mark.parametrize("operation", ["execute_freeform_query", "execute_named_query"])
+async def test_empty_query_report_visibility_message(unmatched_dir, operation):
+    from fastmcp import Client
+
+    from src.config import get_global_bees_dir
+    from src.mcp_server import mcp
+
+    write_global_queries(get_global_bees_dir(), {"titles": {"stages": [["type=bee"]], "report": ["title"]}})
+    arguments = ({"query_name": "titles"} if operation == "execute_named_query" else
+                 {"query_yaml": "{stages: [[type=bee]], report: [title]}"})
+    async with Client(mcp, roots=[unmatched_dir.as_uri()]) as client:
+        reply = await client.call_tool(operation, arguments)
+        result = reply.data
+        assert result["status"] == "success"
+        assert result["tickets"] == [] and result["result_count"] == 0
+        assert "ticket_ids" not in result
+        assert_names_unmatched_dir(result["message"], unmatched_dir)
+
+
+@pytest.mark.parametrize("operation", ["show_ticket", "execute_freeform_query", "execute_named_query"])
+@pytest.mark.parametrize("registry", ["empty", "foreign_scope"])
+async def test_read_diagnostic_survives_config_change(
+    unmatched_dir, monkeypatch, mock_global_bees_dir, operation, registry,
+):
+    from src import mcp_query_ops, mcp_server, mcp_ticket_ops
+    from src.config import load_global_config, no_hives_visible_message
+    from src.pipeline import PipelineEvaluator
+
+    if registry == "empty":
+        write_multi_scope_config(mock_global_bees_dir, {})
+    write_global_queries(mock_global_bees_dir, {"allbees": {"stages": [["type=bee"]]}})
+    expected = no_hives_visible_message(unmatched_dir, load_global_config())
+    target, name = ((mcp_ticket_ops, "build_ticket_path_map") if operation == "show_ticket" else
+                    (PipelineEvaluator, "execute_query"))
+    read = getattr(target, name)
+    later_load = Mock(side_effect=AssertionError("Completed reads must not reload config for diagnostics"))
+
+    def read_then_damage(*args, **kwargs):
+        result = read(*args, **kwargs)
+        (mock_global_bees_dir / "config.json").write_text("{malformed")
+        monkeypatch.setattr("src.config.load_global_config", later_load)
+        monkeypatch.setattr(mcp_ticket_ops if operation == "show_ticket" else mcp_query_ops,
+                            "load_global_config", later_load)
+        return result
+
+    monkeypatch.setattr(target, name, read_then_damage)
+    arguments = ({"ticket_ids": ["b.abc"]} if operation == "show_ticket" else
+                 {"query_name": "allbees"} if operation == "execute_named_query" else
+                 {"query_yaml": "{stages: [[type=bee]]}"})
+    result = await getattr(mcp_server, operation)(**arguments)
+    later_load.assert_not_called()
+    assert result["status"] == "success", result
+    assert result["message"] == expected
+    if operation == "show_ticket":
+        assert result["tickets"] == [] and result["not_found"] == ["b.abc"] and result["errors"] == []
+    else:
+        assert result["ticket_ids"] == [] and result["result_count"] == 0

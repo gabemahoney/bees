@@ -90,7 +90,10 @@ class PipelineEvaluator:
     - Batch query execution support
     """
 
-    def __init__(self, tickets_dir: str | None = None, hive_collection: list[tuple[str, Any]] | None = None):
+    def __init__(
+        self, tickets_dir: str | None = None, hive_collection: list[tuple[str, Any]] | None = None,
+        *, empty_hives_message: str | None = None,
+    ):
         """Initialize pipeline and load all tickets into memory from configured hives.
 
         Args:
@@ -98,7 +101,9 @@ class PipelineEvaluator:
             hive_collection: Optional list of (hive_name, hive_config) pairs to use
                 instead of loading from the local bees config. When provided, all
                 pairs are walked (including duplicates with the same name from
-                different scopes). When None, loads from load_bees_config() as usual.
+                different scopes). When None, loads the current root's scoped config.
+            empty_hives_message: Pre-rendered warning for an empty explicit collection.
+                Without it, use the plain warning; explicit-collection diagnostics never look up config or context.
 
         Raises:
             FileNotFoundError: If hive directories not found
@@ -113,6 +118,7 @@ class PipelineEvaluator:
 
         # Optional external hive collection (used by queen-aware callers)
         self.hive_collection = hive_collection
+        self.empty_hives_message = empty_hives_message
 
         # Initialize executors
         self.search_executor = SearchExecutor()
@@ -135,21 +141,24 @@ class PipelineEvaluator:
         Neither loading helper reads from nor populates the ticket cache.
         """
         # Determine which hives to load from
+        empty_hives_message = self.empty_hives_message
         if self.hive_collection is not None:
             hive_items = self.hive_collection
         else:
-            from src.config import load_bees_config
+            from src.config import get_scoped_config, load_global_config, no_hives_visible_message
+            from src.repo_context import get_repo_root
 
-            config = load_bees_config()
-            if not config or not config.hives:
-                logger.warning("No hives configured, no tickets will be loaded")
-                return
-            hive_items = list(config.hives.items())
+            root = get_repo_root()
+            global_config = load_global_config()
+            config = get_scoped_config(root, global_config)
+            hive_items = list(config.hives.items()) if config else []
+            if not hive_items:
+                empty_hives_message = no_hives_visible_message(root, global_config)
 
         # Registration determines validity even when a hive is empty or missing on disk.
         self.hive_names = {name for name, _ in hive_items}
         if not hive_items:
-            logger.warning("No hives configured, no tickets will be loaded")
+            logger.warning(empty_hives_message or "No hives configured, no tickets will be loaded")
             return
 
         # Load tickets from each hive

@@ -21,12 +21,14 @@ from .config import (
     find_matching_scope,
     hive_not_found_error,
     load_global_config,
+    no_hives_visible_message,
     resolve_named_query,
     update_global_config,
 )
-from .paths import _build_queen_hive_collection
+from .paths import build_read_hive_collection
 from .pipeline import HiveNotFoundError, PipelineEvaluator
 from .query_parser import QueryParser, QueryValidationError
+from .repo_context import get_repo_root
 from .repo_utils import get_repo_root_from_path  # noqa: F401 - kept for monkeypatching in tests
 
 logger = logging.getLogger(__name__)
@@ -305,7 +307,8 @@ async def _execute_named_query(
         resolved_root: Pre-resolved repo root path (injected by adapter)
 
     Returns:
-        dict: Query results with list of matching ticket IDs and metadata
+        dict: Query results with list of matching ticket IDs and metadata.
+            An optional top-level message explains an empty searched hive collection.
 
     Raises:
         ValueError: If query name not found or execution fails
@@ -359,25 +362,26 @@ async def _execute_named_query(
 
     # Execute query using pipeline evaluator
     try:
-        hive_collection = _build_queen_hive_collection(resolved_root)
-        evaluator = PipelineEvaluator(hive_collection=hive_collection)
+        root = resolved_root or get_repo_root()
+        hive_collection = build_read_hive_collection(root, global_config)
+        empty_hives_message = no_hives_visible_message(root, global_config) if not hive_collection else None
+        evaluator = PipelineEvaluator(hive_collection=hive_collection, empty_hives_message=empty_hives_message)
         result_ids = evaluator.execute_query(stages)
 
         logger.info(f"Query '{query_name}' returned {len(result_ids)} tickets")
 
-        if report is not None:
-            return {
-                "status": "success",
-                "query_name": query_name,
-                "result_count": len(result_ids),
-                "tickets": _project_tickets(result_ids, report, evaluator.tickets),
-            }
-        return {
+        result = {
             "status": "success",
             "query_name": query_name,
             "result_count": len(result_ids),
-            "ticket_ids": sorted(result_ids),
         }
+        if report is not None:
+            result["tickets"] = _project_tickets(result_ids, report, evaluator.tickets)
+        else:
+            result["ticket_ids"] = sorted(result_ids)
+        if empty_hives_message is not None:
+            result["message"] = empty_hives_message
+        return result
 
     except HiveNotFoundError as e:
         return hive_not_found_error(str(e), resolved_root)
@@ -411,6 +415,7 @@ async def _execute_freeform_query(
             }
             When the query has a "report" key, "tickets" (list of dicts holding
             ticket_id plus the reported fields) replaces "ticket_ids".
+            An optional top-level message explains an empty searched hive collection.
 
     Raises:
         ValueError: If query structure is invalid or execution fails
@@ -449,25 +454,27 @@ async def _execute_freeform_query(
 
     # Execute query using pipeline evaluator
     try:
-        hive_collection = _build_queen_hive_collection(resolved_root)
-        evaluator = PipelineEvaluator(hive_collection=hive_collection)
+        root = resolved_root or get_repo_root()
+        global_config = load_global_config()
+        hive_collection = build_read_hive_collection(root, global_config)
+        empty_hives_message = no_hives_visible_message(root, global_config) if not hive_collection else None
+        evaluator = PipelineEvaluator(hive_collection=hive_collection, empty_hives_message=empty_hives_message)
         result_ids = evaluator.execute_query(stages)
 
         logger.info(f"Freeform query returned {len(result_ids)} tickets across {len(stages)} stages")
 
-        if report is not None:
-            return {
-                "status": "success",
-                "result_count": len(result_ids),
-                "tickets": _project_tickets(result_ids, report, evaluator.tickets),
-                "stages_executed": len(stages),
-            }
-        return {
+        result = {
             "status": "success",
             "result_count": len(result_ids),
-            "ticket_ids": sorted(result_ids),
             "stages_executed": len(stages),
         }
+        if report is not None:
+            result["tickets"] = _project_tickets(result_ids, report, evaluator.tickets)
+        else:
+            result["ticket_ids"] = sorted(result_ids)
+        if empty_hives_message is not None:
+            result["message"] = empty_hives_message
+        return result
 
     except HiveNotFoundError as e:
         return hive_not_found_error(str(e), resolved_root)

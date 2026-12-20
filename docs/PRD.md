@@ -561,6 +561,7 @@ Returns:
 - Invalid ID format → goes to `errors` as `{"id": "<ID as given>", "reason": "Invalid ticket ID format", "error_type": "invalid_ticket_id"}`; never passed to live ticket path lookup. A matching archived Long-Form ID or bare GUID stays in `errors`, but its `error_type` becomes `archived_ticket` and its `reason` becomes its archive hint's `message`
 - Per-ID errors do not fail the call or prevent other IDs from being reported. Even when every ID is invalid, return `status: success` with empty `tickets` and `not_found` arrays and one `errors` entry per invalid ID (CLI exit 0)
 - Valid ticket ID but no live ticket → goes to `not_found`, including a matching archived ticket ID
+- When the searched hive collection is empty and at least one valid-format ID was looked up, an optional top-level `message` explains why no hives are visible, using the same text as `list_hives` for the root searched (the CLI cwd root or MCP resolved root); status, per-ID results and archive-hint rules stay unchanged. The key is absent otherwise, including calls with only invalid or blank IDs. Queens search all scopes, so they receive the message only when that collection is empty
 - Found ticket → fully populated in `tickets` array, with `matches` instead of `body` when `match` is supplied
 - Found ticket whose file cannot be read or parsed (bad YAML, no `schema_version`, no closing `---`) → goes to `errors` as `{"id", "reason": "Failed to read ticket <id>: ..."}` and is left out of `tickets`; the call still succeeds and the other IDs are reported as usual
 - Reference materials are resolved per-entry using named resolvers (each entry augmented with a `resolved` key)
@@ -968,6 +969,8 @@ With `report` (§12.7), `tickets` replaces `ticket_ids`:
 ```
 
 `execute_named_query` returns `query_name` in place of `stages_executed`. A named query uses the `report` list stored with it.
+
+Successful query results include an optional top-level `message` with the same no-hives explanation as `list_hives` for the root searched (CLI cwd root or MCP resolved root) only when the evaluator's hive collection is empty, including across all scopes for queens; empty results from a nonempty hive collection have no such message.
 
 Errors: `query_not_found` (includes `available_queries` list), `query_out_of_scope`, `parse_error`, `hive_not_found` for an unknown or out-of-scope `hive=` term (§12.2).
 

@@ -675,7 +675,9 @@ def build_ticket_path_map(
     return result
 
 
-def _build_queen_hive_collection(resolved_root: Path | None) -> list[tuple[str, Any]] | None:
+def _build_queen_hive_collection(
+    resolved_root: Path | None, global_config: dict | None = None,
+) -> list[tuple[str, Any]] | None:
     """Return a merged hive collection for queen repos, or None for non-queens.
 
     When resolved_root is a queen repo, flattens all hive configs from every
@@ -685,6 +687,7 @@ def _build_queen_hive_collection(resolved_root: Path | None) -> list[tuple[str, 
 
     Args:
         resolved_root: Repo root path, or None if unknown.
+        global_config: Already-loaded config snapshot; load it only when omitted.
 
     Returns:
         List of (hive_name, hive_config) pairs for queen repos, else None.
@@ -693,7 +696,8 @@ def _build_queen_hive_collection(resolved_root: Path | None) -> list[tuple[str, 
         return None
     from .config import check_queen_elevation, get_all_scopes_config, load_global_config
 
-    global_config = load_global_config()
+    if global_config is None:
+        global_config = load_global_config()
     is_queen, _ = check_queen_elevation(resolved_root, global_config)
     if not is_queen:
         return None
@@ -703,6 +707,17 @@ def _build_queen_hive_collection(resolved_root: Path | None) -> list[tuple[str, 
         for hive_name, hive_config in scope_config.hives.items():
             merged.append((hive_name, hive_config))
     return merged
+
+
+def build_read_hive_collection(repo_root: Path, global_config: dict) -> list[tuple[str, Any]]:
+    """Select ordinary merged-scope or queen all-scope hives from one loaded snapshot."""
+    from .config import get_scoped_config
+
+    queen_collection = _build_queen_hive_collection(repo_root, global_config)
+    if queen_collection is not None:
+        return queen_collection
+    config = get_scoped_config(repo_root, global_config)
+    return list(config.hives.items()) if config else []
 
 
 def _build_queen_hive_scope_map(resolved_root: Path | None) -> "dict[str, Any] | None":
