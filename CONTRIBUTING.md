@@ -106,17 +106,8 @@ tests.
 
 ### Publish to PyPI
 
-Use the [`/publish` skill](.claude/skills/publish/SKILL.md). For a release whose
-version was already bumped and committed during release prep, use the
-publish-only path. It fast-forwards main to that release commit, builds, checks,
-uploads to PyPI, tags the same commit and creates the GitHub Release without
-another bump. Follow the project's release guide for authorization. Uploads use
-a private token file via `PYPI_TOKEN_FILE`, never `~/.pypirc`.
-Release trains use this path after preparing, committing and gating the version.
-
-```
-/publish publish-only <release-commit>
-```
-
-When a version bump is still needed, use `/publish major`, `/publish minor` or
-`/publish patch`. `/publish show` only reports versions.
+Use the [`/publish` skill](.claude/skills/publish/SKILL.md):
+`/publish publish-only <release-commit>` for release trains after preparing,
+committing and gating the version; `/publish major`, `/publish minor` or
+`/publish patch` when a bump is needed. Supply the token through
+`PYPI_TOKEN_FILE` and follow the project's release guide for authorization.
