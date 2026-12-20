@@ -422,10 +422,11 @@ git merge --no-ff "rel-<version>" -m "Merge branch 'rel-<version>': release <ver
 Resolve only `pyproject.toml` conflicts: keep the release's version lines and
 main's other changes, then complete the merge.
 For any other conflict, run `git merge --abort`, then stop and report to the
-Managing Intelligence, because it means a rule was broken.
+Managing Intelligence, because only `pyproject.toml` conflicts have a defined resolution.
 
-After a clean `--no-ff` merge, remove any consumed notes still in HEAD and amend
-the merge, because the next release would join them again (paths have no spaces):
+After the `--no-ff` merge completes, with or without a resolved `pyproject.toml`
+conflict, remove any consumed notes still in HEAD and amend the merge, because
+the next release would join them again (paths have no spaces):
 ```bash
 for note in $(git log --format= --name-only --diff-filter=D "$branch_point..$release_commit" -- changelog.d | sort -u); do
   if git cat-file -e "HEAD:$note" 2>/dev/null; then
@@ -444,6 +445,8 @@ Then check:
   `HEAD^1` is main before merging). For a fast-forward, the first diff must be empty.
 - `git diff "$release_commit" HEAD -- CHANGELOG.md` must be empty, so released
   history matches the release commit.
+- No path the removal loop's `git log` query prints may exist in HEAD, to catch
+  skipped or failed removal.
 
 For merge commits, repair only `pyproject.toml` deviations, amend and recheck;
 never revert main's changes. Never edit CHANGELOG.md; consumed-note removal above
