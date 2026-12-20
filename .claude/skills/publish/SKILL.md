@@ -21,8 +21,7 @@ GitHub release → merge into main → tear down the release branch and worktree
 No version edit or version-bump commit is made.
 For a release train, prepare and commit the version first, then use `publish-only`.
 
-**Run `/ci` first.** Publishing assumes CI has already passed; `publish-only`
-also checks the later merge into main below.
+**Run `/ci` first.** Publishing assumes CI has already passed.
 For `publish-only`, the release gates must have passed on the supplied commit.
 Follow the project's release guide for permission to publish and tag.
 
@@ -38,6 +37,8 @@ Follow the project's release guide for permission to publish and tag.
 
 A mode is **required**. `publish-only` also requires the release commit. Otherwise
 stop: "Usage: `/publish show|major|minor|patch|publish-only <release-commit>`"
+
+If shell variables don't persist, substitute literal SHAs and paths between commands.
 
 # Behavior
 
@@ -131,8 +132,7 @@ Stop if the two fields disagree. For `publish-only`, use that existing value as
    git show-ref --verify --quiet "refs/tags/v<version>"
    git ls-remote --tags origin "refs/tags/v<version>"
    ```
-   Stop if the local check returns 0 or the remote check prints a tag. Proceed
-   only if the local check returns 1 and the remote check succeeds with no tag,
+   Proceed only if the local check returns 1 and the remote check succeeds with no tag,
    because an existing release tag must not be replaced.
 
 7. **Stale bee check — resolved but not marked done?**
@@ -283,6 +283,12 @@ PY
 
 On failure, stop: "Upload failed. Output above."
 
+After a `publish-only` upload succeeds, clean up its temporary build resources:
+```bash
+poetry -C "$release_build" env remove --all
+rm -rf "$release_build"
+```
+
 ## Step 7 — Commit and tag
 
 **Bump modes only:** stage and commit the version bump. `publish-only` skips this
@@ -370,27 +376,40 @@ On failure to close an individual issue, warn but continue with the rest.
 
 ## Step 11 — Merge the release into main
 
-**`publish-only` only.** After publishing, work in the main checkout with a clean
-working tree on `main`. Recheck whether main is an ancestor of `release_commit`,
-because it may have moved since preflight. If it is, fast-forward:
+**`publish-only` only.** On clean `main` in the main checkout, use `rel-<version>`.
+If missing locally, create it from `origin/rel-<version>`:
+```bash
+git branch "rel-<version>" "origin/rel-<version>"
+```
+Stop if neither exists or the branch tip differs from `release_commit`.
+Record the branch point now, because merging changes it:
+```bash
+branch_point=$(git merge-base main "$release_commit")
+```
+Recheck whether main is an ancestor of `release_commit`, because it may have
+moved since preflight. If it is, fast-forward:
 ```bash
 git merge --ff-only "$release_commit"
 ```
-Otherwise, identify the local release branch and verify its tip equals
-`release_commit` before merging, so no unapproved commit enters the merge:
+Otherwise:
 ```bash
-git merge --no-ff <release-branch> -m "Merge branch 'rel-X.Y.Z': release X.Y.Z"
+git merge --no-ff "rel-<version>" -m "Merge branch 'rel-<version>': release <version>"
 ```
-Stop on a conflict outside `CHANGELOG.md` or `pyproject.toml`. Resolve conflicts
-in those two files, complete the merge, then check by hand:
+Stop on conflicts outside `CHANGELOG.md` or `pyproject.toml`. In those files,
+keep the release's version lines and release section, and main's other changes.
+Complete the merge, then check by hand:
 
-- `git diff "$release_commit" HEAD -- pyproject.toml` must be empty.
+- Both version fields in HEAD's `pyproject.toml` must equal `<version>`. Excluding
+  version lines, changes shown by `git diff "$release_commit" HEAD -- pyproject.toml`
+  must exactly match those in `git diff "$branch_point" HEAD^1 -- pyproject.toml`
+  (main's changes since branching;
+  `HEAD^1` is main before merging). For a fast-forward, the first diff must be empty.
 - `git diff "$release_commit" HEAD -- CHANGELOG.md` must show only main's
   unreleased entries, under `## Unreleased` above the release heading.
 
-For a merge commit, correct either file if needed and amend that merge before
-continuing, because publishing must not mislabel main's unreleased work. Refresh
-the Poetry install, then run the tests that read CHANGELOG.md or the version:
+For merge commits, repair deviations and amend; never revert main's changes or
+mislabel unreleased work. Refresh the Poetry install, then run the tests that read
+CHANGELOG.md or the version:
 ```bash
 poetry install --extras serve
 poetry run pytest tests/test_docs_cli_examples.py tests/test_integration_docs.py \
@@ -403,11 +422,9 @@ Push main only where the release guide and your task allow it.
 
 ## Step 12 — Tear down the release worktree and branch
 
-**`publish-only` only.** After the merge checks pass, remove the release worktree,
-if any, with `git worktree remove <release-worktree>`. Use `--force` only for
-ignored files. If there is a separate local release branch, delete it with
-`git branch -d <release-branch>` and keep the remote branch. Use plain git, because
-a release branch has no ticket `## Worktrees` record for teardown-worktree's Gate.
+**`publish-only` only.** Once checks pass, run `git worktree remove <release-worktree>`
+if present (`--force` only for ignored files), then `git branch -d "rel-<version>"`.
+Keep the remote branch. Use plain git.
 
 ## Step 13 — Install locally
 
